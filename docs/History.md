@@ -2244,3 +2244,82 @@ defects in its film.
   "An Application Control policy has blocked this file" on a dependency's
   build script; `cargo fmt --check` and `cargo test` ran. Lint the Rust on
   a machine without that policy.
+
+## 2026-11-30 — An app's promo made over MCP, and what it found (Claude Code)
+
+The owner asked whether the MCP tools could fully make promotion videos
+for his applications, such as RacePulse, then for whatever fixes that
+took, decided without asking and pushed to `main`. He will give the music.
+
+The `ad` playbook had not been run since October, so the promo was made
+twice ([[ADR-150 A font file is media, one frame is shown large and ruled, and the check knows what a callout points at]]).
+
+- **First, in the web build, with the tools as they were.** A 22 s cut
+  came together in about fifty calls, and seven things were wrong with the
+  tools: the brand's font files could not be imported; one frame of a
+  recording was too small to read a widget in; a caption sat on the pedal
+  trace the ring pointed at and the check passed it; the check named the
+  tool's own tilted offer badge; captions were a third font; the 9:16 end
+  card's button was drawn across its url and subline; two counters side by
+  side crossed on 9:16 and 1:1.
+- **Then the fixes**, each with a test that fails on the code before:
+  `import_media` takes font files; `preview_media` shows one frame large
+  and rules it in tenths (`grid`); `check_project` has `text_over_callout`
+  and `font_missing`, and judges titles turned alike in their own frame;
+  captions take the brand's body font; a version wraps a held line to its
+  group's room and pushes the parts under it down; titles side by side are
+  stacked where they would cross.
+- **Then again, in the desktop app.** Real paths, the app's own MCP
+  server, real exports: 22.5 s, six voice lines, a ring gliding over four
+  widgets as each is named, counters, a badge, an end card, a song ducked
+  under the voice. The check found nothing on its first run. Delivered:
+  16:9, 9:16 with blurred bands (the whole screen shows) and 1:1, each at
+  -14.3 LUFS by the app and by ffmpeg, and a cover from `export_frame`.
+
+**Checked:** tsc; 2,083 unit tests; the desktop debug build run with its
+window minimized and driven only through MCP; and eighteen web drives, one
+at a time, all passing: `app-promo-flow` (new), `ad-elements`,
+`ad-versions`, `ad-spot` (its fixture downloaded this time),
+`callouts`, `caption-looks`, `export-versions`, `versions-stack`,
+`versions-leftovers`, `versions-subject`, `fonts`, `check-measured`,
+`check-text-box`, `mcp-guide`, `preview-width`, `mcp-io-surface`,
+`mcp-film-fixes` and `auto-captions`.
+
+**Not run:** the Rust gate (no Rust changed) and the full drive sweep.
+`script-captions`, `social-short-flow` and `documentary-flow` were next
+when the session stopped its dev server and the drive run for low memory.
+Two small changes came after the last drive and were checked by tsc and
+the unit suite only: the built-in fonts are left out of `font_missing`,
+and a font dropped on the media panel shows a toast.
+
+### Lessons paid for in this round
+
+- **A screen is not a face.** An app's parts are small, and its promo is
+  about them: the frame has to be large enough to read and ruled so a
+  region can be read off it. Guessing a region from a 320 pixel tile put a
+  ring 3% of the frame off its widget.
+- **An overlay lives where captions do.** A product drawn at the frame's
+  edges and bottom meets the captions' default place. The check now
+  compares the two; the playbook says to move the captions.
+- **The tool's own output is the first thing the check must pass.** Twice
+  the check named something the tools had just made (the tilted badge, the
+  9:16 end card). A design check that cries at the house style teaches an
+  agent to ignore it.
+- **Run the playbook, not its tools.** As with the documentary: every one
+  of these was found by making the film in order, none by a tool's own
+  drive.
+- **`document.fonts.check` is true for a font nobody has.** Nothing needs
+  loading, so it answers true. Measure the letters beside two generic
+  faces instead.
+- **Memory stops a long run here.** With about 5 GB free, a dev server and
+  a batch of drives left running while the session wrote docs were both
+  stopped by Claude Code for low memory, and eight headless Edge processes
+  were left behind (found by `playwright_chromiumdev_profile` in their
+  command line, and closed). Run the drives in the foreground, a few at a
+  time.
+- **The desktop app runs from this session.** The debug build
+  (`src-tauri/target/debug/openframe.exe`) loads the dev server on :1420;
+  started with `-WindowStyle Minimized` it stays off the screen, its MCP
+  server comes up on 47280 when the owner left it on, and a script posts
+  with the token in the app's config folder. Close it by its window, not
+  by force, when done.

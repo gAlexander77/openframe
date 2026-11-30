@@ -73,16 +73,18 @@ export const captionMax = (p: { width: number; height: number }) => Math.max(...
  * of a subtitle, as add_captions and the looks have them. */
 export const CAPTION_WRAP = BASE.maxWidth;
 
-/** Every caption takes the look: its style and height. */
+/** Every caption takes the look: its style and height. A look with no
+ * face of its own is set in the brand kit's body font where there is one. */
 export function applyCaptionLook(p: Project, id: string): Project {
   const y = captionY(p, CAPTION_LOOKS[id].y);
+  const font = CAPTION_LOOKS[id].style.font ?? p.brand?.fonts.body;
   return {
     ...p,
     tracks: p.tracks.map((t) => ({
       ...t,
       clips: t.clips.map((c): Clip => {
         if (c.type !== "text" || !c.caption) return c;
-        const fit = captionFit(p, captionSized(p, lookStyle(id)), c.transform.x);
+        const fit = captionFit(p, captionSized(p, { ...lookStyle(id), ...(font ? { font } : {}) }), c.transform.x);
         return { ...c, style: fit.style, transform: { ...c.transform, x: fit.x, y } };
       }),
     })),

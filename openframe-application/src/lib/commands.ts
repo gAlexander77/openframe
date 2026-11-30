@@ -40,6 +40,7 @@ import type { Adjust, Anchor, Clip, ClipLabel, Counter, Crop, Ease, EdgeMode, Ef
 import { anchorOf, anchorProblem, anchorSummary, followAnchors } from "./anchors";
 import { placeSounds } from "./sfx";
 import { addCallout, CALLOUT_SHAPES, CALLOUT_STROKE, CalloutError, type CalloutShape } from "./callouts";
+import { textOverCallouts } from "./versionCallouts";
 import { ANIMATIONS, BLEND_MODES, CLIP_LABELS, EFFECTS, FILTERS, TRANSITIONS, effectDefaults } from "./catalog";
 import { copyEffectStack, editEffects, EFFECT_ACTIONS, pasteEffectStack, type EffectAction } from "./effectStack";
 import { paramAt, setPath, upsertKey } from "./keyframes";
@@ -1991,7 +1992,7 @@ export const COMMANDS: Command[] = [
       },
       ["clip_id", "region", "at"],
     ),
-    run: (p, a) => {
+    run: (p, a, report) => {
       const { clip } = clipOrThrow(p, a.clip_id);
       if (!("transform" in clip)) throw new CommandError(`${clip.type} clips have no picture to point at`);
       const start = f(p, a.at), duration = span(p, a.at, a.duration ?? 2);
@@ -2013,6 +2014,8 @@ export const COMMANDS: Command[] = [
         // A click where it draws on and where it lands on each next part:
         // the fourth film test placed twelve arrival clicks by hand
         // (ADR-125). A to's own sound wins over the callout's.
+        // A caption or title already over the part it points at is said at once (ADR-150).
+        if (report) for (const k of textOverCallouts(made.project, new Set([made.ring, ...(made.dim ? [made.dim] : [])]))) (report.notes ??= []).push(`${k.message}: ${k.fix}.`);
         const clicks = [...(a.sound === true ? [start] : []), ...((a.to ?? []) as { at: number; sound?: boolean }[]).filter((t) => t.sound ?? a.sound === true).map((t) => f(p, t.at))];
         if (!clicks.length) return made.project;
         // The click's file is made outside the registry (automation.exec),
@@ -4069,7 +4072,9 @@ export function addCaptions(p: Project, caps: Caption[], style: Partial<TextStyl
     const start = Math.max(secondsToFrames(cap.start, p.fps), lastEnd);
     const end = Math.max(start + 1, secondsToFrames(cap.end, p.fps));
     lastEnd = end;
-    const fit = captionFit(p, { ...captionSized(p, CAPTION_STYLE), ...style } as TextStyle, 0);
+    // In a branded project captions are set in the brand's body font, so an
+    // ad with a display face and a text face stays at two families (ADR-150).
+    const fit = captionFit(p, { ...captionSized(p, CAPTION_STYLE), ...(p.brand ? { font: p.brand.fonts.body } : {}), ...style } as TextStyle, 0);
     const text = createTextClip(cap.text, start, end - start, fit.style);
     const clip: Clip = {
       ...text,

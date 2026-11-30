@@ -106,7 +106,7 @@ export interface McpHost {
    * (photographs: as PNG a sheet ran to megabytes, ADR-073). */
   sheet(times: number[], tileWidth: number, columns: number, before?: boolean, beforeClipIds?: string[]): Promise<string>;
   /** The same, of an imported video's own frames at source seconds. */
-  mediaSheet(assetId: string, times: number[], tileWidth: number, columns: number): Promise<string>;
+  mediaSheet(assetId: string, times: number[], tileWidth: number, columns: number, grid?: boolean): Promise<string>;
   /** preview_media shots: one tile for each shot of an imported video (its
    * cuts found on this computer), and the shots in source seconds. */
   mediaShots?(assetId: string, options: { from?: number; to?: number; tileWidth: number; columns: number }): Promise<{ image: string; shots: unknown; total: number; more_from?: number }>;
@@ -647,7 +647,7 @@ export const APP_TOOLS: AppTool[] = [
   {
     name: "import_media",
     description:
-      "Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role with the first-minute energy analysis and reason, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for apply_lut, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.",
+      "Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role with the first-minute energy analysis and reason, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for apply_lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.",
     inputSchema: obj(
       { files: { type: "array", description: "Files to import", items: obj({ src: { type: "string", description: "Absolute path or URL" }, name: { type: "string", description: "The name the library shows (default the file's name); any text, it does not decide the format" } }, ["src"]) } },
       ["files"],
@@ -800,7 +800,8 @@ export const APP_TOOLS: AppTool[] = [
         from: { type: "number", minimum: 0, description: "With shots: only the shots after this source second" },
         to: { type: "number", minimum: 0, description: "With shots: only the shots before this source second" },
         columns: columns(4),
-        tile_width: { type: "integer", minimum: 120, maximum: 640, description: "Default 320 (240 with shots)" },
+        tile_width: { type: "integer", minimum: 120, maximum: 1280, description: "Default 320 (240 with shots); 960 for a single frame or a still. Over 640 is for one or two frames: a screen recording's small type and controls need it" },
+        grid: { type: "boolean", description: "true: lines every tenth of the picture, numbered 0.1 to 0.9 along its top and left, to read a part's region off (frame_region, add_callout, set_crop take those fractions). For an asset's frames or a still; not with shots or file" },
       },
       [],
     ),
@@ -825,7 +826,13 @@ export const APP_TOOLS: AppTool[] = [
       if (!asset) throw new Error(`No asset ${a.asset_id}; describe_project lists them`);
       const n = Number(a.count ?? 12);
       const times = asset.kind === "image" ? [0] : a.times ? (a.times as number[]).slice(0, 24) : Array.from({ length: n }, (_, i) => +((asset.duration * (i + 0.5)) / n).toFixed(2));
-      return { content: [{ type: "image", data: await h.mediaSheet(String(a.asset_id), times, Number(a.tile_width ?? 320), Number(a.columns ?? 4)), mimeType: "image/jpeg" }] };
+      // One frame is looked at for what is in it (a button, a widget, small
+      // type): it is shown large. A sheet of many stays small enough to pass
+      // a client (ADR-073), and says so when it was asked larger (ADR-150).
+      const asked = Number(a.tile_width ?? (times.length === 1 ? 960 : 320));
+      const width = times.length > 2 ? Math.min(asked, 640) : asked;
+      const image = await h.mediaSheet(String(a.asset_id), times, width, Number(a.columns ?? 4), a.grid === true);
+      return { content: [{ type: "image", data: image, mimeType: "image/jpeg" }, ...(width < asked ? [{ type: "text" as const, text: `These ${times.length} frames are 640 wide, not ${asked}: a tile over 640 is for one or two frames (times with one or two entries).` }] : [])] };
     },
   },
   {

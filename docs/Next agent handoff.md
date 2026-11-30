@@ -1,9 +1,51 @@
 # Next agent handoff - OpenFrame
 
-**Updated:** 2026-11-19. This is the current owner direction for the next
+**Updated:** 2026-11-30. This is the current owner direction for the next
 Claude Code or Codex pickup. Read it before resuming previous tasks.
 
-## Current state - 2026-11-21 (read first)
+## Current state - 2026-11-30 (read first)
+
+- **The owner's use for this: promos for his own applications** (RacePulse
+  first), made by an agent over MCP. He gives the footage and the music;
+  the generated score is a nice to have. He asked (2026-11-30) for every
+  decision to be taken without asking and for the work to go straight to
+  `main` and be pushed: "it's just between me and you".
+- **An app's promo was made end to end** ([[ADR-150 A font file is media, one frame is shown large and ruled, and the check knows what a callout points at]],
+  [[History]] 2026-11-30): once in the web build to find what was wrong,
+  once in the desktop app after the fixes, exported in 16:9, 9:16 and 1:1.
+  The project is "RacePulse promo" in the owner's app; the files are in
+  `openframe-application/scratch/promo-out/` on his computer (git-ignored).
+- **What changed for agents:** `import_media` takes font files;
+  `preview_media` shows one frame large and, with `grid: true`, ruled in
+  tenths; `check_project` names a caption over the part a callout points
+  at (`text_over_callout`) and a font that does not draw (`font_missing`);
+  captions take the brand's body font; versions keep an end card apart on
+  a tall frame and stack titles that sat side by side. The short list is
+  58 tools (`set_brand`, `add_callout`).
+- **The `ad` playbook has a drive now**: `app-promo-flow.js` (it needs
+  `brand-font.ttf`, which `make-fixtures.mjs` copies from an installed
+  face). `epic_edit` still has none.
+- **The desktop app was run** (the debug build, minimized, through its MCP
+  server): import by path, fonts, voiceover, the check, `export_video`,
+  `export_frame` (its first real file) and `export_versions` all worked.
+  How: [[History]], the last lesson of 2026-11-30.
+- **Not fixed** (the ADR lists them): the tools do not record footage, and
+  RacePulse's clips are 720p and 540p, soft past twice their size; no
+  engine sound among the ambience beds; `generate_music` still places a
+  score whose fit it reports as failed; a version's fix for crossed titles
+  names `set_param` where it should name `overrides`; font files are not
+  collected with a project.
+- **Run before trusting them:** `script-captions`, `social-short-flow` and
+  `documentary-flow` did not run on 2026-11-30 (the session's memory
+  stopped the drive run after eighteen others had passed); run them in the
+  foreground, with nothing else open.
+- **Next for promos:** a 1440p capture of the overlays from the owner; a
+  blind test of the `ad` playbook by a fresh model on that footage and his
+  music; the `epic_edit` drive.
+- Everything in the 2026-11-21 state below still holds, except that the
+  short list is 58 tools.
+
+## State at 2026-11-21
 
 - **2026-11-21: a short tool list** ([[ADR-149 A short tool list for small models, and descriptions with a budget]]).
   The full list cost about 91,000 tokens to load. A client that connects

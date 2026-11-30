@@ -41,9 +41,9 @@ For an ad: set_brand first (colors, two fonts, logo), then add_text with a role,
 
 ## The short list
 
-A client that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 56 tools and `call_tool`, which runs any other tool by name, in place of all 207: about a fifth of the tokens, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]). Either list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
+A client that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 58 tools and `call_tool`, which runs any other tool by name, in place of all 207: about a fifth of the tokens, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]). Either list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
 
-`help`, `describe_project`, `list_catalog`, `new_project`, `set_project`, `import_media`, `preview_media`, `add_media_clip`, `add_color_clip`, `add_adjustment_clip`, `split`, `trim_clip`, `move_clip`, `delete_clips`, `cut_ranges`, `close_gaps`, `jl_cut`, `batch`, `undo`, `add_voiceover`, `get_transcript`, `auto_captions`, `add_text`, `set_text`, `set_animation`, `add_ad_element`, `add_text_template`, `set_caption_look`, `transform_group`, `align_clips`, `frame_region`, `set_param`, `add_keyframe`, `set_speed`, `set_transition`, `set_filter`, `add_effect`, `generate_music`, `analyze_music`, `cut_to_beats`, `duck_under_speech`, `set_fades`, `set_crossfade`, `add_sound_effect`, `normalize_loudness`, `remove_silences`, `preview_frames`, `preview_motion`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `export_frame`, `export_status`, `job_status`, `cancel_job`
+`help`, `describe_project`, `list_catalog`, `new_project`, `set_project`, `import_media`, `preview_media`, `add_media_clip`, `add_color_clip`, `add_adjustment_clip`, `split`, `trim_clip`, `move_clip`, `delete_clips`, `cut_ranges`, `close_gaps`, `jl_cut`, `batch`, `undo`, `add_voiceover`, `get_transcript`, `auto_captions`, `add_text`, `set_text`, `set_animation`, `add_ad_element`, `add_text_template`, `set_caption_look`, `transform_group`, `align_clips`, `set_brand`, `frame_region`, `add_callout`, `set_param`, `add_keyframe`, `set_speed`, `set_transition`, `set_filter`, `add_effect`, `generate_music`, `analyze_music`, `cut_to_beats`, `duck_under_speech`, `set_fades`, `set_crossfade`, `add_sound_effect`, `normalize_loudness`, `remove_silences`, `preview_frames`, `preview_motion`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `export_frame`, `export_status`, `job_status`, `cancel_job`
 
 ## Contents
 
@@ -471,7 +471,7 @@ Bring files in and keep the library tidy.
 
 ### import_media
 
-Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role with the first-minute energy analysis and reason, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for apply_lut, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.
+Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role with the first-minute energy analysis and reason, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for apply_lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -3294,7 +3294,8 @@ Look inside imported media before using it: a video's own frames at source secon
 | `from` | number |  | With shots: only the shots after this source second (0..) |
 | `to` | number |  | With shots: only the shots before this source second (0..) |
 | `columns` | integer |  | Tiles a row, at most 8; default 4 (1..8) |
-| `tile_width` | integer |  | Default 320 (240 with shots) (120..640) |
+| `tile_width` | integer |  | Default 320 (240 with shots); 960 for a single frame or a still. Over 640 is for one or two frames: a screen recording's small type and controls need it (120..1280) |
+| `grid` | boolean |  | true: lines every tenth of the picture, numbered 0.1 to 0.9 along its top and left, to read a part's region off (frame_region, add_callout, set_crop take those fractions). For an asset's frames or a still; not with shots or file |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, poll job_status with job_id; cancel_job stops it (0..45) |
 
 Example:

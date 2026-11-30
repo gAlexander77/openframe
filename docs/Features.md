@@ -1619,13 +1619,24 @@ Three doors, one engine ([[Automation]]):
   a connected client (`notifications/tools/list_changed`) when a newer
   build brings other tools; over HTTP the client reconnects ([[Automation]]).
   A small model, or a client that caps the number of tools, asks for the
-  **short list** (`/mcp?tools=core`, `--mcp-stdio --core-tools`): 56 tools
+  **short list** (`/mcp?tools=core`, `--mcp-stdio --core-tools`): 58 tools
   that take a video from footage to an export and `call_tool` for every
   other, about 20,000 tokens where the full list costs 76,000. Either
   list gives a description by its opening sentences; `help` with a tool's
   name has all of it
   ([[ADR-149 A short tool list for small models, and descriptions with a budget]]).
-  From a blind test with a small model (the same ADR): `add_media_clip`
+  From making an app's promo over MCP
+  ([[ADR-150 A font file is media, one frame is shown large and ruled, and the check knows what a callout points at]]):
+  `import_media` takes a font file (TTF, OTF, WOFF, WOFF2) and answers the
+  family to name; `preview_media` shows one frame 960 wide (to 1280) and,
+  with `grid: true`, ruled in tenths to read a part's region off;
+  `check_project` names a caption or title drawn across the part a callout
+  points at (`text_over_callout`, with the move that clears it;
+  `add_callout` says it at once) and a font this computer cannot draw
+  (`font_missing`); captions are set in the brand kit's body font; a
+  version keeps an end card's parts apart on a tall frame and stacks two
+  titles that sat side by side.
+  From a blind test with a small model (ADR-149): `add_media_clip`
   takes `volume` (0 for a silent cutaway) and says when a cutaway's own
   sound plays; `add_ad_element end_card` takes a `subline` and leaves its
   button out with `cta: ""`, for a film's closing card; a lone "you",

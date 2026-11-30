@@ -7,7 +7,7 @@
 //   node scripts/make-fixtures.mjs
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const out = join(import.meta.dirname, "..", "fixtures", "media");
@@ -121,6 +121,14 @@ const jobs = {
   // Real synthesized speech with a known script, for auto captions.
   "speech-test.wav": () =>
     ff("-f", "lavfi", "-i", "flite=text='Welcome to the video editor. This sentence was spoken by a computer. Captions should appear on screen.':voice=slt", "-ar", "48000", "-ac", "1", join(out, "speech-test.wav")),
+  // A brand's font file for import_media (app-promo-flow.js): a face this
+  // computer already has, copied, since ffmpeg makes no fonts. A display
+  // face, so text set in it measures unlike the fallback.
+  "brand-font.ttf": () => {
+    const found = ["C:/Windows/Fonts/impact.ttf", "/System/Library/Fonts/Supplemental/Impact.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSerif-Bold.ttf"].find((f) => existsSync(f));
+    if (!found) throw new Error("no font file found to copy");
+    copyFileSync(found, join(out, "brand-font.ttf"));
+  },
   "photo.png": () => ff("-f", "lavfi", "-i", "testsrc2=size=1600x1200", "-frames:v", "1", join(out, "photo.png")),
   "photo.jpg": () => ff("-f", "lavfi", "-i", "mandelbrot=size=1920x1080", "-frames:v", "1", join(out, "photo.jpg")),
   "color-bars.png": () => ff("-f", "lavfi", "-i", bars(), "-frames:v", "1", "-pix_fmt", "rgb24", join(out, "color-bars.png")),

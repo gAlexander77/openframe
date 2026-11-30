@@ -35,9 +35,14 @@ None.
   titles, the credits roll, caption keywords, the progress bar, J/L cut,
   punch-ins, the angle switch, the slideshow and a frame saved as JPEG are
   agent and assistant tools only.
-- **A desktop run of `export_frame`**, which the web build can only refuse.
-- **Drives for the `ad` and `epic_edit` playbooks**, as the documentary and
-  the short have: a playbook run in order finds what its tools alone hide.
+- **A drive for the `epic_edit` playbook**, as the documentary, the short
+  and the ad (`app-promo-flow.js`, ADR-150) have: a playbook run in order
+  finds what its tools alone hide.
+- **From the app promo of 2026-11-30** (ADR-150): a version's fix for
+  crossed titles should name `overrides`, not `set_param`; an export's
+  path is joined with a backslash after a folder given with forward
+  slashes; font files are not collected with a project; an engine or
+  onboard bed among the ambience sounds.
 - **Next from the 2026-11-19 survey of the MCP tools**: a dissolve between
   angles and a switch by who is speaking, a luma key, curved text, an
   audio spectrum graphic.

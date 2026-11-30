@@ -208,7 +208,7 @@ async function grab(seconds: number[], width: number, before = false, beforeClip
  * sheets. The label sits outside the picture (ADR-121): stamped on its top
  * left it hid the third film test's section labels, which then looked
  * clipped. */
-async function tiles(frames: { src: CanvasImageSource | null; label: string; w: number; h: number }[], tileWidth: number, columns: number): Promise<string> {
+async function tiles(frames: { src: CanvasImageSource | null; label: string; w: number; h: number }[], tileWidth: number, columns: number, grid = false): Promise<string> {
   const cols = Math.min(columns, frames.length), rows = Math.ceil(frames.length / cols), gap = 6, strip = 18;
   const h = Math.round((frames.find((f) => f.src)?.h ?? 9) * tileWidth / (frames.find((f) => f.src)?.w ?? 16));
   const out = new OffscreenCanvas(cols * (tileWidth + gap) + gap, rows * (h + strip + gap) + gap);
@@ -219,6 +219,32 @@ async function tiles(frames: { src: CanvasImageSource | null; label: string; w: 
   for (const [i, f] of frames.entries()) {
     const x = gap + (i % cols) * (tileWidth + gap), y = gap + Math.floor(i / cols) * (h + strip + gap);
     if (f.src) ctx.drawImage(f.src, x, y, tileWidth, h);
+    // Lines every tenth of the picture, numbered along its top and left: a
+    // part's region is read off them (ADR-150). A dark line beside a light
+    // one shows over any picture.
+    if (grid && f.src) {
+      ctx.lineWidth = 1;
+      ctx.font = "bold 11px sans-serif";
+      for (let k = 1; k < 10; k++) {
+        const gx = Math.round(x + (tileWidth * k) / 10) + 0.5, gy = Math.round(y + (h * k) / 10) + 0.5;
+        for (const [d, color] of [[1, "rgba(0,0,0,0.45)"], [0, "rgba(255,255,255,0.6)"]] as const) {
+          ctx.strokeStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(gx + d, y);
+          ctx.lineTo(gx + d, y + h);
+          ctx.moveTo(x, gy + d);
+          ctx.lineTo(x + tileWidth, gy + d);
+          ctx.stroke();
+        }
+        const label = (k / 10).toFixed(1);
+        for (const [lx, ly] of [[gx + 3, y + 12], [x + 3, gy - 3]]) {
+          ctx.fillStyle = "rgba(0,0,0,0.7)";
+          ctx.fillRect(lx - 2, ly - 10, 20, 13);
+          ctx.fillStyle = "#fff";
+          ctx.fillText(label, lx, ly);
+        }
+      }
+    }
     ctx.font = "bold 13px sans-serif";
     ctx.fillStyle = "#fff";
     ctx.fillText(f.label, x + 2, y + h + 14);
@@ -306,6 +332,7 @@ const mcpHost: McpHost = {
     return out.map((o) =>
       "asset" in o ? { id: o.asset.id, name: o.asset.name, kind: o.asset.kind, duration: o.asset.duration, width: o.asset.width, height: o.asset.height, ...(o.asset.kind === "audio" ? { role: o.asset.role ?? null, ...(o.audioRole ? { audio_role: o.audioRole } : {}) } : {}) }
       : "lut" in o ? { lut_id: o.lut.id, name: o.lut.name, kind: "lut" }
+      : "font" in o ? { font: o.font, kind: "font" }
       : { src: o.file.src, name: o.file.name, error: o.error },
     );
   },
@@ -330,17 +357,17 @@ const mcpHost: McpHost = {
       for (const b of pics) b.close();
     }
   },
-  mediaSheet: async (assetId, times, tileWidth, columns) => {
+  mediaSheet: async (assetId, times, tileWidth, columns, grid) => {
     const a = store.get().project.assets.find((x) => x.id === assetId);
     if (!a) throw new Error(`No asset ${assetId}; describe_project lists them`);
     if (a.kind === "audio") throw new Error(`${a.name} is sound only; preview_media shows pictures and videos`);
     // A still is one tile: the whole picture, as imported.
     if (a.kind === "image") {
       const bmp = await createImageBitmap(await platform.blobFor(a.src));
-      return tiles([{ src: bmp, label: `${bmp.width}x${bmp.height}`, w: bmp.width, h: bmp.height }], tileWidth, 1);
+      return tiles([{ src: bmp, label: `${bmp.width}x${bmp.height}`, w: bmp.width, h: bmp.height }], tileWidth, 1, grid);
     }
     const pics = await sourceFrames(a, times, tileWidth, projectWork.capture());
-    return tiles(times.map((t, i) => ({ src: pics[i], label: `${+t.toFixed(2)} s`, w: a.width || 16, h: a.height || 9 })), tileWidth, columns);
+    return tiles(times.map((t, i) => ({ src: pics[i], label: `${+t.toFixed(2)} s`, w: a.width || 16, h: a.height || 9 })), tileWidth, columns, grid);
   },
   mediaShots: async (assetId, o) => {
     const a = store.get().project.assets.find((x) => x.id === assetId);

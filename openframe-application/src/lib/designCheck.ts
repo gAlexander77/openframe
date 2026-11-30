@@ -26,7 +26,7 @@ import { gridStructure, sourceToTimeline } from "./analysis/musicMap";
 import { CLICK_DB, DIP_DB, TAIL_DB, type EdgeReport } from "./analysis/edges";
 import { continues, wholeSoundEffect } from "./audio";
 import { crossfadeJoin } from "./crossfadeJoin";
-import { calloutsOffFrame } from "./versionCallouts";
+import { calloutsOffFrame, textOverCallouts } from "./versionCallouts";
 import type { Clip, CompoundClip, Id, Project, TextClip, Track, VisualClip } from "./project/types";
 import { layerAt, type Layer } from "./render/plan";
 
@@ -78,19 +78,27 @@ export interface Measured {
   joins?: EdgeReport[];
   /** Why not every join was measured. */
   joinsNote?: string;
+  /** Font families the titles name that this computer cannot draw: they
+   * show in the fallback face (ADR-150). */
+  fontsMissing?: string[];
 }
+
+/** A turned title's letters in its own frame: its middle on the canvas, its
+ * half sizes before the turn, and the turn in degrees. */
+type Turned = { cx: number; cy: number; hw: number; hh: number; deg: number };
 
 /** The letters of a title (with their box or outline, not the raster's
  * empty margin for a shadow or glow) at frame `f` of its own timeline, in
  * canvas pixels. `room`: pixels more on every side (the outline a version
  * leaves room for). */
-function letterBox(p: Project, c: TextClip, f: number, room = 0): { box: PixelBox; opacity: number; scale: number } | null {
+function letterBox(p: Project, c: TextClip, f: number, room = 0): { box: PixelBox; opacity: number; scale: number; turned?: Turned } | null {
   const layer = layerAt(p, c as VisualClip, f);
   if (!layer) return null;
   const b = layerBox(p, c as VisualClip, layer);
   const reach = lookReach(c.style, p.height / 1080);
   const inset = (Math.max(0, textPad(p, c) - Math.max(reach.box, reach.stroke + reach.stroke2)) - room) * layer.scale;
-  return { box: { left: b.cx - b.hw + inset, right: b.cx + b.hw - inset, top: b.cy - b.hh + inset, bottom: b.cy + b.hh - inset }, opacity: layer.opacity, scale: layer.scale };
+  const turned = Math.abs(layer.rotation % 360) > 0.01 ? { cx: b.cx, cy: b.cy, hw: b.w / 2 - inset, hh: b.h / 2 - inset, deg: layer.rotation } : undefined;
+  return { box: { left: b.cx - b.hw + inset, right: b.cx + b.hw - inset, top: b.cy - b.hh + inset, bottom: b.cy + b.hh - inset }, opacity: layer.opacity, scale: layer.scale, ...(turned ? { turned } : {}) };
 }
 
 /**
@@ -164,7 +172,7 @@ function throughLayer(p: Project, layer: Layer, b: PixelBox): PixelBox {
  * clips that show it: with its opacity and the scale it is drawn at. The
  * box check_project judges, and the one versions keep inside the zone
  * (`room`: an outline's reach more on every side). */
-export function seenLetters(p: Project, s: SeenText, f = s.start + Math.floor(s.duration / 2), room = 0): { box: PixelBox; opacity: number; scale: number; mid: number } | null {
+export function seenLetters(p: Project, s: SeenText, f = s.start + Math.floor(s.duration / 2), room = 0): { box: PixelBox; opacity: number; scale: number; mid: number; turned?: Turned } | null {
   const layers: Layer[] = [];
   let at = f;
   let view: Project = p;
@@ -184,7 +192,7 @@ export function seenLetters(p: Project, s: SeenText, f = s.start + Math.floor(s.
     opacity *= l.opacity;
     scale *= Math.min(Math.abs(l.scale), Math.abs(l.scaleY ?? l.scale));
   }
-  return { box, opacity, scale, mid: f };
+  return { box, opacity, scale, mid: f, ...(g.turned && !s.via.length ? { turned: g.turned } : {}) };
 }
 
 /** An outline, shadow or box gives a title its own contrast. */
@@ -714,13 +722,24 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
     });
   }
 
+  // A family nobody installed or imported draws as the fallback face, and
+  // a branded ad then looks like any other (ADR-150).
+  for (const font of measured.fontsMissing ?? []) {
+    const using = texts.filter(({ c }) => c.style.font === font);
+    if (!using.length) continue;
+    add({ rule: "font_missing", level: "warning", clip_id: using[0].c.id, clip_ids: [...new Set(using.map(({ c }) => c.id))], message: `The font "${font}" is not on this computer: ${using.length === 1 ? "its title draws" : `its ${using.length} titles draw`} in the fallback face`, fix: "import_media the font's file (TTF, OTF, WOFF or WOFF2, its name the family), or name a font from list_catalog section fonts (set_text style.font, set_brand heading_font or body_font, set_caption_look style.font)" });
+  }
+
+  // A title or caption over the part a callout points at (ADR-150).
+  for (const k of textOverCallouts(p)) add({ rule: "text_over_callout", level: "warning", clip_id: k.text_id, clip_ids: [k.text_id, ...k.callout_ids], at: sec(k.at), message: k.message, fix: k.fix });
+
   if (smallCaptions.length) {
     const [first] = smallCaptions, need = Math.max(...smallCaptions.map((x) => x.need));
     add({ rule: "text_too_small", level: "warning", clip_id: first.id, at: first.at, message: `${smallCaptions.length === 1 ? "A caption is" : `${smallCaptions.length} captions are`} ${pct(first.size)}% of the frame's height (size ${Math.round(first.size)}); ${first.why}`, fix: `set_text clip_ids (the captions) style.size ${need} or more` });
   }
 
   const fonts = [...new Set(texts.map(({ c }) => c.style.font))];
-  if (fonts.length > 2) add({ rule: "too_many_fonts", level: "warning", message: `${fonts.length} font families (${fonts.join(", ")}); professional work uses at most two`, fix: "set_text style.font to one display face for headlines and one sans for the rest" });
+  if (fonts.length > 2) add({ rule: "too_many_fonts", level: "warning", message: `${fonts.length} font families (${fonts.join(", ")}); professional work uses at most two`, fix: "set_text style.font to one display face for headlines and one sans for the rest (set_caption_look style.font sets every caption's)" });
 
   // Photosensitivity: at most three flashes in any second (WCAG 2.3.1).
   for (const { c } of all) {
@@ -877,7 +896,17 @@ function textOverlaps(p: Project, texts: SeenText[]): Finding[] {
       const f = Math.round((lo + hi) / 2);
       const ga = seenLetters(p, a, f), gb = seenLetters(p, b, f);
       if (!ga || !gb || ga.opacity < 0.05 || gb.opacity < 0.05) continue;
-      const w = Math.min(ga.box.right, gb.box.right) - Math.max(ga.box.left, gb.box.left), h = Math.min(ga.box.bottom, gb.box.bottom) - Math.max(ga.box.top, gb.box.top);
+      let w = Math.min(ga.box.right, gb.box.right) - Math.max(ga.box.left, gb.box.left), h = Math.min(ga.box.bottom, gb.box.bottom) - Math.max(ga.box.top, gb.box.top);
+      // Two titles turned alike (a tilted badge over its tag) are judged in
+      // their own frame: their upright boxes cross where the letters do not
+      // (ADR-150: the check named add_ad_element's own offer badge).
+      const ua = ga.turned, ub = gb.turned;
+      if (ua && ub && Math.abs(ua.deg - ub.deg) < 0.5) {
+        const rad = (-ua.deg * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+        const ax = cos * ua.cx - sin * ua.cy, ay = sin * ua.cx + cos * ua.cy, bx = cos * ub.cx - sin * ub.cy, by = sin * ub.cx + cos * ub.cy;
+        w = Math.min(ax + ua.hw, bx + ub.hw) - Math.max(ax - ua.hw, bx - ub.hw);
+        h = Math.min(ay + ua.hh, by + ub.hh) - Math.max(ay - ua.hh, by - ub.hh);
+      }
       if (w <= tol || h <= tol) continue;
       // A title over captions: one finding for the title, every caption in it.
       const [title, cap, tb, cb] = a.c.caption && !b.c.caption ? [b, a, gb.box, ga.box] : [a, b, ga.box, gb.box];

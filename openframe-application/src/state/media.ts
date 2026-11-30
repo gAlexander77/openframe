@@ -15,6 +15,7 @@ import type { Asset, Id, LutFile } from "../lib/project/types";
 import { placeAsset, placeSourceEdit } from "../lib/drop";
 import { platform, type ImportedFile } from "../platform";
 import { edit, provide } from "./actions";
+import { importFontSources, isFontName } from "./fonts";
 import { importLuts, isLutName } from "./luts";
 import { store } from "./store";
 import { dismiss, toast, updateToast } from "./toast";
@@ -31,7 +32,7 @@ const codecName = (c: string | undefined) => (c ? (CODEC_NAMES[c] ?? c.toUpperCa
 
 /** What became of one file of an import, in the order given: its asset, or
  * the LUT it was, or why it failed (import_media answers every one). */
-export type ImportOutcome = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } | { file: ImportedFile; lut: LutFile } | { file: ImportedFile; error: string };
+export type ImportOutcome = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } | { file: ImportedFile; lut: LutFile } | { file: ImportedFile; font: string } | { file: ImportedFile; error: string };
 
 /** Probe and add files as assets. Returns the ones that worked; each
  * failure gets a toast that names the file and the reason. */
@@ -64,9 +65,18 @@ export async function importEach(files: ImportedFile[], signal = projectWork.cap
   const cubes = out.flatMap((o) => ("lutFile" in o ? [o.file] : []));
   const luts = cubes.length ? await importLuts(cubes, undefined, signal) : [];
   if (luts.length) toast(luts.length === 1 ? `LUT ${luts[0].name} is ready in Adjust > LUT` : `${luts.length} LUTs are ready in Adjust > LUT`);
+  // A font is the viewer's, not the project's: titles name it by family.
+  const faces = out.flatMap((o) => ("fontFile" in o ? [o.file] : []));
+  const fonts = faces.length ? await importFontSources(faces) : [];
+  const families = fonts.flatMap((f) => ("family" in f ? [f.family] : []));
+  if (families.length) toast(families.length === 1 ? `Font ${families[0]} is ready in the font list` : `${families.length} fonts are ready in the font list`);
   return signal.aborted
     ? []
     : out.map((o): ImportOutcome => {
+        if ("fontFile" in o) {
+          const f = fonts[faces.indexOf(o.file)];
+          return "family" in f ? { file: o.file, font: f.family } : { file: o.file, error: f.error };
+        }
         if (!("lutFile" in o)) return o;
         const lut = luts.find((l) => l.src === o.file.src);
         return lut ? { file: o.file, lut } : { file: o.file, error: "not a LUT this app can read (a 1D or 3D .cube)" };
@@ -81,7 +91,7 @@ export async function probeFiles(files: ImportedFile[], signal = projectWork.cap
   return (await probeEach(files, signal)).flatMap((o) => ("asset" in o ? [o.asset] : []));
 }
 
-type Probed = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } | { file: ImportedFile; lutFile: true } | { file: ImportedFile; error: string };
+type Probed = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } | { file: ImportedFile; lutFile: true } | { file: ImportedFile; fontFile: true } | { file: ImportedFile; error: string };
 
 /**
  * Each file probed, in order. The format is told by the file, never by the
@@ -101,6 +111,10 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal): Promise<Pr
     };
     if (isLutName(sourceName(given.src))) {
       out.push({ file: given, lutFile: true });
+      continue;
+    }
+    if (isFontName(sourceName(given.src))) {
+      out.push({ file: given, fontFile: true });
       continue;
     }
     try {

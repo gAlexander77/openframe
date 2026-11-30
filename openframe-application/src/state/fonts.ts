@@ -6,10 +6,13 @@
 // back to the system font, as in CapCut.
 
 import { useSyncExternalStore } from "react";
+import { sourceName } from "../lib/mediaKind";
+import { platform } from "../platform";
 import { toast } from "./toast";
 
 const DIR = "fonts";
 const FONT_FILE = /\.(ttf|otf|woff2?)$/i;
+export const isFontName = (name: string) => FONT_FILE.test(name);
 let imported: string[] = [];
 let system: string[] = [];
 const listeners = new Set<() => void>();
@@ -80,6 +83,42 @@ export async function importFonts(files: File[]): Promise<string[]> {
   }
   publish();
   return out;
+}
+
+/** Import fonts by where they live (import_media, a path or an address):
+ * each is drawn under the name given, without its extension, and kept for
+ * next time. Answers each one's family, or why it failed. */
+export async function importFontSources(files: { name: string; src: string }[]): Promise<({ family: string } | { error: string })[]> {
+  const out: ({ family: string } | { error: string })[] = [];
+  for (const f of files) {
+    try {
+      const ext = sourceName(f.src).match(FONT_FILE)?.[0] ?? ".ttf";
+      const [family] = await importFonts([new File([await platform.blobFor(f.src)], `${familyOf(f.name)}${ext}`)]);
+      out.push(family ? { family } : { error: "it could not be read as a font (TTF, OTF, WOFF or WOFF2)" });
+    } catch {
+      out.push({ error: "it could not be read: check that the path or address is right" });
+    }
+  }
+  return out;
+}
+
+/** Whether text set in this family draws in it on this computer, or in the
+ * fallback face: its letters are measured beside two generic faces, and a
+ * family that measures as both is not here. (document.fonts.check answers
+ * true for a family nobody has, since nothing needs loading.) */
+export async function fontDraws(family: string): Promise<boolean> {
+  try {
+    const name = `"${family.replace(/["\\]/g, "")}"`;
+    await document.fonts.load(`72px ${name}`).catch(() => undefined);
+    const g = new OffscreenCanvas(8, 8).getContext("2d")!;
+    const width = (font: string) => {
+      g.font = `72px ${font}`;
+      return g.measureText("mmmmmmmmlliWQ@ 0123456789").width;
+    };
+    return ["monospace", "serif"].some((generic) => Math.abs(width(`${name}, ${generic}`) - width(generic)) > 0.01);
+  } catch {
+    return true;
+  }
 }
 
 export const canListSystemFonts = () => typeof (window as unknown as { queryLocalFonts?: unknown }).queryLocalFonts === "function";

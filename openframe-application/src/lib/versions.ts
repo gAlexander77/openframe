@@ -855,8 +855,16 @@ function layOut(master: Project, q: Project, m: Measured, plan: { f: number; lef
       // A group's type shrinks with it, but not under the readable size (a
       // split screen's labels fitted to a square frame).
       const fc = c.type === "text" && f < 1 ? Math.min(1, Math.max(f, floor / c.style.size)) : f;
-      const v = Math.abs(fc - 1) > 1e-6 ? shrink(c, fc) : c;
+      let v = Math.abs(fc - 1) > 1e-6 ? shrink(c, fc) : c;
       const rel = rest - c.start;
+      // A line held at the readable size can stand wider than the group's
+      // room: it wraps there, since no shrinking of the rest makes it fit
+      // (ADR-150: a 9:16 end card's subline held at 31 was 984 px in a 756
+      // px column, and the card was shrunk to a third around it).
+      if (R && v.type === "text") {
+        const wide = boxOf(q, v, rel);
+        if (wide.right - wide.left > R.right - R.left + 0.5) v = { ...v, style: { ...v.style, maxWidth: +Math.max(0.1, (R.right - R.left - 2 * textPad(q, v)) / q.width).toFixed(5) } };
+      }
       // The part's center: its place in the group's layout, grown and fitted.
       const want = group
         ? { x: left + ((before[i].left + before[i].right) / 2 - was.left) * g * f, y: top + ((before[i].top + before[i].bottom) / 2 - was.top) * g * f }
@@ -873,7 +881,39 @@ function layOut(master: Project, q: Project, m: Measured, plan: { f: number; lef
       moved = mapPath(moved, "transform.y", (y) => +(y0 + dy / q.height + ((y - y0) * master.height * (y > y0 ? ky.out : ky.back)) / q.height).toFixed(5));
       placed.set(c.id, moved);
     });
-    return union(now.map((c) => boxOf(q, (placed.get(c.id) ?? c) as VisualClip, rest - c.start)));
+    const boxes = () => now.map((c) => boxOf(q, (placed.get(c.id) ?? c) as VisualClip, rest - c.start));
+    if (!held) return union(boxes());
+    // Type held at the readable size, or wrapped to the room, stands taller
+    // than its place in the layout: a part that was under another in the
+    // master (apart, in its column) is pushed down to stay under it, with
+    // every part below, and the stack is put back about its center.
+    const lift = (i: number, dy: number) => placed.set(now[i].id, mapPath((placed.get(now[i].id) ?? now[i]) as VisualClip, "transform.y", (y) => +(y + dy / q.height).toFixed(5)));
+    const order = now.map((_, i) => i).sort((a, b) => before[a].top - before[b].top);
+    let at = boxes();
+    const mid = () => {
+      const u = union(at);
+      return (u.top + u.bottom) / 2;
+    };
+    const was0 = mid();
+    let pushed = false;
+    for (let n = 1; n < order.length; n++) {
+      const j = order[n];
+      let need = 0;
+      for (const i of order.slice(0, n)) {
+        if (before[j].top < before[i].bottom - 1 || Math.min(before[i].right, before[j].right) - Math.max(before[i].left, before[j].left) <= 0) continue;
+        need = Math.max(need, at[i].bottom + Math.max((4 * q.height) / 1080, (before[j].top - before[i].bottom) * g * f) - at[j].top);
+      }
+      if (need <= 0.5) continue;
+      for (const k of order.slice(n)) lift(k, need);
+      at = boxes();
+      pushed = true;
+    }
+    if (pushed) {
+      const back = was0 - mid();
+      now.forEach((_, i) => lift(i, back));
+      at = boxes();
+    }
+    return union(at);
   };
   let f = plan.f;
   let u = place(f, plan.left, plan.top);
@@ -1495,7 +1535,10 @@ function settleTitles(q: Project, pictures: Set<Id>): Project {
 
 /** Nearby independent titles form a vertical stack too. Wrapping one must
  * make room for the others, retaining the master's order and pixel gap.
- * Explicit groups and compound cards already keep their layout together. */
+ * Explicit groups and compound cards already keep their layout together.
+ * Two titles side by side in the master (one row, apart: "15 widgets" left
+ * of "7 sims") that a narrower frame draws across each other are stacked,
+ * the left one over the right, about the row they shared (ADR-150). */
 function separateTitles(master: Project, q: Project, pictures: Set<Id>): Project {
   const run = (before: Track[], after: Track[]) => {
     const m = { ...master, tracks: before }, view = { ...q, tracks: after };
@@ -1548,9 +1591,28 @@ function separateTitles(master: Project, q: Project, pictures: Set<Id>): Project
       list.forEach((v, i) => {
         const dy = (top - fitted[i].top) / q.height;
         moved.set(v.id, mapPath(v, "transform.y", (y) => +(y + dy).toFixed(6)));
+        fittedBoxes.set(v.id, { ...fitted[i], top, bottom: top + heights[i] });
         top += heights[i] + (gaps[i] ?? 0);
       });
     }
+    // Side by side in the master, across each other here: stacked.
+    const z = titleZone(q), low = z.top * q.height, high = (1 - z.bottom) * q.height, gap = 0.015 * q.height;
+    const rows = titles.filter((c) => now.has(c.id)).sort((a, b) => boxes.get(a.id)!.left - boxes.get(b.id)!.left);
+    for (const [i, a] of rows.entries())
+      for (const b of rows.slice(i + 1)) {
+        if (a.start >= clipEnd(b) || b.start >= clipEnd(a)) continue;
+        const x = boxes.get(a.id)!, y = boxes.get(b.id)!;
+        if (x.right > y.left + 0.5 || Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) <= 0) continue;
+        const fa = fittedBoxes.get(a.id)!, fb = fittedBoxes.get(b.id)!;
+        if (Math.min(fa.right, fb.right) - Math.max(fa.left, fb.left) <= 0.5 || Math.min(fa.bottom, fb.bottom) - Math.max(fa.top, fb.top) <= 0.5) continue;
+        const ha = fa.bottom - fa.top, hb = fb.bottom - fb.top, total = ha + gap + hb;
+        const top = Math.max(low, Math.min(high - total, (fa.top + fa.bottom + fb.top + fb.bottom) / 4 - total / 2));
+        for (const [c, box, to] of [[a, fa, top], [b, fb, top + ha + gap]] as const) {
+          const v = (moved.get(c.id) ?? now.get(c.id)!) as VisualClip;
+          moved.set(c.id, mapPath(v, "transform.y", (yy) => +(yy + (to - box.top) / q.height).toFixed(6)));
+          fittedBoxes.set(c.id, { ...box, top: to, bottom: to + (box.bottom - box.top) });
+        }
+      }
     return after.map((t) => ({ ...t, clips: t.clips.map((c) => moved.get(c.id) ?? c) }));
   };
   return { ...q, tracks: run(master.tracks, q.tracks), ...(q.compounds ? { compounds: q.compounds.map((c) => {

@@ -122,7 +122,7 @@ schema), and the server says `tools.listChanged: true`:
 suits a client that loads tools on demand (Claude Code and Codex with a
 large model). A small model loses its way among that many, and some
 clients accept no more than 128 tools, or 40. Ask for the short list
-instead: 56 tools that take a video from footage to an export, and
+instead: 58 tools that take a video from footage to an export, and
 `call_tool`, which runs any of the others by name, about 20,000 tokens.
 
 - **HTTP**: `http://127.0.0.1:47280/mcp?tools=core`.

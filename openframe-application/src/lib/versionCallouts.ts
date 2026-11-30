@@ -27,6 +27,7 @@
 // by its center and size, its angle kept; the footage's anchor point, in
 // and out animations and wiggle are not followed (as ADR-120's anchors).
 
+import { titleZone } from "./align";
 import { anchorOf } from "./anchors";
 import { thin } from "./analysis/track";
 import type { Rect01 } from "./analysis/subject";
@@ -497,4 +498,92 @@ export function calloutsOffFrame(p: Project): OffFrame[] {
     out.set(key, !was || (k.part === "shape" && was.part !== "shape") ? mine : { ...was, clip_ids: ids, leaves: Math.min(was.leaves, mine.leaves) });
   }
   return [...out.values()].map(({ part: _, ...x }) => x).sort((a, b) => a.worst - b.worst);
+}
+
+/** A title or caption drawn across what a callout points at (check_project,
+ * add_callout). */
+export interface CoveredCallout {
+  text_id: Id;
+  /** The callout's parts: a ring first, then its dim. */
+  callout_ids: Id[];
+  /** Timeline frame of its worst moment. */
+  at: number;
+  /** The share of the part pointed at that the letters cover there. */
+  share: number;
+  message: string;
+  fix: string;
+}
+
+/**
+ * The titles and captions drawn across what a callout points at (ADR-150).
+ * An app whose product sits at the frame's edges (an overlay, a HUD, a
+ * toolbar) is shown with a ring around a part while a caption says its
+ * name, and captions sit by default where the part is: the RacePulse promo
+ * test ringed its pedal trace under the caption naming it, and the check
+ * passed it, the caption's contrast being fine. Judged every sixth of a
+ * second both show, once the text has played its in and before its out, a
+ * tenth of the part or more under the letters; `only` judges those callouts
+ * alone. A title pinned to the picture (anchor) was placed against it by
+ * hand and a ring around a title holds it: neither is judged. The fix moves
+ * the text by the shorter way that stays inside the title-safe area.
+ */
+export function textOverCallouts(p: Project, only?: Set<Id>): CoveredCallout[] {
+  const byId = clipsById(p);
+  const texts = seenTexts(p).filter((s) => !s.via.length && !anchorOf(s.c));
+  const zone = titleZone(p), gap = 0.02 * p.height;
+  const step = Math.max(1, secondsToFrames(1 / 6, p.fps));
+  const sec = (f: number) => +framesToSeconds(f, p.fps).toFixed(2);
+  const inZone = (top: number, bottom: number) => top >= zone.top * p.height - 0.5 && bottom <= (1 - zone.bottom) * p.height + 0.5;
+  const out = new Map<string, CoveredCallout & { part: Part }>();
+  for (const k of calloutsOf(p)) {
+    if (k.part === "point" || k.title || !k.follows || (only && !only.has(k.id))) continue;
+    const c = byId.get(k.id);
+    if (!c || !("transform" in c)) continue;
+    for (const s of texts) {
+      if (s.c.group && s.c.group === c.group) continue;
+      const lo = Math.max(c.start, s.start + (s.c.animIn?.duration ?? 0)), hi = Math.min(c.start + c.duration, s.start + s.duration - (s.c.animOut?.duration ?? 0)) - 1;
+      let worst: { share: number; f: number; b: Box; l: Box } | undefined;
+      for (let f = lo; f <= hi; f += step) {
+        const l = seenLetters(p, s, f);
+        if (!l || l.opacity < 0.05) continue;
+        const spot = calloutSpot(p, c, k.part, f - c.start), b = boxOfSpot(spot);
+        const w = Math.min(b.right, l.box.right) - Math.max(b.left, l.box.left), h = Math.min(b.bottom, l.box.bottom) - Math.max(b.top, l.box.top);
+        if (w <= 0 || h <= 0) continue;
+        const share = (w * h) / Math.max(1, spot.w * spot.h);
+        if (share >= 0.1 && (!worst || share > worst.share)) worst = { share, f, b, l: l.box };
+      }
+      if (!worst) continue;
+      const key = `${c.group ?? c.id}/${s.key}`;
+      const was = out.get(key);
+      const ids = was ? (k.part === "shape" ? [c.id, ...was.callout_ids] : [...was.callout_ids, c.id]) : [c.id];
+      // The ring speaks for its dim: it is what the eye follows.
+      if (was && !(k.part === "shape" && was.part !== "shape")) {
+        out.set(key, { ...was, callout_ids: ids });
+        continue;
+      }
+      const { b, l } = worst;
+      const moves = [b.top - gap - l.bottom, b.bottom + gap - l.top].filter((d) => inZone(l.top + d, l.bottom + d)).sort((x, y) => Math.abs(x) - Math.abs(y));
+      const keyed = !!s.c.keyframes?.["transform.y"];
+      const y = moves.length && !keyed ? +(s.c.transform.y + moves[0] / p.height).toFixed(3) : undefined;
+      const what = s.c.caption ? `The caption "${s.c.text.slice(0, 24)}"` : `"${s.c.text.slice(0, 24)}"`;
+      const fix =
+        y === undefined
+          ? "there is no room for it above or below that part inside the title-safe area: show it before or after the callout (trim_clip), or frame the shot so the part sits clear of it (frame_region place_at)"
+          : s.c.caption
+            ? `set_param transform.y ${y} on ${s.c.id} moves this caption clear of it (set_caption_look y ${y} moves every caption there), or frame the shot so the part sits clear of the captions (frame_region place_at)`
+            : s.c.group
+              ? `transform_group group_id "${s.c.group}" y ${+(moves[0] / p.height).toFixed(3)} moves its whole design clear of it`
+              : `set_param transform.y ${y} on ${s.c.id} moves it clear of it`;
+      out.set(key, {
+        text_id: s.c.id,
+        callout_ids: ids,
+        at: worst.f,
+        share: +worst.share.toFixed(2),
+        part: k.part,
+        message: `${what} is drawn across what ${nameOf(c, k.part)} (${c.id}) points at: it covers ${Math.round(worst.share * 100)}% of that part at ${sec(worst.f)} s`,
+        fix,
+      });
+    }
+  }
+  return [...out.values()].map(({ part: _, ...x }) => x).sort((x, y) => x.at - y.at);
 }

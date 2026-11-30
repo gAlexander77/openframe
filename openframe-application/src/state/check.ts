@@ -11,11 +11,13 @@ import { useSyncExternalStore } from "react";
 import { exportStills } from "../engine/export";
 import { decodeMono } from "../engine/analyze";
 import { hiddenNote } from "../lib/behind";
+import { FONTS } from "../lib/catalog";
 import { boxPixels, measureLook, tailLevels, unevenFade } from "../lib/contrast";
-import { checkProject, contrastTargets, joinTargets, tailTargets, withoutTitles, type CheckKind, type Measured } from "../lib/designCheck";
+import { checkProject, contrastTargets, joinTargets, seenTexts, tailTargets, withoutTitles, type CheckKind, type Measured } from "../lib/designCheck";
 import { getAsset } from "../lib/project/ops";
 import type { Id, Project } from "../lib/project/types";
 import { joinEdge } from "./audition";
+import { fontDraws } from "./fonts";
 import { measureBehind } from "./behind";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
@@ -47,6 +49,12 @@ export const MAX_JOINS = 24;
  */
 export async function measureForCheck(p: Project, opts: { progress?: (p: MeasureProgress) => void; signal?: AbortSignal; sound?: boolean } = {}): Promise<Measured> {
   const out: Measured = {};
+  // The families the titles name that do not draw here. The built-in list
+  // falls back by design (Inter is the system's sans where it is not
+  // installed): only a family somebody chose is judged.
+  const missing: string[] = [];
+  for (const font of new Set(seenTexts(p).map((t) => t.c.style.font))) if (!FONTS.includes(font) && !(await fontDraws(font))) missing.push(font);
+  if (missing.length) out.fontsMissing = missing;
   const { targets, skipped } = contrastTargets(p);
   const frames = [...new Set(targets.flatMap((t) => [...t.samples, ...(t.fades ?? [])].map((s) => s.frame)))].sort((a, b) => a - b);
   const tails = opts.sound === false ? [] : tailTargets(p);

@@ -29,8 +29,8 @@ function host() {
       h.sheets.push([times, width, columns]);
       return "iVBOR";
     },
-    async mediaSheet(assetId: string, times: number[], width: number, columns: number) {
-      h.sheets.push([assetId, times, width, columns]);
+    async mediaSheet(assetId: string, times: number[], width: number, columns: number, grid?: boolean) {
+      h.sheets.push([assetId, times, width, columns, ...(grid ? ["grid"] : [])]);
       return "iVBOR";
     },
     async fileSheet(src: string, times: number[] | undefined, count: number, width: number, columns: number) {
@@ -698,6 +698,28 @@ describe("what the Codex film test found (2026-10-19)", () => {
     await call(h, "tools/call", { name: "preview_media", arguments: { asset_id: "a1", columns: 8, count: 8 } });
     expect(h.sheets.at(-1)![3]).toBe(8);
     for (const n of ["preview_frames", "preview_motion", "preview_media"]) expect(listTools().find((t) => t.name === n)!.inputSchema.properties!.columns.maximum, n).toBe(8);
+  });
+
+  it("shows one frame of a recording large, ruled in tenths when asked, and keeps a sheet of many small (ADR-150)", async () => {
+    const h = host();
+    const media = (args: Record<string, unknown>) => call(h, "tools/call", { name: "preview_media", arguments: { asset_id: "a1", ...args } });
+    // One frame is looked at for what is in it: 960 wide unless a width is given.
+    await media({ times: [9] });
+    expect(h.sheets.at(-1)).toEqual(["a1", [9], 960, 4]);
+    await media({ times: [9], grid: true, tile_width: 1280 });
+    expect(h.sheets.at(-1)).toEqual(["a1", [9], 1280, 4, "grid"]);
+    // Two frames may be as large; a sheet of more is held to 640 and says so.
+    await media({ times: [3, 9], tile_width: 1000 });
+    expect(h.sheets.at(-1)![2]).toBe(1000);
+    const many = await media({ times: [3, 9, 15], tile_width: 1000 });
+    expect(h.sheets.at(-1)![2]).toBe(640);
+    const parts = (r: Awaited<ReturnType<typeof call>>) => (r!.result as { content: { type: string; text?: string }[] }).content;
+    expect(parts(many).find((c) => c.type === "text")!.text).toBe("These 3 frames are 640 wide, not 1000: a tile over 640 is for one or two frames (times with one or two entries).");
+    // A sheet spread over the file keeps its size and says nothing.
+    const spread = await media({ count: 8 });
+    expect(h.sheets.at(-1)![2]).toBe(320);
+    expect(parts(spread)).toHaveLength(1);
+    expect(listTools().find((t) => t.name === "preview_media")!.inputSchema.properties!.tile_width.maximum).toBe(1280);
   });
 
   it("looks inside an exported file with preview_media file, importing nothing", async () => {
