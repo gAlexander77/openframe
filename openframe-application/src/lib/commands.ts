@@ -66,7 +66,7 @@ import { applyEffectPreset } from "./effectPresets";
 import { ATTRIBUTE_GROUPS, copyAttributes, pasteAttributes, type AttributeGroup } from "./attributes";
 import { cleanCompressor, COMPRESSOR_PRESETS, compressorPreset, type CompressorPreset } from "./compressor";
 import { applyVoicePreset, VOICE_PRESETS, cleanFx, ECHO_DEFAULT, FILTER_DEFAULTS, REVERB_PRESETS, soundFxSummary, TAPE_STOP_DEFAULT, type FilterKind, FX_RANGES, type FxKey, type ReverbPreset } from "./soundFx";
-import { alignClips, ALIGNS, distributeClips, frameClips, frameMoves, frameRegion, pictureAspect, type Align, type Axis, type Frame, type Region } from "./align";
+import { alignClips, ALIGNS, distributeClips, enlargement, frameClips, frameMoves, frameRegion, pictureAspect, type Align, type Axis, type Frame, type Region } from "./align";
 import { MASK_SHAPES, maskReach, newMask, sizeForAspect, type MaskShape } from "./mask";
 import { cropClips, cropToRatio, CROP_RATIOS, MIN_CROP, validCrop, type CropRatio } from "./crop";
 import { cutMusic, MAX_CROSSFADE, MUSIC_CROSSFADE, MusicCutError, repeatMusic, setCrossfade, type MusicCut } from "./musicCut";
@@ -3505,7 +3505,7 @@ export const COMMANDS: Command[] = [
     input: S.obj(
       {
         clip_id: S.str("Video or image clip id"),
-        region: { ...REGION_SCHEMA, description: "The part of the picture to show (or to start from when to_region is given): fractions, x and y its top-left corner" },
+        region: { ...REGION_SCHEMA, description: "The part to show or start from, in source fractions with x and y at its top left. A note flags enlargement over 2x on the canvas" },
         to_region: { ...REGION_SCHEMA, description: "Where the move ends: the part of the picture shown at `to`" },
         mode: S.str("How the region meets the canvas", { enum: ["fill", "fit"] }),
         from: S.num("Timeline seconds the move starts; default the clip's start"),
@@ -3519,9 +3519,14 @@ export const COMMANDS: Command[] = [
       },
       ["clip_id"],
     ),
-    run: (p, a) => {
+    run: (p, a, report) => {
       const { clip, track } = clipOrThrow(p, a.clip_id);
       if (clip.type !== "video" && clip.type !== "image") throw new CommandError(`${clip.type} clips have no picture to frame`);
+      const framed = (q: Project) => {
+        const hint = report && enlargement(q, clipOrThrow(q, clip.id).clip);
+        if (hint) (report.notes ??= []).push(`${clip.id}: ${hint.message} Try a wider region with add_callout or a higher-resolution recording.`);
+        return q;
+      };
       if (track.locked) throw new CommandError(`track ${track.name} is locked`);
       const mode = a.mode === "fit" ? "fit" : "fill";
       const at = placeAt(a.place_at);
@@ -3539,13 +3544,13 @@ export const COMMANDS: Command[] = [
         moves.forEach((m, i) => {
           if (i && m.f <= moves[i - 1].f) throw new CommandError(`move ${i + 1} at ${list[i].at} s is not after move ${i} at ${list[i - 1].at} s: give the moves in order, a frame or more apart`);
         });
-        return frameMoves(p, clip.id, moves, mode);
+        return framed(frameMoves(p, clip.id, moves, mode));
       }
       if (a.region === undefined) throw new CommandError("give region (with to_region for one move), or moves");
       const rel = (s: unknown, fallback: number) => (s === undefined ? fallback : Math.max(0, Math.min(clip.duration - 1, f(p, s) - clip.start)));
       const from = rel(a.from, 0), to = rel(a.to, clip.duration - 1);
       if (a.to_region && to <= from) throw new CommandError("to must come after from, inside the clip");
-      return frameRegion(p, clip.id, regionOf(a.region), a.to_region ? { region: regionOf(a.to_region), from, to } : undefined, mode, at);
+      return framed(frameRegion(p, clip.id, regionOf(a.region), a.to_region ? { region: regionOf(a.to_region), from, to } : undefined, mode, at));
     },
   },
   {

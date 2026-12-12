@@ -274,7 +274,9 @@ describe("frame_region in a batch says the truth about what is pinned", () => {
     const moves = [{ region: { x: 0, y: 0, w: 0.62, h: 0.62 }, at: 4.9 }, { region: { x: 0, y: 0.03, w: 0.5, h: 0.5 }, at: 6.5 }];
     // Before: "c_... was moved by hand, so it is pinned there now: it follows c_...'s picture at x 0.15, y 0.522 of its source".
     const q = runCommand(p, "batch", { commands: [{ command: "frame_region", args: { clip_id: lib, moves } }] }, report);
-    expect(report.notes ?? []).toEqual([]);
+    // Only the enlargement tip, never a claim that the ring moved by hand.
+    expect(report.notes).toEqual([expect.stringContaining(`${lib}: The 2560x1440 source is enlarged 2.67x at 6.5 s`)]);
+    expect(report.notes![0]).not.toContain("moved by hand");
     // The ring still follows its five regions through the new framing.
     const id = rings.slice(0, 2).find((x) => clip<ColorClip>(p, x).shape?.fill === false)!;
     expect(clip(q, id).anchor!.keys).toEqual(clip(p, id).anchor!.keys);

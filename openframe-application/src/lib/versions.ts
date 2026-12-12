@@ -29,20 +29,20 @@
 import { onCanvas } from "./follow";
 import { subjectBox } from "./analysis/subject";
 import { titleWrap } from "./ads";
-import { titleZone, VERTICAL_SAFE } from "./align";
+import { titleZone, VERTICAL_SAFE, type Enlargement } from "./align";
 import { minTextSize } from "./brandKit";
 import { canvasSize } from "./canvas";
 import { EFFECTS } from "./catalog";
 import { CAPTION_WRAP, captionFit, captionMax, captionY } from "./captionLooks";
 import { DEFAULT_LINES, readableCaptions, withoutCaptions } from "./captions";
-import { seenLetters, seenTexts, seenShots, type Measured as CheckMeasured } from "./designCheck";
+import { seenLetters, seenTexts, seenShots, textOverlaps, upscaledShots, type Finding, type Measured as CheckMeasured } from "./designCheck";
 import { paramAt } from "./keyframes";
 import { clipEnd, findCompound, getAsset, liftRange, projectDuration, sourceTimeAt } from "./project/ops";
 import type { Clip, ColorClip, CompoundClip, Id, ImageClip, Keyframe, Project, TextClip, TextStyle, Track, VideoClip, VisualClip } from "./project/types";
 import { fittedSize, textLines, textPad } from "./render/size";
 import { lookFor, focusAt, restLayer, reframeShot, type Focus, type Looks, type OptionNote, type Reframe, type ShotTargets, type SubjectNote } from "./reframe";
 import { anchorOf, reanchor } from "./anchors";
-import { calloutReports, calloutsOf, followCallouts, followed, shotTargets, type CalloutReport } from "./versionCallouts";
+import { calloutReports, calloutsOf, followCallouts, followed, shotTargets, textOverCallouts, type CalloutReport } from "./versionCallouts";
 import { maskReach } from "./mask";
 import { lookReach } from "./textLook";
 import { framesToSeconds, secondsToFrames } from "./time";
@@ -2101,7 +2101,7 @@ function collide(q: Project): Collision[] {
           at,
           layer,
           box: { left: Math.round(v.left), top: Math.round(v.top), right: Math.round(v.right), bottom: Math.round(v.bottom) },
-          note: `${c.id} (${c.type === "color" ? "a shape" : c.type === "compound" ? "a compound clip" : "a picture"}) is drawn ${layer} the caption ${s.c.id} at ${at} s in this shape, across ${Math.round(h)} px of its letters: ${fix}move the captions (set_caption_look, or the version's overrides)`,
+          note: `${c.id} (${c.type === "color" ? "a shape" : c.type === "compound" ? "a compound clip" : "a picture"}) is drawn ${layer} the caption ${s.c.id} at ${at} s in this shape, across ${Math.round(h)} px of its letters: ${fix}move the caption in this version's overrides (clip_id ${s.c.id})`,
           depth: h / Math.max(1, letters.bottom - letters.top),
           ...(fix && !pointer ? { fix: { y: +y.toFixed(3), scale: +k.toFixed(2) } } : {}),
         });
@@ -2406,19 +2406,63 @@ export function expandVersions(a: { versions?: VersionSpec[]; ratios?: VersionRa
   return out;
 }
 
-/** Master seconds mapped through the same opening/end-card cut as cutDown.
- * Removed moments are omitted; the check sheet labels the frames it shows. */
-export function versionCheckFrames(master: Project, version: Project, times: number[], keepEnd?: number): number[] {
+/** A cut-down joins the retained tail at split, skipping removed frames. */
+function versionCut(master: Project, version: Project, keepEnd?: number) {
   const total = projectDuration(master), length = projectDuration(version);
   const card = endCardStart(master);
   const keep = keepEnd ?? (card === undefined ? 0 : total - card);
   const tail = Math.max(0, Math.min(keep, length - 1));
+  return { length, split: length - tail, removed: Math.max(0, total - length) };
+}
+
+/** Master seconds mapped through the same opening/end-card cut as cutDown.
+ * Removed moments are omitted; the check sheet labels the frames it shows. */
+export function versionCheckFrames(master: Project, version: Project, times: number[], keepEnd?: number): number[] {
+  const { length, split, removed } = versionCut(master, version, keepEnd);
   return times.flatMap((t) => {
     const f = secondsToFrames(t, master.fps);
-    if (length >= total || f < length - tail) return [Math.min(length - 1, f)];
-    if (tail && f >= total - tail) return [Math.min(length - 1, f - total + length)];
+    if (!removed || f < split) return [Math.min(length - 1, f)];
+    if (split < length && f >= split + removed) return [Math.min(length - 1, f - removed)];
     return [];
   });
+}
+
+/** master_at is for check_times, which always takes seconds of the original edit. */
+export interface VersionReview {
+  text_overlaps?: (Finding & { master_at: number; override?: VersionOverride })[];
+  upscaling?: (Enlargement & { master_at: number })[];
+}
+
+/** Review the final layout, including any manual overrides. Never suggest
+ * editing the master to fix a collision in one shape (ADR-151). */
+export function versionReview(master: Project, q: Project, keepEnd?: number, output: Pick<Project, "width" | "height"> = q, runs = seenShots(q, true)): VersionReview {
+  const { split, removed } = versionCut(master, q, keepEnd);
+  const masterTime = (frame: number) => +framesToSeconds(frame < split ? frame : frame + removed, master.fps).toFixed(4);
+  const review: VersionReview = {};
+  const large = upscaledShots(q, output, runs);
+  if (large.length) review.upscaling = large.map(h => ({ ...h, master_at: masterTime(secondsToFrames(h.at, q.fps)) }));
+  const hits = textOverlaps(q, seenTexts(q));
+  for (const k of textOverCallouts(q)) {
+    hits.push({
+      frame: k.at, clearY: k.clearY,
+      finding: { rule: "text_over_callout", level: "warning", clip_id: k.text_id, clip_ids: [k.text_id, ...k.callout_ids], at: +framesToSeconds(k.at, q.fps).toFixed(2), message: k.message, fix: k.fix },
+    });
+  }
+  if (!hits.length) return review;
+  const clips = new Map(q.tracks.flatMap(t => t.clips.map(c => [c.id, c] as const)));
+  const original = new Set(master.tracks.flatMap(t => t.clips.map(c => c.id)));
+  review.text_overlaps = hits.map(({ frame, finding, clearY }) => {
+    // Moving one part of a group moves all of it. A nested title uses
+    // another coordinate system. A cut may have generated a fresh id.
+    const c = clips.get(finding.clip_id!);
+    const override = c?.type === "text" && original.has(c.id) && !c.group && !anchorOf(c) && !c.keyframes?.["transform.y"]
+      && clearY !== undefined && Math.abs(clearY) <= 1 ? { clip_id: c.id, y: clearY } : undefined;
+    const fix = override
+      ? "Try this override in this version's overrides only. Merge it with any existing placement for the same clip and recheck with check_times at master_at."
+      : "Use this version's overrides to adjust placement or scale (a group moves together), or use save_projects and edit the saved copy. Recheck at master_at.";
+    return { ...finding, master_at: masterTime(frame), fix, ...(override ? { override } : {}) };
+  });
+  return review;
 }
 
 /** Apply the checker's cut alternative only to a measured uneven fade.

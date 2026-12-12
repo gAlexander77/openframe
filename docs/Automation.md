@@ -679,6 +679,40 @@ done.
 `describe_project` now names a clip's `name` and `group`, so an
 element's parts are easy to find.
 
+### Review a screen recording in each delivery shape
+
+1. Read the control's position using `preview_media` with one source time
+   and `grid: true`. Use `frame_region` for the move and `add_callout` to
+   identify the control. A note on the move or a `source_upscaled` tip
+   from `check_project` with `kind: "ad"` means source pixels are enlarged
+   over 2x on the canvas. Inspect small text before deciding to zoom less.
+2. Run `export_versions` with
+   `{"ratios":["16:9","9:16","1:1"],"resolution":"1080p","check":true}`.
+   On the short tool list use `call_tool` with name `export_versions`.
+   Look at the sheet and read `upscaling` for the chosen output size and
+   `text_overlaps` for crossed words and covered callout targets. A moving
+   ring can pass under a caption between the three default samples.
+3. For a finding at 3.2 s with `master_at: 9.2` in a shorter cut, pass
+   `"check_times":[9.2]`. The sheet labels that frame 3.2 s. To try a
+   placement, merge the returned `override` into the matching entry of
+   `versions`, keeping its other options. For example, for a four-second
+   portrait cut retaining the last two seconds of a ten-second master,
+   the follow-up arguments could be
+
+   ```json
+   {
+     "versions": [{"ratio":"9:16","duration":4,"overrides":[{"clip_id":"c_example","y":-0.058}]}],
+     "keep_end": 2,
+     "check": true,
+     "check_times": [9, 9.2, 9.5],
+     "resolution": "1080p"
+   }
+   ```
+
+   Use the actual clip ID and position. Inspect the entire move, including
+   adjacent titles. Keep the accepted overrides for export. If a group
+   needs internal changes, use `save_projects` and edit the copy.
+
 `set_animation` plays kinetic typography on titles: the presets
 `typewriter`, `letterRise`, `letterFade`, `wordPop`, `wordRise`,
 `wordSlide`, `lineRise`, `highlightSweep` and `underlineWipe`, or any

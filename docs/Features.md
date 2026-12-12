@@ -1542,7 +1542,7 @@ A quiet recording need not leave the music nearly silent.
   the same measuring (each title's contrast on the rendered picture, the
   sound's last seconds), progress and Cancel. What is made (General
   video, Ad, Social short, Cut to music) picks the rules. Findings are
-  grouped as text, timing and sound with counts, each in plain words
+  grouped under Text, Picture and timing, and Sound with counts, each in plain words
   with the control that fixes it; clicking one moves the playhead to it,
   selects its clip and opens the inspector tab with the fix. An edit
   marks the check out of date; Export shows the last check's counts and
@@ -1636,6 +1636,10 @@ Three doors, one engine ([[Automation]]):
   (`font_missing`); captions are set in the brand kit's body font; a
   version keeps an end card's parts apart on a tall frame and stacks two
   titles that sat side by side.
+  `frame_region` and the Ad check flag enlargement above 2x. The version
+  review checks the intended output resolution and catches text covering
+  moving callout targets. It gives the master time to inspect and suggests
+  placements for the affected version ([[ADR-151 Promo checks report source enlargement and version-specific fixes]]).
   From a blind test with a small model (ADR-149): `add_media_clip`
   takes `volume` (0 for a silent cutaway) and says when a cutaway's own
   sound plays; `add_ad_element end_card` takes a `subline` and leaves its

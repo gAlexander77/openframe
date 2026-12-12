@@ -13,7 +13,7 @@
 
 import { captionReading } from "./captions";
 import { isRoll } from "./credits";
-import { layerBox, TITLE_SAFE, titleZone, VERTICAL_SAFE } from "./align";
+import { enlargement, type Enlargement, layerBox, TITLE_SAFE, titleZone, VERTICAL_SAFE } from "./align";
 import { minTextSize } from "./brandKit";
 import { contrastFixes, endsByItself, hex, titleLook, type Backdrop, type PixelBox, type Tail, type TitleLook, type UnevenFade } from "./contrast";
 import { ANIMATIONS } from "./catalog";
@@ -548,6 +548,17 @@ function titleZoneFix(c: TextClip, kinds: Zone[], box: Box, z: Edges, nested: bo
   return `${out.join(", and ")} (${within})${c.group ? ", its group's other parts by the same amount" : ""}`;
 }
 
+/** One tip per foreground shot, even if a cutaway interrupts it. */
+export function upscaledShots(p: Project, output: Pick<Project, "width" | "height"> = p, runs = seenShots(p, true)): Enlargement[] {
+  const clips = new Map(p.tracks.flatMap(t => t.clips.map(c => [c.id, c] as const)));
+  const worst = new Map<Id, Enlargement>();
+  for (const r of runs) {
+    const hint = enlargement(p, clips.get(r.clipId)!, output, r.start, r.start + r.duration);
+    if (hint && hint.factor > (worst.get(r.clipId)?.factor ?? 0)) worst.set(r.clipId, hint);
+  }
+  return [...worst.values()];
+}
+
 export function checkProject(p: Project, kind: CheckKind = "any", measured: Measured = {}) {
   const out: Finding[] = [];
   const sec = (f: number) => +framesToSeconds(f, p.fps).toFixed(2);
@@ -704,7 +715,11 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   }
 
   // Titles drawn over each other, or over the captions (ADR-121).
-  out.push(...textOverlaps(p, texts));
+  for (const { finding } of textOverlaps(p, texts)) add(finding);
+
+  if (kind === "ad") for (const { clip_id, at, message } of upscaledShots(p)) {
+    add({ rule: "source_upscaled", level: "tip", clip_id, at, message, fix: "Inspect the detail with preview_frame. Try a wider frame_region and add_callout, or use a higher-resolution recording." });
+  }
 
   // Callouts that ride their footage off the frame (ADR-125), measured as
   // export_versions measures them in a version (ADR-122).
@@ -874,14 +889,14 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
  * laid out apart, are (ADR-125: an end card's headline enlarged by hand
  * ran into its button).
  */
-function textOverlaps(p: Project, texts: SeenText[]): Finding[] {
+export function textOverlaps(p: Project, texts: SeenText[]) {
   const sec = (f: number) => +framesToSeconds(f, p.fps).toFixed(2);
   const frac = (v: number) => +v.toFixed(3);
   const tol = (4 * p.height) / 1080;
   const settled = (s: SeenText): [number, number] => [s.start + (s.via.length ? 0 : (s.c.animIn?.duration ?? 0)), s.start + s.duration - 1 - (s.via.length ? 0 : (s.c.animOut?.duration ?? 0))];
   type Hit = { s: SeenText; box: PixelBox; at: number; w: number; h: number };
   const over = new Map<string, { s: SeenText; box: PixelBox; hits: Hit[] }>();
-  const pairs: { a: SeenText; b: Hit }[] = [];
+  const pairs: { a: SeenText; box: PixelBox; b: Hit }[] = [];
   for (const [i, a] of texts.entries()) {
     for (const b of texts.slice(i + 1)) {
       if (a.c.caption && b.c.caption && a.track === b.track) continue;
@@ -914,14 +929,15 @@ function textOverlaps(p: Project, texts: SeenText[]): Finding[] {
         const o = over.get(title.key) ?? { s: title, box: tb, hits: [] };
         o.hits.push({ s: cap, box: cb, at: f, w, h });
         over.set(title.key, o);
-      } else pairs.push({ a, b: { s: b, box: gb.box, at: f, w, h } });
+      } else pairs.push({ a, box: ga.box, b: { s: b, box: gb.box, at: f, w, h } });
     }
   }
   const name = (s: SeenText) => (s.c.caption ? `the caption "${s.c.text.slice(0, 24)}"` : `"${s.c.text.slice(0, 24)}"`);
-  const out: Finding[] = [];
+  const out: { finding: Finding; frame: number; clearY?: number }[] = [];
+  const zone = titleZone(p), gap = 0.02 * p.height;
+  const inZone = (top: number, bottom: number) => top >= zone.top * p.height - 0.5 && bottom <= (1 - zone.bottom) * p.height + 0.5;
   for (const { s, box, hits } of over.values()) {
     const caps = { top: Math.min(...hits.map((x) => x.box.top)), bottom: Math.max(...hits.map((x) => x.box.bottom)) };
-    const gap = 0.02 * p.height;
     // Clear of them by the shorter move that stays inside the title-safe
     // area, the title's group (a lower third's name and role) as one.
     const mates = s.c.group ? texts.filter((x) => x.c.group === s.c.group && x !== s).flatMap((x) => seenLetters(p, x, Math.min(x.start + x.duration - 1, Math.max(x.start, hits[0].at)))?.box ?? []) : [];
@@ -930,8 +946,6 @@ function textOverlaps(p: Project, texts: SeenText[]): Finding[] {
     // Inside the zone titles keep to: on a tall frame clear of the apps'
     // tabs and buttons too (ADR-124: the fourth film test's step label was
     // told to move up into the top 14%).
-    const zone = titleZone(p);
-    const inZone = (top: number, bottom: number) => top >= zone.top * p.height - 0.5 && bottom <= (1 - zone.bottom) * p.height + 0.5;
     const fits = (d: number) => inZone(span.top + d, span.bottom + d);
     const up = fits(lift) && (!fits(drop) || -lift <= drop);
     const dy = up ? lift : drop;
@@ -945,7 +959,7 @@ function textOverlaps(p: Project, texts: SeenText[]): Finding[] {
     const capMoves = [capDown, capUp].filter((d) => inZone(caps.top + d, caps.bottom + d)).sort((a, b) => Math.abs(a) - Math.abs(b));
     const capMove = capMoves.length && !hits[0].s.via.length ? `move the captions ${capMoves[0] > 0 ? "down" : "up"} (set_caption_look y ${frac(capY + capMoves[0] / p.height)})` : "";
     const first = hits[0];
-    out.push({
+    const finding: Finding = {
       rule: "text_overlaps_text",
       level: "warning",
       clip_id: s.c.id,
@@ -954,10 +968,11 @@ function textOverlaps(p: Project, texts: SeenText[]): Finding[] {
       at: sec(first.at),
       message: `${name(s)} is drawn across ${hits.length === 1 ? name(first.s) : `${hits.length} captions`} (${sec(Math.min(...hits.map((x) => x.s.start)))}-${sec(Math.max(...hits.map((x) => x.s.start + x.s.duration)))} s; at ${sec(first.at)} s their boxes share ${Math.round(first.w)} x ${Math.round(first.h)} px): both are hard to read`,
       fix: [move, capMove].filter(Boolean).join(", or ") || `there is no room for both inside the frame's ${p.height > p.width ? "zone clear of the apps (y " + frac(zone.top - 0.5) + ".." + frac(0.5 - zone.bottom) + ")" : "title-safe area"}: make it or the captions smaller (set_text style.size, set_caption_look size), or show it before or after them (trim_clip)`,
-    });
+    };
+    out.push({ finding, frame: first.at, clearY: fits(dy) && !keyed ? frac(s.c.transform.y + dy / p.height) : undefined });
   }
-  for (const { a, b } of pairs)
-    out.push({
+  for (const { a, box, b } of pairs) {
+    const finding: Finding = {
       rule: "text_overlaps_text",
       level: "warning",
       clip_id: a.c.id,
@@ -965,7 +980,11 @@ function textOverlaps(p: Project, texts: SeenText[]): Finding[] {
       at: sec(b.at),
       message: `${name(a)} and ${name(b.s)} are drawn across each other at ${sec(b.at)} s (their boxes share ${Math.round(b.w)} x ${Math.round(b.h)} px): both are hard to read`,
       fix: "move one of them (set_param transform.x/y, align_clips), or show them one after the other (trim_clip)",
-    });
+    };
+    const [dy] = [b.box.top - gap - box.bottom, b.box.bottom + gap - box.top]
+      .filter(d => inZone(box.top + d, box.bottom + d)).sort((x, y) => Math.abs(x) - Math.abs(y));
+    out.push({ finding, frame: b.at, clearY: dy === undefined ? undefined : frac(a.c.transform.y + dy / p.height) });
+  }
   return out;
 }
 

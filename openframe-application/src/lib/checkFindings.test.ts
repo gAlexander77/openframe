@@ -153,7 +153,7 @@ describe("the panel's summary", () => {
     p = runCommand(p, "add_text", { text: "tiny", start: 4, duration: 2, style: { size: 24 } });
     const r = checkProject(p);
     const groups = groupFindings(personFindings(p, r.findings));
-    expect(groups.map((g) => [g.label, g.findings.length])).toEqual([["Text", 1], ["Timing", 2], ["Sound", 1]]);
+    expect(groups.map((g) => [g.label, g.findings.length])).toEqual([["Text", 1], ["Picture and timing", 2], ["Sound", 1]]);
     // Within a group, by time: the gap at 6 s before the strobe at 8 s.
     expect(groups[1].findings.map((f) => [f.rule, f.at])).toEqual([["gap_on_main_track", 6], ["flashes_too_fast", 8]]);
     expect(checkHeadline(r.summary)).toEqual({ tone: "error", text: "2 errors to fix before you export, and 1 warning" });

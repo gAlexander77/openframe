@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { runCommand, type CommandReport } from "./commands";
 import { checkProject } from "./designCheck";
+import { personFindings } from "./checkFindings";
+import { versionProject, versionReview } from "./versions";
 import { clipForAsset, createProject } from "./project/defaults";
 import { mainTrack } from "./project/ops";
 import type { Asset, Project, TextClip } from "./project/types";
@@ -137,4 +139,68 @@ describe("a font this computer cannot draw", () => {
     expect(found[0].fix).toMatch(/import_media the font's file/);
     expect(checkProject(p, "any").findings.filter((f) => f.rule === "font_missing")).toEqual([]);
   });
+});
+
+describe("checking a zoom on a recording", () => {
+  const whole = { x: 0, y: 0, w: 1, h: 1 };
+  const detail = { x: 0.3, y: 0.3, w: 0.4, h: 0.4 };
+
+  it("reports the tightest move, even when the zoom ends wide again", () => {
+    const { p, clip } = shot();
+    const report: CommandReport = {};
+    const zoom = runCommand(p, "frame_region", { clip_id: clip, moves: [
+      { at: 0, region: whole }, { at: 3.5, region: detail }, { at: 6, region: whole },
+    ] }, report);
+    expect(report.notes).toHaveLength(1);
+    expect(report.notes![0]).toContain("2.5x at 3.5 s");
+    const hits = rules(zoom, "source_upscaled");
+    expect(hits).toMatchObject([{ clip_id: clip, at: 3.5, level: "tip" }]);
+    expect(personFindings(zoom, hits)).toMatchObject([{ clipId: clip, at: 3.5, tab: "video" }]);
+    expect(checkProject(zoom).findings.some(f => f.rule === "source_upscaled")).toBe(false);
+    expect(versionReview(zoom, zoom, undefined, { width: 1280, height: 720 }).upscaling).toBeUndefined();
+    expect(versionReview(zoom, zoom).upscaling).toMatchObject([{ factor: 2.5, master_at: 3.5 }]);
+  });
+
+  it("uses source pixels, accounting for the fit and the output resolution", () => {
+    const { p, clip } = shot();
+    const large = { ...p, assets: [{ ...recording, width: 3840, height: 2160 }] };
+    const report: CommandReport = {};
+    const zoom = runCommand(large, "frame_region", { clip_id: clip, region: detail }, report);
+    expect(report.notes).toBeUndefined();
+    expect(rules(zoom, "source_upscaled")).toEqual([]);
+    const half = runCommand(p, "frame_region", { clip_id: clip, region: { ...whole, w: 0.5, h: 0.5 } });
+    expect(rules(half, "source_upscaled")).toEqual([]);
+    const small = { ...p, assets: [{ ...recording, width: 1280, height: 720 }] };
+    const tall = versionProject(small, { ratio: "9:16" });
+    expect(versionReview(small, tall).upscaling).toMatchObject([{ clip_id: clip, factor: 2.67 }]);
+    expect(versionReview(small, versionProject(small, { ratio: "9:16", fit: "fit" })).upscaling).toBeUndefined();
+  });
+
+  it("skips a hidden shot and a tight zoom covered by a card", () => {
+    const { p, clip } = shot();
+    const zoom = runCommand(p, "frame_region", { clip_id: clip, moves: [
+      { at: 0, region: whole }, { at: 3, region: detail }, { at: 4, region: whole },
+    ] });
+    const hidden = runCommand(zoom, "set_clip_enabled", { clip_ids: [clip], enabled: false });
+    expect(rules(hidden, "source_upscaled")).toEqual([]);
+    const covered = runCommand(zoom, "add_color_clip", { start: 1, duration: 4, color: "#000000" });
+    expect(rules(covered, "source_upscaled")).toEqual([]);
+  });
+});
+
+it("offers a portrait-only override when a moving ring glides under the new caption position", () => {
+  const { p, clip, caption } = shot();
+  const master = runCommand(p, "add_callout", {
+    clip_id: clip, at: 1.2, duration: 2.6,
+    region: { x: 0.44, y: 0.62, w: 0.12, h: 0.12 },
+    to: [{ at: 3.2, region: { x: 0.44, y: 0.49, w: 0.12, h: 0.12 } }],
+  });
+  const spec = { ratio: "9:16" } as const;
+  const hits = versionReview(master, versionProject(master, spec)).text_overlaps!;
+  expect(hits).toMatchObject([{ rule: "text_over_callout", override: { clip_id: caption }, master_at: 3.2 }]);
+  expect(hits[0].fix).not.toMatch(/set_caption_look|set_param/);
+  const fixed = versionProject(master, { ...spec, overrides: [hits[0].override!] });
+  expect(versionReview(master, fixed).text_overlaps).toBeUndefined();
+  expect(versionReview(master, versionProject(master, { ...spec, textless: true })).text_overlaps).toBeUndefined();
+  expect(versionReview(master, master).text_overlaps).toBeUndefined();
 });

@@ -12,13 +12,13 @@ import { measureForCheck } from "./check";
 import { useSyncExternalStore } from "react";
 import { exportProject as exportVideo, exportStill, memoryTarget, type ExportProgress, type ExportResult } from "../engine/export";
 import { exportGif } from "../engine/gif";
-import { captionPlan, defaultExportSettings, outputSize, planExport, renamedNote, replacedNote, RESOLUTIONS, safeFileName, VIDEO_FORMATS, withFormat, type AudioFormat, type ExportPlan, type ExportSettings, type VideoFormat } from "../lib/export";
+import { captionPlan, defaultExportSettings, outputSize, planExport, renamedNote, replacedNote, RESOLUTIONS, safeFileName, withFormat, type AudioFormat, type ExportPlan, type ExportSettings, type VideoFormat } from "../lib/export";
 import { captionsInRange, currentCaptions, toSrt, withoutCaptions } from "../lib/captions";
 import type { Project } from "../lib/project/types";
 import { toOtio } from "../lib/interchange/otio";
 import { framesToSeconds, secondsToFrames } from "../lib/time";
 import { projectDuration } from "../lib/project/ops";
-import { repairVersionFades, versionCheckFrames, captionCollisions, versionProject, versionSound, type CaptionCollision, type CoverageReport, type OptionNote, type VersionSpec } from "../lib/versions";
+import { repairVersionFades, versionCheckFrames, versionReview, type VersionReview, captionCollisions, versionProject, versionSound, type CaptionCollision, type CoverageReport, type OptionNote, type VersionSpec } from "../lib/versions";
 import { calloutBoxAt, type CalloutReport } from "../lib/versionCallouts";
 import { hiddenNote, titlesInFront, type Hidden } from "../lib/behind";
 import { measureBehind } from "./behind";
@@ -368,7 +368,7 @@ export interface VersionsOptions extends Partial<Pick<ExportSettings, "format" |
   keepEnd?: number;
 }
 
-export interface VersionFile {
+export interface VersionFile extends VersionReview {
   name: string;
   path: string;
   ratio: string;
@@ -391,7 +391,6 @@ export interface VersionFile {
   titles?: TitleReport[];
   /** Pictures and graphics drawn across the burned captions in this shape. */
   caption_overlaps?: CaptionCollision[];
-  text_overlaps?: Finding[];
   /** Rings, spotlights and pinned clips left off the frame or off what
    * they point at in this shape (ADR-122). */
   callouts?: CalloutReport[];
@@ -453,7 +452,7 @@ function reportOf(notes: SubjectNote[]): SubjectReport[] {
 /** The versions as projects, from the document as it is now: footage a
  * version crops is framed on its subject (state/subjects.ts looks at the
  * shots once, lib/reframe.ts places each crop). */
-async function versionProjects(o: Pick<VersionsOptions, "versions" | "keepEnd">, master = store.document(), signal = projectWork.capture()) {
+async function versionProjects(o: VersionsOptions, master = store.document(), signal = projectWork.capture()) {
   signal.throwIfAborted();
   const keep = o.keepEnd === undefined ? undefined : secondsToFrames(o.keepEnd, master.fps);
   const reshaped = o.versions.some((v) => v.ratio !== "original");
@@ -487,14 +486,24 @@ async function versionProjects(o: Pick<VersionsOptions, "versions" | "keepEnd">,
       for (const id of fixed.changed) m.says.options.push({ option: "animation", clip_id: id, note: `${id}: the adapted title's fade measured unevenly over this picture; replaced that fade with a cut so its letters leave together (check_project's fix).` });
     }
     // Only where the shot is seen: not under an end card or another shot.
-    const runs = m.notes.length ? seenShots(project, true) : [];
+    const runs = seenShots(project, true);
+    // Review the exact delivery size, independent of the check sheet's tile size.
+    const defaults = defaultExportSettings(project);
+    const plan = planExport(project, {
+      ...defaults,
+      format: o.format ?? defaults.format,
+      resolution: o.resolution ?? defaults.resolution,
+      quality: o.quality ?? defaults.quality,
+      loudness: o.loudness ?? defaults.loudness,
+    }, { inPoint: null, outPoint: null });
+    const review = versionReview(master, project, keep, plan.video ?? project, runs);
     const seen = (n: SubjectNote) => {
       const f = secondsToFrames(n.at, project.fps);
       return runs.some((r) => r.clipId === n.clipId && f >= r.start && f < r.start + r.duration);
     };
     // A picture or graphic across the burned captions (ADR-116), and the
     // pictures-in-picture the version moved clear of them (ADR-118).
-    out.push({ spec: m.spec, project, notes: m.notes.filter(seen), titles, overlaps: [...m.moved, ...captionCollisions(project)], callouts: m.callouts, options: m.says.options, coverage: m.says.coverage, textOverlaps: checkProject(project).findings.filter((f) => f.rule === "text_overlaps_text") });
+    out.push({ spec: m.spec, project, plan, notes: m.notes.filter(seen), titles, overlaps: [...m.moved, ...captionCollisions(project)], callouts: m.callouts, options: m.says.options, coverage: m.says.coverage, review });
   }
   return out;
 }
@@ -538,14 +547,9 @@ export async function exportVersions(o: VersionsOptions): Promise<AgentExport> {
   const tid = toast("Preparing export versions\u2026", "progress", undefined, { label: "Cancel", run: cancelExport });
   try {
     const items = await versionProjects(o, store.document(), signal);
-    for (const [i, { spec, project: q, notes, titles, overlaps, callouts, options, coverage, textOverlaps }] of items.entries()) {
+    for (const [i, { spec, project: q, plan, notes, titles, overlaps, callouts, options, coverage, review }] of items.entries()) {
       signal.throwIfAborted();
       updateToast(tid, { text: `Exporting version ${i + 1} of ${items.length}` });
-      const chosen = Object.fromEntries(Object.entries({ format: o.format, resolution: o.resolution, quality: o.quality, loudness: o.loudness }).filter(([, v]) => v !== undefined));
-      const settings: ExportSettings = { ...defaultExportSettings(q), name: q.name, ...chosen };
-      const codecs = VIDEO_FORMATS[settings.format].codecs;
-      if (!codecs.includes(settings.codec)) settings.codec = codecs[0];
-      const plan = planExport(q, settings, { inPoint: null, outPoint: null });
       const name = safeFileName(q.name);
       const target = platform.createAgentExportTarget ? await platform.createAgentExportTarget(name, plan.extension, o.folder, o.replace) : await platform.createExportTarget(name, plan.extension);
       if (!target) throw new Error("The save dialog was canceled or could not open (a browser opens it only after a click; the desktop app saves without one).");
@@ -561,7 +565,7 @@ export async function exportVersions(o: VersionsOptions): Promise<AgentExport> {
       if (target.revealLabel === "Download") await target.reveal();
       // The web's dialog names the file as the person chooses: no note there.
       const renamed = !platform.createAgentExportTarget ? undefined : target.replaced ? replacedNote(path) : renamedNote(`${name}.${plan.extension}`, path);
-      made.push({ name: q.name, path, ratio: spec.ratio, width: plan.video?.width ?? 0, height: plan.video?.height ?? 0, seconds: +plan.seconds.toFixed(3), bytes: result.bytes, ...(spec.textless ? { textless: true as const } : {}), ...versionSound(result, renamed), ...(notes.length ? { subjects: reportOf(notes) } : {}), ...(titles.length ? { titles } : {}), ...(overlaps.length ? { caption_overlaps: overlaps } : {}), ...(callouts.length ? { callouts } : {}), ...(options.length ? { options } : {}), ...(coverage.length ? { coverage } : {}), ...(textOverlaps.length ? { text_overlaps: textOverlaps } : {}) });
+      made.push({ name: q.name, path, ratio: spec.ratio, width: plan.video?.width ?? 0, height: plan.video?.height ?? 0, seconds: +plan.seconds.toFixed(3), bytes: result.bytes, ...(spec.textless ? { textless: true as const } : {}), ...versionSound(result, renamed), ...(notes.length ? { subjects: reportOf(notes) } : {}), ...(titles.length ? { titles } : {}), ...(overlaps.length ? { caption_overlaps: overlaps } : {}), ...(callouts.length ? { callouts } : {}), ...(options.length ? { options } : {}), ...(coverage.length ? { coverage } : {}), ...review });
     }
     agentExport = { state: "done", path: made.at(-1)!.path, versions: made };
     toast(`Exported ${made.length} versions`);
@@ -575,14 +579,14 @@ export async function exportVersions(o: VersionsOptions): Promise<AgentExport> {
   }
 }
 
-/** One PNG with a row per version: the frames at those shares of each
+/** One JPEG with a row per version: the frames at those shares of each
  * version, each with its time on a strip under it (ADR-121: stamped on
  * the picture's top left, it hid what sat there), so an agent sees every
  * shape and cut before rendering any. A tile where the framing cuts a
  * shot's subject outlines the subject in orange and says so, as it does a
  * callout off the frame or off what it pointed at (ADR-122); the reports
  * list every such shot and callout with its worst moment. */
-export async function versionsSheet(o: Pick<VersionsOptions, "versions" | "keepEnd"> & { at?: number[]; times?: number[]; tileWidth?: number }): Promise<{ blob: Blob; subjects: { version: string; reports: SubjectReport[] }[]; titles: { version: string; reports: TitleReport[] }[]; overlaps: { version: string; reports: CaptionCollision[] }[]; callouts: { version: string; reports: CalloutReport[] }[]; options: { version: string; reports: OptionNote[] }[]; coverage: { version: string; reports: CoverageReport[] }[]; text_overlaps: { version: string; reports: Finding[] }[] }> {
+export async function versionsSheet(o: VersionsOptions & { at?: number[]; times?: number[]; tileWidth?: number }) {
   const master = store.document();
   const items = await versionProjects(o);
   const at = o.at?.length ? o.at : [0.15, 0.5, 0.92];
@@ -771,7 +775,7 @@ export async function versionsSheet(o: Pick<VersionsOptions, "versions" | "keepE
   // 3.75 MB a client may hand a model, which then posterizes it (ADR-073).
   const blob = await out.convertToBlob({ type: "image/jpeg", quality: 0.98 });
   const by = <T,>(get: (it: (typeof items)[number]) => T[]) => items.map((it) => ({ version: it.project.name, reports: get(it) })).filter((x) => x.reports.length);
-  return { blob, subjects: by((it) => reportOf(it.notes)), titles: by((it) => it.titles), overlaps: by((it) => it.overlaps), callouts: by((it) => it.callouts), options: by((it) => it.options), coverage: by((it) => it.coverage), text_overlaps: by((it) => it.textOverlaps) };
+  return { blob, subjects: by((it) => reportOf(it.notes)), titles: by((it) => it.titles), overlaps: by((it) => it.overlaps), callouts: by((it) => it.callouts), options: by((it) => it.options), coverage: by((it) => it.coverage), text_overlaps: by((it) => it.review.text_overlaps ?? []), upscaling: by((it) => it.review.upscaling ?? []) };
 }
 
 /**
@@ -780,15 +784,15 @@ export async function versionsSheet(o: Pick<VersionsOptions, "versions" | "keepE
  * fine-tune by hand or with tools and export from there; nothing is
  * exported and the master stays open and as it was.
  */
-export async function saveVersionProjects(o: Pick<VersionsOptions, "versions" | "keepEnd">): Promise<{ id: string; name: string; width: number; height: number; seconds: number; subjects?: SubjectReport[]; titles?: TitleReport[]; caption_overlaps?: CaptionCollision[]; callouts?: CalloutReport[]; options?: OptionNote[]; coverage?: CoverageReport[]; text_overlaps?: Finding[] }[]> {
+export async function saveVersionProjects(o: VersionsOptions) {
   const signal = projectWork.capture();
   const items = await versionProjects(o, store.document(), signal);
   const saved = [];
-  for (const { project: q, notes, titles, overlaps, callouts, options, coverage, textOverlaps } of items) {
+  for (const { project: q, notes, titles, overlaps, callouts, options, coverage, review } of items) {
     signal.throwIfAborted();
     const copy = copyProject(q, q.name);
     await platform.saveProject(copy, projectSummary(copy));
-    saved.push({ id: copy.id, name: copy.name, width: copy.width, height: copy.height, seconds: +framesToSeconds(projectDuration(copy), copy.fps).toFixed(3), ...(notes.length ? { subjects: reportOf(notes) } : {}), ...(titles.length ? { titles } : {}), ...(overlaps.length ? { caption_overlaps: overlaps } : {}), ...(callouts.length ? { callouts } : {}), ...(options.length ? { options } : {}), ...(coverage.length ? { coverage } : {}), ...(textOverlaps.length ? { text_overlaps: textOverlaps } : {}) });
+    saved.push({ id: copy.id, name: copy.name, width: copy.width, height: copy.height, seconds: +framesToSeconds(projectDuration(copy), copy.fps).toFixed(3), ...(notes.length ? { subjects: reportOf(notes) } : {}), ...(titles.length ? { titles } : {}), ...(overlaps.length ? { caption_overlaps: overlaps } : {}), ...(callouts.length ? { callouts } : {}), ...(options.length ? { options } : {}), ...(coverage.length ? { coverage } : {}), ...review });
   }
   toast(`Saved ${saved.length} version${saved.length === 1 ? "" : "s"} as projects`);
   return saved;

@@ -510,6 +510,8 @@ export interface CoveredCallout {
   at: number;
   /** The share of the part pointed at that the letters cover there. */
   share: number;
+  /** Absolute position of a static title clear of the target at this frame. */
+  clearY?: number;
   message: string;
   fix: string;
 }
@@ -578,6 +580,7 @@ export function textOverCallouts(p: Project, only?: Set<Id>): CoveredCallout[] {
         text_id: s.c.id,
         callout_ids: ids,
         at: worst.f,
+        ...(y !== undefined ? { clearY: y } : {}),
         share: +worst.share.toFixed(2),
         part: k.part,
         message: `${what} is drawn across what ${nameOf(c, k.part)} (${c.id}) points at: it covers ${Math.round(worst.share * 100)}% of that part at ${sec(worst.f)} s`,

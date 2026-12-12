@@ -1,9 +1,19 @@
 # Next agent handoff - OpenFrame
 
-**Updated:** 2026-11-30. This is the current owner direction for the next
+**Updated:** 2026-12-12. This is the current owner direction for the next
 Claude Code or Codex pickup. Read it before resuming previous tasks.
 
-## Current state - 2026-11-30 (read first)
+## Promo review follow-up - 2026-12-12
+
+[[ADR-151 Promo checks report source enlargement and version-specific fixes]]
+addresses two issues from the November promo. `frame_region`, the Ad check
+and the version review flag enlargement over 2x. The version review also
+catches covered callout targets and suggests version-specific placements
+for simple collisions. See [[Automation]] for a recheck using `master_at`
+and [[Web capability log]] for the headless evidence. A native desktop
+pass on actual product recordings is still useful.
+
+## Current state - 2026-11-30
 
 - **The owner's use for this: promos for his own applications** (RacePulse
   first), made by an agent over MCP. He gives the footage and the music;

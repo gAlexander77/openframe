@@ -4,8 +4,9 @@
 // the on-canvas handles, so a button and a drag agree to the pixel.
 // Everything is in project pixels.
 
+import { framesToSeconds } from "./time";
 import { paramAt } from "./keyframes";
-import { findClip, setParam, setUniformScale, updateClip } from "./project/ops";
+import { findClip, getAsset, setParam, setUniformScale, updateClip } from "./project/ops";
 import type { Clip, Ease, Id, Project, VisualClip, AdjustmentClip } from "./project/types";
 import { anchorShift, layerAt, type Layer } from "./render/plan";
 
@@ -348,6 +349,43 @@ export function regionTransform(p: Project, c: VisualClip, r: Region, mode: "fil
     x: tidy(place(r.x + r.w / 2, src.w * fit * scale, p.width, at?.x)),
     y: tidy(place(r.y + r.h / 2, src.h * fit * scale, p.height, at?.y)),
   };
+}
+
+export interface Enlargement {
+  clip_id: Id;
+  at: number;
+  factor: number;
+  message: string;
+}
+
+/** Pixels per source pixel at the largest planned zoom in a visible run.
+ * Measure the framing itself at the boundaries and scale keys, ignoring
+ * transient animation, shake and easing overshoot. See ADR-151. */
+export function enlargement(p: Project, c: Clip, output: Pick<Project, "width" | "height"> = p, start = c.start, end = c.start + c.duration): Enlargement | undefined {
+  if ((c.type !== "video" && c.type !== "image") || end <= start) return;
+  const a = getAsset(p, c.assetId);
+  if (!a?.width || !a.height || a.sticker) return;
+  const fit = Math.min(p.width / a.width, p.height / a.height);
+  const lo = start - c.start, hi = end - c.start - 1;
+  let factor = 0, frame = lo;
+  const axis = (path: string, outputScale: number) => {
+    const take = (f: number, v: number) => {
+      const k = Math.abs(v) * fit * outputScale;
+      if (k > factor) {
+        factor = k;
+        frame = f;
+      }
+    };
+    take(lo, paramAt(c, path, lo));
+    for (const key of c.keyframes?.[path] ?? []) if (key.f > lo && key.f < hi) take(key.f, key.v);
+    if (hi > lo) take(hi, paramAt(c, path, hi));
+  };
+  axis("transform.scale", output.width / p.width);
+  axis(c.transform.scaleY === undefined ? "transform.scale" : "transform.scaleY", output.height / p.height);
+  factor = +factor.toFixed(2);
+  if (factor <= 2) return;
+  const at = +framesToSeconds(c.start + frame, p.fps).toFixed(3);
+  return { clip_id: c.id, at, factor, message: `The ${a.width}x${a.height} source is enlarged ${factor}x at ${at} s on ${output.width}x${output.height}. Small details may look soft.` };
 }
 
 const FRAMED = ["transform.scale", "transform.x", "transform.y"] as const;
