@@ -3,6 +3,22 @@
 Desktop is the primary product. This log records observations from the
 client-only browser build; it does not establish desktop/browser parity.
 
+## 2026-12-12 - Promo review
+
+On the promo review branch based on `1833f6d`, headless Edge 159.0.4402.55
+on Windows build 26300 ran the shared editor and its in-page MCP handler.
+`promo-review` used the synthetic 1920x1080 H.264 fixture. It reproduced
+a moving callout covered only in portrait, applied the suggested placement,
+checked the saved version report and verified the master stayed unchanged.
+A portrait check at 4K reported 3.56x enlargement through `call_tool`.
+The same shot at 1080p produced no tip.
+
+`check-panel` passed 69 checks across 1280x720, 1600x950 and 1920x1080.
+`app-promo-flow`, `ad-versions`, `versions-leftovers`, `versions-subject`,
+`callouts` and `export-versions` passed. The last used an in-memory save
+picker and ffprobe to check seven files. This does not exercise native
+file dialogs, WebView2, the desktop MCP transport or private footage.
+
 ## 2026-10-15 — captions verified and worker recovery checked
 
 On unchanged app revision `d717e35`, the full `web-capabilities` drive

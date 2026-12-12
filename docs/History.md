@@ -2323,3 +2323,23 @@ and a font dropped on the media panel shows a toast.
   server comes up on 47280 when the owner left it on, and a script posts
   with the token in the app's config folder. Close it by its window, not
   by force, when done.
+
+## 2026-12-12 - Reviewing a product demo in several shapes
+
+Codex reviewed the agent workflow from choosing footage through delivery.
+The ad playbook already covered branding, screen framing, captions, music
+and multiple shapes. The missing feedback was where a crop makes details
+soft and where the final layout obscures the very control being shown.
+
+- A caption cleared a ring at the midpoint but covered the second target
+  at 3.2 s in portrait. Inspecting the contact sheet confirmed the issue.
+  The position from `text_overlaps` cleared the target on recheck.
+  The same report now gives the time to request from the master even
+  when a shorter cut moves the closing card.
+- The zoom control alone cannot tell how far a shot enlarges the source.
+  The Ad check and `frame_region` now account for the original dimensions,
+  and `export_versions` uses the actual delivery plan. The agent sees a
+  tip and can choose a wider crop or a tighter shot from a sharper source.
+- [[ADR-151 Promo checks report source enlargement and version-specific fixes]]
+  records the sampling limits. [[Web capability log]] lists the eight
+  headless drives. Native desktop delivery remains unverified in this pass.

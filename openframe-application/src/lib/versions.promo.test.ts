@@ -12,7 +12,7 @@ import { createProject } from "./project/defaults";
 import type { Asset, Project, VisualClip } from "./project/types";
 import { setTextMeasure } from "./render/size";
 import { lookReach } from "./textLook";
-import { versionProject } from "./versions";
+import { versionCheckFrames, versionProject, versionReview } from "./versions";
 
 // The engine's measure: about 0.55 em a character plus the tracking,
 // wrapping between words, with its margin for the box, outline and shadow.
@@ -67,4 +67,33 @@ describe("an app promo's versions", () => {
       const [a, b] = q.tracks.flatMap((t) => t.clips).filter((c) => c.type === "text").sort((x, y) => x.start - y.start);
       expect((a as VisualClip).transform.y).toBeLessThanOrEqual((b as VisualClip).transform.y);
     });
+});
+
+it("maps both sides of a cut to check_times and fixes crossed titles in the version alone", () => {
+  let p = runCommand(createProject(), "add_color_clip", { color: "#203040", start: 0, duration: 10 });
+  for (const start of [0, 8]) for (const text of ["Deploy", "Ready"])
+    p = runCommand(p, "add_text", { text, start, duration: 2, y: 0 });
+  const keep = 60;
+  const spec = { ratio: "original", duration: 4 } as const;
+  const q = versionProject(p, spec, keep);
+  const hits = versionReview(p, q, keep).text_overlaps!;
+  expect(hits).toHaveLength(2);
+  expect(versionCheckFrames(p, q, hits.map(h => h.master_at), keep).sort((a, b) => a - b)).toEqual([30, 90]);
+  for (const h of hits) {
+    expect(h.fix).toContain("overrides");
+    expect(h.fix).not.toMatch(/set_param|trim_clip/);
+    expect(h.override?.clip_id).toBe(h.clip_id);
+  }
+  const repaired = versionProject(p, { ...spec, overrides: hits.map(h => h.override!) }, keep);
+  expect(versionReview(p, repaired, keep).text_overlaps).toBeUndefined();
+  expect(overlaps(p)).toHaveLength(2);
+});
+
+it("leaves the placement of a grouped design to the editor", () => {
+  const p = promo();
+  const q = { ...p, tracks: p.tracks.map(t => ({ ...t, clips: t.clips.map(c =>
+    c.type === "text" ? { ...c, transform: { ...c.transform, y: 0 }, keyframes: undefined } : c) })) };
+  const hits = versionReview(p, q).text_overlaps!;
+  expect(hits.length).toBeGreaterThan(0);
+  expect(hits.every(h => !h.override && h.fix.includes("save_projects"))).toBe(true);
 });

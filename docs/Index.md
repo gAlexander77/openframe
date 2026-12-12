@@ -590,3 +590,4 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-148 Punch-ins keep what they applied, angles switch by held opacity, a slideshow is ordinary clips]] - punch-ins on jump cuts, multicam with a second camera synced by sound, a slideshow, and a contact sheet of every shot.
 - [[ADR-149 A short tool list for small models, and descriptions with a budget]] - a short tool list a client asks for, and descriptions cut to their opening sentences.
 - [[ADR-150 A font file is media, one frame is shown large and ruled, and the check knows what a callout points at]] - what making an app's promo over MCP found: font files imported, a frame shown large with a ruled grid, a caption over a callout's part named, an end card and side-by-side titles that hold in every shape.
+- [[ADR-151 Promo checks report source enlargement and version-specific fixes]] - inspect zooms and repair caption and title collisions in individual deliverables.

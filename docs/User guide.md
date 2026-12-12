@@ -477,10 +477,12 @@ subject, strobes that flash too fast, black gaps on the main track,
 music that stops dead at the end, sound cut off mid-sound, and a click,
 a dropout or a sound cut off where one audio clip meets the next (each
 join is played on its own track and measured; its fix is a crossfade
-from the clip menu). Choose
-what you are making under **Made as**: an **Ad** also asks for an end
-card, a **Social short** sizes text for a phone, **Cut to music** checks
-that the cuts land on the beat. **File → Check project…** opens the tab
+from the clip menu). Choose what you are making under **Made as**.
+**Ad** checks for an end card and flags foreground shots enlarged more
+than twice their source size on the canvas. Click a zoom tip to inspect
+the shot in the Video tab. If small details look soft, reduce Scale or
+use a higher-resolution recording. **Social short** sizes text for a
+phone. **Cut to music** checks that the cuts land on the beat. **File → Check project…** opens the tab
 and checks.
 
 **Check project** measures the picture and the sound, so it runs only

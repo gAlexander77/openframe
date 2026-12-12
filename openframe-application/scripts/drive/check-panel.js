@@ -40,6 +40,8 @@ async (page) => {
       // Footage 0-4 s, black 4-5 s, footage 5-8 s.
       v.exec("add_media_clip", { asset_id: video.id, start: 0, duration: 4, track_id: main });
       v.exec("add_media_clip", { asset_id: video.id, start: 5, in: 5, duration: 3, track_id: main });
+      const zoomed = v.project().tracks.find(t => t.main).clips.find(c => c.start === 150).id;
+      v.exec("frame_region", { clip_id: zoomed, region: { x: 0.3, y: 0.3, w: 0.4, h: 0.4 } });
       v.exec("add_text", { text: "SUMMER SALE", start: 1, duration: 3, style: { size: 30, color: "#d8d8d8" } });
       v.exec("add_text", { text: "Edge", start: 5, duration: 2, x: 0.46, style: { size: 90, stroke: { color: "#000000", width: 6 } } });
       // The song stops at 6 s, mid-phrase, with the picture going on.
@@ -47,7 +49,7 @@ async (page) => {
       const clips = v.project().tracks.flatMap((t) => t.clips);
       v.select([]);
       v.seek(0);
-      return { sale: clips.find((c) => c.text === "SUMMER SALE").id, edge: clips.find((c) => c.text === "Edge").id, music: clips.find((c) => c.type === "audio").id };
+      return { zoomed, sale: clips.find((c) => c.text === "SUMMER SALE").id, edge: clips.find((c) => c.text === "Edge").id, music: clips.find((c) => c.type === "audio").id };
     });
     const state = () => page.evaluate(() => window.videoEditor.state());
     const insp = page.getByRole("region", { name: "Inspector" });
@@ -73,12 +75,12 @@ async (page) => {
     const agent = await page.evaluate(async () => JSON.parse((await window.videoEditor.mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check_project", arguments: { kind: "ad" } } })).result.content[0].text));
     const rows = await tab.locator(".check-row").evaluateAll((els) => els.map((e) => e.dataset.rule));
     const sorted = (xs) => [...xs].sort().join(",");
-    const want = ["gap_on_main_track", "no_end_card", "sound_cut_off", "text_low_contrast", "text_outside_title_safe", "text_too_small"];
+    const want = ["source_upscaled", "gap_on_main_track", "no_end_card", "sound_cut_off", "text_low_contrast", "text_outside_title_safe", "text_too_small"];
     check(`${at}: it finds what check_project finds`, sorted(rows) === sorted(agent.findings.map((f) => f.rule)) && want.every((r) => rows.includes(r)), { rows, agent: agent.findings.map((f) => f.rule) });
     const groups = await tab.locator(".check-group").evaluateAll((els) => els.map((g) => ({ label: g.querySelector(".check-group-head span").textContent, count: +g.querySelector(".check-count").textContent, rows: [...g.querySelectorAll(".check-row")].map((r) => r.dataset.rule) })));
     check(
       `${at}: grouped as text, timing and sound, with counts`,
-      groups.map((g) => g.label).join() === "Text,Timing,Sound" && groups.every((g) => g.count === g.rows.length) && groups[0].rows.every((r) => /^text_/.test(r)) && groups[1].rows.includes("gap_on_main_track") && groups[1].rows.includes("no_end_card") && groups[2].rows.join() === "sound_cut_off",
+      groups.map((g) => g.label).join() === "Text,Picture and timing,Sound" && groups.every((g) => g.count === g.rows.length) && groups[0].rows.every((r) => /^text_/.test(r)) && groups[1].rows.includes("gap_on_main_track") && groups[1].rows.includes("no_end_card") && groups[2].rows.join() === "sound_cut_off",
       { groups },
     );
     const words = await tab.innerText();
@@ -92,8 +94,12 @@ async (page) => {
       await tab.locator(`.check-row[data-rule="${rule}"] .check-jump`).first().click();
       await page.waitForTimeout(250);
       const s = await state();
-      return { playhead: s.playhead, selection: s.selection, tab: await insp.getByRole("tab", { selected: true }).textContent().catch(() => null) };
+      const selected = insp.getByRole("tab", { selected: true });
+      return { playhead: s.playhead, selection: s.selection, tab: await selected.count() ? await selected.textContent() : null };
     };
+    const zoom = await go("source_upscaled");
+    if (w === 1600) await page.screenshot({ path: `${dir}check-zoom-${at}.png` });
+    check(`${at}: zoom tip opens the enlarged shot in Video`, zoom.playhead === 150 && zoom.selection.join() === ids.zoomed && zoom.tab === "Video" && words.includes("2.5x"), zoom);
     const small = await go("text_too_small");
     check(`${at}: too small goes to the title's Text tab`, small.playhead === 30 && small.selection.join() === ids.sale && small.tab === "Text", small);
     const cut = await go("sound_cut_off");

@@ -15,14 +15,14 @@ export type CheckGroup = "text" | "timing" | "sound";
 
 export const CHECK_GROUPS: { id: CheckGroup; label: string }[] = [
   { id: "text", label: "Text" },
-  { id: "timing", label: "Timing" },
+  { id: "timing", label: "Picture and timing" },
   { id: "sound", label: "Sound" },
 ];
 
 /** What is being made: the agent tool's kinds, named for a person. */
 export const CHECK_KINDS: { id: CheckKind; label: string; hint: string }[] = [
   { id: "any", label: "General video", hint: "Text, timing and sound rules for any video." },
-  { id: "ad", label: "Ad", hint: "Also asks for an end card with the brand and a call to action." },
+  { id: "ad", label: "Ad", hint: "Also checks for an end card and flags shots enlarged over 2x." },
   { id: "social_short", label: "Social short", hint: "Text sized for a phone, clear of TikTok, Reels and Shorts buttons." },
   { id: "epic_edit", label: "Cut to music", hint: "Also checks that the cuts land on the beat." },
 ];
@@ -62,6 +62,7 @@ const GROUP: Record<string, CheckGroup> = {
   flashes_too_fast: "timing",
   gap_on_main_track: "timing",
   callout_off_frame: "timing",
+  source_upscaled: "timing",
   cuts_off_beat: "timing",
   no_beat_grid: "timing",
   no_sound: "sound",
@@ -230,6 +231,12 @@ function words(f: Finding, name: string, inCompound: boolean, caption: boolean, 
         action: "Right-click the gap on the main track and choose Close gap, or fill it with a clip.",
       };
     }
+    case "source_upscaled":
+      return {
+        title: "Check the zoom on this shot",
+        detail: m,
+        action: "Check the picture at full size. Reduce Scale in the Video tab or use a higher-resolution recording.",
+      };
     case "callout_off_frame": {
       const share = num(m, /: (\d+)% of it is outside/), from = num(m, /leaving from ([\d.]+) s/);
       return {
@@ -291,6 +298,7 @@ function words(f: Finding, name: string, inCompound: boolean, caption: boolean, 
 function tabOf(rule: string, inCompound: boolean): PersonFinding["tab"] {
   if (/^text_(outside_title_safe|under_app_buttons|too_small)$/.test(rule)) return inCompound ? "video" : "text";
   if (/^(text_low_contrast|text_contrast_risk|title_hidden_by_subject)$/.test(rule)) return inCompound ? undefined : "text";
+  if (rule === "source_upscaled") return "video";
   if (rule === "flashes_too_fast") return "effects";
   if (rule === "sound_cut_off" || rule === "music_ends_abruptly" || rule === "click_at_join" || rule === "sound_cut_at_join") return "audio";
   return undefined;
