@@ -180,6 +180,11 @@ describe("speed, freeze, detach", () => {
     ]);
   });
   it("freeze holds the frame at the playhead and ripples", () => {
+    // Frozen midway through a push-in, it stays pushed in (ADR-154).
+    const pushed = project([0, 60, 0]);
+    const keyed = { ...pushed, tracks: pushed.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.id === "c1" ? { ...c, keyframes: { "transform.scale": [{ f: 0, v: 1 }, { f: 60, v: 2 }] } } : c)) })) } as Project;
+    const still = freezeFrame(keyed, "c1", 30, 90).tracks[0].clips[1] as VideoClip;
+    expect(still.freeze && still.transform.scale).toBeCloseTo(1.5);
     const p = freezeFrame(project([0, 60, 0]), "c1", 30, 90);
     const [a, f, b] = p.tracks[0].clips as VideoClip[];
     expect([a.duration, f.start, f.duration, f.freeze, f.in, b.start]).toEqual([30, 30, 90, true, 1, 120]);

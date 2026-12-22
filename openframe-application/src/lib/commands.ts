@@ -78,6 +78,7 @@ import { isDialog } from "./analysis/balance";
 import { KINETIC_ORDERS, KINETIC_UNITS } from "./kinetic";
 import { brandedStyle, brandOf, COLOR_ROLES, LOGO_VARIANTS, minTextSize, patchBrand, roleStyle, TEXT_ROLES, typeScale, type ColorRole, type LogoVariant, type TextRole } from "./brandKit";
 import { AD_ELEMENTS, addAdElement, SPOTS, titleWrap, type AdBackground, type AdElement, type Spot } from "./ads";
+import { addBeforeAfter, addChat, addNameCard, addRankedList, addSocialCard, CARD_KINDS, ElementError, LIST_MAX, WIPE_DIRECTIONS, type CardKind, type Made, type Theme, type WipeDirection } from "./elements";
 import { isFootage, placeOnTop, placeStack, underAdjustmentNote } from "./overlays";
 import { COUNTER_FORMATS, COUNTER_MAX_DECIMALS, COUNTER_TOKEN } from "./counter";
 import { creditsRoll, creditsStyle, CREDITS_BLOCK, CREDITS_LINE_SECONDS } from "./credits";
@@ -608,6 +609,40 @@ export const STREAM_REGION_SCHEMA: JsonSchema = { type: "object", description: "
   h: { type: "number", minimum: 0.0001, maximum: 1, description: "Fraction of source height" },
 }, required: ["x", "y", "w", "h"], additionalProperties: false };
 
+/** The built-in sounds a command lands with, whose files are made before it
+ * runs (automation.exec, the library): a callout's clicks (ADR-120), a
+ * chat's messages, a name card's shutter and hit (ADR-154). */
+export function commandSounds(name: string, args: unknown): string[] {
+  const a = (args ?? {}) as { sound?: unknown; to?: { sound?: unknown }[]; messages?: { from?: unknown }[] };
+  if (name === "add_callout") return a.sound === true || (Array.isArray(a.to) && a.to.some((t) => t?.sound === true)) ? ["click"] : [];
+  if (a.sound === false) return [];
+  if (name === "add_chat") return Array.isArray(a.messages) ? [...new Set(a.messages.map((m) => (m?.from === "me" ? "messageSent" : "messageReceived")))] : [];
+  return name === "add_name_card" ? ["shutter", "impact"] : [];
+}
+
+/** Run an element's builder (lib/elements.ts), its problems as command
+ * errors, and place its sounds when `sound` asks for them. */
+function element(p: Project, report: CommandReport | undefined, make: () => Made, sound = false): Project {
+  let r: Made;
+  try {
+    r = make();
+  } catch (e) {
+    throw e instanceof ElementError ? new CommandError(e.message) : e;
+  }
+  const notes = [...r.notes];
+  let q = r.project;
+  if (sound && r.cues.length) {
+    const files = new Map(r.cues.flatMap((c) => {
+      const a = p.assets.find((x) => x.kind === "audio" && x.sound?.id === c.name);
+      return a ? [[c.name, a] as const] : [];
+    }));
+    if (r.cues.every((c) => files.has(c.name))) q = placeSounds(q, r.cues.map((c) => ({ name: c.name, at: framesToSeconds(c.frame, p.fps), volume: c.volume })), files, 0).project;
+    else notes.push(`It is silent: its sounds are made when the command runs on its own, not inside a batch. Add them with add_sound_effect sounds ${JSON.stringify(r.cues.map((c) => ({ name: c.name, at: +framesToSeconds(c.frame, p.fps).toFixed(2), volume: c.volume })))}.`);
+  }
+  if (report && notes.length) (report.notes ??= []).push(...notes);
+  return q;
+}
+
 export const COMMANDS: Command[] = [
   {
     name: "paste_attributes",
@@ -962,6 +997,150 @@ export const COMMANDS: Command[] = [
       });
       if (report && r.notes.length) (report.notes ??= []).push(...r.notes);
       return r.project;
+    },
+  },
+  {
+    name: "add_social_card",
+    description:
+      "Add a social-style card over the footage: a comment being answered, a post, a notification, a direct message or a search being typed. One box that fits its words, generic on purpose (no app's logo or colors), readable on 9:16, 1:1 and 16:9, inside the safe area and above the captions showing then; it pops in over 0.2 s and fades out. comment: who and what they said in a bubble with their picture on its corner, the usual opening of a reply video. post: picture, name and handle over the text, with time and likes under it. notification: an icon with a title line and the text. message: a bubble in the accent color. search: a search box the text types itself into. The parts are ordinary clips in one group (transform_group moves it; delete_clips with all their ids removes it); a comment's and a message's box follow the text when it is edited, for the others add the card again. Example: {kind: 'comment', name: 'Maya', text: 'How is it that smooth?', likes: '1.2K', start: 0}.",
+    input: S.obj(
+      {
+        kind: S.str("Which card", { enum: [...CARD_KINDS] }),
+        text: S.str("What it says; a post reads best under 25 words"),
+        name: S.str("Who wrote it, or the app a notification is from; cut with an ellipsis past one line"),
+        handle: S.str("post: a line under the name, as '@maya'; the others use it when there is no name"),
+        avatar: S.str("Image asset id for the picture; default the name's first letter on a color"),
+        likes: S.str("As it should read: '1.2K' becomes '1.2K likes', other words stay"),
+        time: S.str("As it should read: '2h', 'now'"),
+        meta: S.str("Anything more on the small line, as '214 replies'"),
+        start: S.num("Timeline seconds", { minimum: 0 }),
+        duration: S.num("Seconds; default 2.7, longer when the words take longer to read", { minimum: 0.3 }),
+        y: S.num("The card's middle, a fraction of the frame's height from the center (-0.5 top .. 0.5 bottom); default -0.2, kept inside the safe area", { minimum: -0.5, maximum: 0.5 }),
+        theme: S.str("light (default) or dark", { enum: ["light", "dark"] }),
+        accent: S.str("CSS color of a message's bubble, a notification's icon and the likes; default the brand's primary"),
+      },
+      ["kind", "text", "start"],
+    ),
+    run: (p, a, report) =>
+      element(p, report, () =>
+        addSocialCard(p, {
+          kind: a.kind as CardKind,
+          text: String(a.text),
+          name: a.name as string | undefined,
+          handle: a.handle as string | undefined,
+          avatar: a.avatar as string | undefined,
+          likes: a.likes as string | undefined,
+          time: a.time as string | undefined,
+          meta: a.meta as string | undefined,
+          start: f(p, a.start),
+          ...(a.duration !== undefined ? { duration: span(p, a.start, a.duration) } : {}),
+          y: a.y as number | undefined,
+          theme: a.theme as Theme | undefined,
+          accent: colorArg(a.accent, "accent"),
+        }),
+      ),
+  },
+  {
+    name: "add_chat",
+    description:
+      "Play a text conversation: bubbles come in one after another, theirs on the left and mine on the right, each pushing the ones before it up, with typing dots before theirs and a sound for each. Messages come 0.8 to 1.5 s apart, by how long the one before takes to read; interval sets one pace, and a message's at (timeline seconds) puts it on a word of a voiceover. A longer chat scrolls: bubbles pushed past the top fade out there. Every bubble is a text clip in one group, its box as large as its words; a message edited to more lines grows up over the one before, so for longer words add the chat again. The answer says when each message lands. Keep each message under 12 words. Example: {messages: [{from: 'them', text: 'Did it ship?'}, {from: 'me', text: 'An hour ago'}], name: 'Sam', start: 1}.",
+    input: S.obj(
+      {
+        messages: { type: "array", maxItems: 60, description: "In order", items: S.obj({ from: S.str("me (right, accent color) or them (left)", { enum: ["me", "them"] }), text: S.str("What it says"), at: S.num("Timeline seconds it lands at; default after the one before", { minimum: 0 }) }, ["from", "text"]) },
+        name: S.str("Who the chat is with, on a tag above it"),
+        start: S.num("Timeline seconds", { minimum: 0 }),
+        interval: S.num("Seconds between messages, in place of the reading pace", { minimum: 0.4, maximum: 10 }),
+        typing: S.bool("Typing dots for half a second before each of theirs (default true)"),
+        sound: S.bool("A sent and a received sound (default true). Made on this computer: inside a batch only when the project has them already"),
+        theme: S.str("Their bubbles: light (default) or dark", { enum: ["light", "dark"] }),
+        accent: S.str("CSS color of my bubbles; default the brand's primary"),
+        y: S.num("The chat's middle, a fraction of the frame's height from the center; default the safe area's middle", { minimum: -0.5, maximum: 0.5 }),
+      },
+      ["messages", "start"],
+    ),
+    run: (p, a, report) =>
+      element(
+        p,
+        report,
+        () =>
+          addChat(p, {
+            messages: (a.messages as { from: "me" | "them"; text: string; at?: number }[]).map((m) => ({ from: m.from, text: m.text, ...(m.at !== undefined ? { at: f(p, m.at) } : {}) })),
+            name: a.name as string | undefined,
+            start: f(p, a.start),
+            ...(a.interval !== undefined ? { interval: f(p, a.interval) } : {}),
+            typing: a.typing !== false,
+            theme: a.theme as Theme | undefined,
+            accent: colorArg(a.accent, "accent"),
+            y: a.y as number | undefined,
+          }),
+        a.sound !== false,
+      ),
+  },
+  {
+    name: "add_ranked_list",
+    description:
+      `Add a ranking or a list that fills in: the numbers stand in a column from the start and the items come in one at a time, a bar behind the one being talked about. Up to ${LIST_MAX} items in one type size that fits them all, a title in a box over them, on the left of the safe area so the footage stays in view. order down counts down to number 1 (items are still given 1 first); style ranked colors the first three gold, silver and bronze. Give each item its at (timeline seconds, when its clip or its line starts), else they come evenly over duration. All parts are text and shape clips in one group. Example: {title: 'Best ramen in town', items: [{text: 'Kojima', at: 9}, {text: 'Ten Ten', at: 5}, {text: 'Moto', at: 1}], start: 0, duration: 13, order: 'down', style: 'ranked'}.`,
+    input: S.obj(
+      {
+        title: S.str("What is ranked; up to two lines"),
+        items: { type: "array", maxItems: LIST_MAX, description: "Number 1 first; two or three words each read best", items: S.obj({ text: S.str("The item"), at: S.num("Timeline seconds it comes in at", { minimum: 0 }) }, ["text"]) },
+        start: S.num("Timeline seconds", { minimum: 0 }),
+        duration: S.num("Seconds; default 2 an item and one more", { minimum: 1 }),
+        order: S.str("up: 1 comes in first (default); down: a countdown to 1", { enum: ["up", "down"] }),
+        style: S.str("numbered (default) or ranked (1. 2. 3. in gold, silver and bronze)", { enum: ["numbered", "ranked"] }),
+        y: S.num("The list's middle, a fraction of the frame's height from the center; default the safe area's middle", { minimum: -0.5, maximum: 0.5 }),
+      },
+      ["items", "start"],
+    ),
+    run: (p, a, report) =>
+      element(p, report, () =>
+        addRankedList(p, {
+          title: a.title as string | undefined,
+          items: (a.items as { text: string; at?: number }[]).map((x) => ({ text: x.text, ...(x.at !== undefined ? { at: f(p, x.at) } : {}) })),
+          start: f(p, a.start),
+          ...(a.duration !== undefined ? { duration: span(p, a.start, a.duration) } : {}),
+          order: a.order as "up" | "down" | undefined,
+          style: a.style as "numbered" | "ranked" | undefined,
+          y: a.y as number | undefined,
+        }),
+      ),
+  },
+  {
+    name: "add_name_card",
+    description:
+      "Introduce a person with a freeze frame: the shot holds at `at`, turns gray, and the name lands in big type with a shutter and a hit. When the clip has a matte (remove_background run on it before), the person stands out in color with a thick white outline; otherwise the whole held frame moves in slightly. The hold is inserted: the rest of the shot plays on after it. Pick a frame with the face clear and the eyes open (preview_media), and leave the lower third free. Example: {clip_id: 'c_1', at: 3.2, name: 'Ana Ruiz', role: 'Head baker'}.",
+    input: S.obj(
+      {
+        clip_id: S.str("The video clip to freeze"),
+        at: S.num("Timeline seconds of the frame to hold", { minimum: 0 }),
+        name: S.str("The name"),
+        role: S.str("A line under it"),
+        seconds: S.num("How long it holds; default 2", { minimum: 0.8, maximum: 10 }),
+        sound: S.bool("A shutter as it freezes and a hit as the name lands (default true). Made on this computer: inside a batch only when the project has them already"),
+      },
+      ["clip_id", "at", "name"],
+    ),
+    run: (p, a, report) => element(p, report, () => addNameCard(p, { clipId: clipOrThrow(p, a.clip_id).clip.id, at: f(p, a.at), name: String(a.name), role: a.role as string | undefined, duration: Math.max(2, f(p, a.seconds ?? 2)) }), a.sound !== false),
+  },
+  {
+    name: "add_before_after",
+    description:
+      "Compare two pictures with a wipe: a white line crosses the frame, stops halfway with both showing, then goes on, each side named. before and after are asset ids or clip ids; a before clip stays where it is and is wiped over, an after clip is copied with its look (a graded copy of the same shot shows a grade). Both fill the frame, silent, grouped above everything but the captions. Example: {before: 'c_1', after: 'a_9', duration: 4, labels: ['Before', 'After']}.",
+    input: S.obj(
+      {
+        before: S.str("Clip id (in place) or video or image asset id"),
+        after: S.str("Clip id (a copy is used) or video or image asset id"),
+        start: S.num("Timeline seconds; default where the before clip starts", { minimum: 0 }),
+        duration: S.num("Seconds; default 4, at least 2.5 to be read", { minimum: 1 }),
+        direction: S.str("The way the line travels; default right", { enum: [...WIPE_DIRECTIONS] }),
+        labels: { type: "array", maxItems: 2, items: { type: "string" }, description: "The two names, before first; default Before and After; '' leaves one out" },
+      },
+      ["before", "after"],
+    ),
+    run: (p, a, report) => {
+      const labels = a.labels as string[] | undefined;
+      if (labels && labels.length !== 2) throw new CommandError("labels takes two: the before name, then the after name");
+      return element(p, report, () => addBeforeAfter(p, { before: String(a.before), after: String(a.after), ...(a.start !== undefined ? { start: f(p, a.start) } : {}), ...(a.duration !== undefined ? { duration: f(p, a.duration) } : {}), direction: a.direction as WipeDirection | undefined, ...(labels ? { labels: labels as [string, string] } : {}) }));
     },
   },
   {
@@ -2520,18 +2699,18 @@ export const COMMANDS: Command[] = [
   {
     name: "set_transition",
     description: "Put a transition on the cut after a clip (the next clip must touch it). type 'none' removes it.",
-    input: S.obj({ clip_id: S.str("The clip before the cut"), type: S.str("Transition", { enum: [...Object.keys(TRANSITIONS), "none"] }), duration: S.num("Seconds", { minimum: 0.05 }) }, ["clip_id", "type"]),
+    input: S.obj({ clip_id: S.str("The clip before the cut"), type: S.str("Transition", { enum: [...Object.keys(TRANSITIONS), "none"] }), duration: S.num("Seconds; default 0.5, flashCut 0.15", { minimum: 0.05 }) }, ["clip_id", "type"]),
     run: (p, a) => {
       const { clip } = clipOrThrow(p, a.clip_id);
       if (a.type === "none") return ops.setTransition(p, clip.id, null);
       const next = ops.findClip(p, clip.id)!.track.clips.find((c) => c.start === ops.clipEnd(clip));
       if (clip.type === "adjustment" || next?.type === "adjustment") throw new CommandError("an adjustment layer has no picture to mix: fade it with opacity keyframes instead");
-      return ops.setTransition(p, clip.id, { type: String(a.type), duration: f(p, a.duration ?? 0.5) });
+      return ops.setTransition(p, clip.id, { type: String(a.type), duration: f(p, a.duration ?? TRANSITIONS[String(a.type)]?.seconds ?? 0.5) });
     },
   },
   {
     name: "add_effect",
-    description: "Add a video effect to a visual or adjustment clip. params override the effect's defaults. Keep the strobe flash (flash) at 3 flashes a second or slower: faster flashing can trigger seizures (WCAG 2.3.1).",
+    description: "Add a video effect to a visual or adjustment clip. params override the effect's defaults. Keep the strobe flash (flash) at 3 flashes a second or slower: faster flashing can trigger seizures (WCAG 2.3.1). stepTime (rate 8 to 12) plays the clip as if shot at that many frames a second, the stop-motion look; on an adjustment clip it steps everything under it, cuts staying on time.",
     input: S.obj({ clip_id: S.str("Clip id"), type: S.str("Effect", { enum: Object.keys(EFFECTS) }), params: { type: "object", description: "Effect parameters" } }, ["clip_id", "type"]),
     run: (p, a) => {
       const { clip, track } = clipOrThrow(p, a.clip_id);
@@ -3803,7 +3982,7 @@ export const PLAIN_COMMANDS = mergeCommands(COMMANDS, { run: (p, name, args, rep
 export const COMMAND_INDEX = new Map(COMMANDS.map((c) => [c.name, c]));
 
 /** Arguments that name a clip, track, marker or file by its id. */
-export const ID_ARGUMENT = /(^|_)ids?$|^angles?$|^sound_from$/;
+export const ID_ARGUMENT = /(^|_)ids?$|^angles?$|^sound_from$|^before$|^after$/;
 
 /** Refuse an edit that changed what is on a locked track: "locked tracks
  * never change" was each command's own to remember, and some twenty did not

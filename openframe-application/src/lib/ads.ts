@@ -102,7 +102,7 @@ const OVER_FOOTAGE: Partial<TextStyle> = { shadow: LIFT, stroke: { color: "#0000
 const anim = (p: Project, type: string, seconds: number, extra: Partial<Animation> = {}): Animation => ({ type, duration: Math.max(1, secondsToFrames(seconds, p.fps)), ...extra });
 
 /** The size a part draws at, in canvas pixels. */
-function sizeOf(p: Project, c: Clip): { w: number; h: number } {
+export function sizeOf(p: Project, c: Clip): { w: number; h: number } {
   if (c.type === "audio" || c.type === "adjustment") return { w: 0, h: 0 };
   const s = fittedSize(p, c);
   return { w: s.w * Math.abs(c.transform.scale), h: s.h * Math.abs(c.transform.scaleY ?? c.transform.scale) };
@@ -126,7 +126,7 @@ function alignLeft(p: Project, parts: Part[]) {
   parts.forEach((x, i) => (x.dx = -widest / 2 + sizes[i].w / 2));
 }
 
-type Rect = { left: number; right: number; top: number; bottom: number };
+export type Rect = { left: number; right: number; top: number; bottom: number };
 
 /** An element shrinks to fit its room no further than this: past it, the
  * logo and gaps would be tiny while the text sits at its floor. */
@@ -487,7 +487,7 @@ export function addAdElement(p: Project, element: AdElement, o: AdOptions): { pr
 
 /** The captions shown during [start, end) frames, as one box around their
  * letters (canvas pixels), with their ids. */
-function captionBand(p: Project, start: number, end: number): { box: Rect; ids: Id[] } | undefined {
+export function captionBand(p: Project, start: number, end: number): { box: Rect; ids: Id[] } | undefined {
   const seen = seenTexts(p).filter((s) => s.c.caption && s.start < end && s.start + s.duration > start);
   const boxes = seen.flatMap((s) => {
     const g = seenLetters(p, s);
@@ -514,7 +514,7 @@ function placedBox(p: Project, parts: Part[]): Rect | undefined {
   return { left: Math.min(...boxes.map((b) => b.left)), right: Math.max(...boxes.map((b) => b.right)), top: Math.min(...boxes.map((b) => b.top)), bottom: Math.max(...boxes.map((b) => b.bottom)) };
 }
 
-const crosses = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+export const crosses = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 // ---- text behind the subject ------------------------------------------------------
 

@@ -770,7 +770,8 @@ back. The song needs its beat grid first, and plays at its own speed.
 
 ## Add sound effects and natural sound
 
-The **Audio** tab also lists **Sound effects** (whooshes, hits, risers)
+The **Audio** tab also lists **Sound effects** (whooshes, hits, risers,
+message sounds, a cash register, a record scratch and more)
 and **Ambience**: wind, a stream, a waterfall, surf, rain, a rocket's
 rumble, city traffic and room tone, made on your computer and free to
 use. Play a card to hear it first.
@@ -913,6 +914,29 @@ project, inside the column the TikTok, Reels and Shorts buttons leave, so a
 long line breaks onto the next instead of running under them. To break a
 line where you want, press Enter while editing the title on the canvas.
 Titles made before this keep the width they had.
+
+## Comments, chats, lists and name cards
+
+The **Text** tab's **Social** group has the pieces short videos are built
+from. Click **+** on a card to add it at the playhead, or drag it onto the
+timeline; it comes with sample words to type over.
+
+- **Comment, Post, Notification, Message, Search box:** a card over the
+  footage. A comment's and a message's box grows with what you type; the
+  other cards keep their size, so keep their words short.
+- **Text conversation:** bubbles come in one after another with a sound
+  each. **Ranked list:** the numbers stand, the items come in one by one;
+  trim an item's start to move it onto the word it is said at.
+- **Freeze-frame name:** put the playhead on a clear face in a video. The
+  picture holds for two seconds under the name, and the video goes on
+  after it. Remove the clip's background first (Video > Remove BG; you can
+  switch it off again) and the person stands out of the gray picture with a
+  white outline.
+- **Before and after:** select the two clips, the earlier one is the
+  before; or put the playhead on a clip with the after one next to it.
+
+Each lands as one group, so it moves and deletes together, and Undo takes
+it back in one step.
 
 ## Inline title styling
 

@@ -117,15 +117,15 @@ schema), and the server says `tools.listChanged: true`:
   notification on, so reconnect: in Claude Code, `/mcp`, choose `openframe`
   and **Reconnect** (or restart Claude Code); in Codex, start a new session.
 
-**Three tool lists.** A client is offered 93 tools and `call_tool`, which
-runs any other by name: about 50,000 tokens. Two more lists are there for a
+**Three tool lists.** A client is offered 98 tools and `call_tool`, which
+runs any other by name: about 52,000 tokens. Two more lists are there for a
 client that asks:
 
 | List | What it holds | HTTP | stdio |
 |---|---|---|---|
-| usual | 93 tools and `call_tool` | `/mcp` | `--mcp-stdio` |
+| usual | 98 tools and `call_tool` | `/mcp` | `--mcp-stdio` |
 | short | 55 of them and `call_tool`, about 28,000 tokens: for a small model, or a client that caps the number of tools | `/mcp?tools=core` | `--mcp-stdio --core-tools` |
-| full | all 219, older names too, about 83,000 tokens: for a client that loads schemas on demand | `/mcp?tools=full` | `--mcp-stdio --full-tools` |
+| full | all 224, older names too, about 86,000 tokens: for a client that loads schemas on demand | `/mcp?tools=full` | `--mcp-stdio --full-tools` |
 
 The web bridge (`scripts/mcp-web.mjs`) reads the same addresses.
 
@@ -651,6 +651,14 @@ takes a `role` from it, `set_brand`'s `apply_to` restyles titles and solids,
 "start": 12, "headline": "Fresh roast, every morning", "cta": "Order
 now"}`), and the app tool `text_behind_subject` (`clip_id`,
 `text_clip_ids`) puts titles behind a video's person or product.
+Short-form elements ([[ADR-154 Short-form elements are laid out in units of the short side, and step time is planned, not drawn]]):
+`add_social_card`, `add_chat`, `add_ranked_list`, `add_name_card` and
+`add_before_after` each add one group of ordinary clips; the answer's
+notes say when each message or item lands. `add_chat` and `add_name_card`
+make their sounds first, so inside a `batch` they are silent unless the
+project has those sounds already (a note gives the `add_sound_effect`
+call). `add_name_card` cuts the person out only where the clip has a matte
+(`remove_background` before it): a command never starts a model.
 `set_fades` fades music in seconds (`{"clip_ids": ["c_..."],
 "fade_in": 0.5, "fade_out": 1.5}`); the clip stores frames.
 `export_versions` renders the deliverables in one call: `{"ratios":

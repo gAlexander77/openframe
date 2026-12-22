@@ -1039,6 +1039,67 @@ export const EFFECT_SHADERS: Record<string, string> = {
     float l = smoothstep(0.9, 0.0, length(p - vec2(0.1, 0.9)));
     vec3 leak = vec3(1.0, 0.45, 0.15) * l + vec3(1.0, 0.2, 0.5) * smoothstep(0.7, 0.0, length(p - vec2(1.0, 0.2))) * 0.6;
     outColor = vec4(c.rgb + leak * u_amount * 0.01 * c.a, c.a);`),
+  // Everything measured in 1080p pixels, so the viewer and the export draw
+  // the same tape; the scan lines averaged where they are finer than a
+  // render pixel, as vhs does (ADR-117).
+  camcorder: effect(["amount"], `
+    float k = u_amount * 0.01;
+    vec2 px = u_scale / u_res;
+    // Color lags the light by a few pixels and both smear sideways.
+    vec4 c = vec4(0.0); vec4 far = vec4(0.0);
+    for (int i = -3; i <= 3; i++) {
+      c += texture(u_tex, v_uv + vec2(float(i) * 0.7 * k, 0.0) * px);
+      far += texture(u_tex, v_uv + vec2(float(i) * 3.0 * k + 5.0 * k, 0.0) * px);
+    }
+    c /= 7.0; far /= 7.0;
+    float l = luma(c.rgb);
+    vec3 tape = clamp(l + (far.rgb - luma(far.rgb)) * 0.9, 0.0, 1.0);
+    vec3 s = mix(c.rgb, tape, k);
+    float w = 2.2 / u_scale;
+    float aa = u_scale >= 1.0 ? 1.0 : sin(w * 0.5) / (w * 0.5) / (sin(1.1) / 1.1);
+    s *= 1.0 - 0.13 * k * (0.5 + 0.5 * sin(v_uv.y * (u_res.y / u_scale) * 2.2) * aa);
+    // Lifted blacks, a warm cast, soft corners.
+    s = mix(s, s * vec3(1.06, 1.0, 0.88) * 0.92 + vec3(0.055, 0.045, 0.06) * c.a, k);
+    vec2 d = v_uv - 0.5;
+    s *= 1.0 - 0.45 * k * smoothstep(0.35, 0.95, dot(d, d) * 2.0);
+    float n = hash(floor(v_uv * u_res / max(2.0 * u_scale, 1.0)) + fract(floor(u_time * 24.0) / 24.0) * 97.0) - 0.5;
+    outColor = vec4(clamp(s + n * 0.05 * k * c.a, 0.0, 1.0), c.a);`),
+  dust: effect(["amount"], `
+    float k = u_amount * 0.01;
+    vec4 c = texture(u_tex, v_uv);
+    float t = mod(floor(u_time * 12.0), 997.0);
+    vec2 p = vec2((v_uv.x - 0.5) * u_res.x / u_res.y, v_uv.y);
+    float soft = 1.2 / u_res.y;
+    float dark = 0.0, light = 0.0;
+    // Specks: a few cells of a grid hold one, somewhere off its edges.
+    for (int g = 0; g < 2; g++) {
+      float N = g == 0 ? 7.0 : 16.0;
+      vec2 cell = floor(p * N), at = fract(p * N);
+      vec2 id = cell + vec2(t * 1.7 + float(g) * 31.0, t * 0.9);
+      if (hash(id) > 1.0 - 0.16 * k) {
+        vec2 o = vec2(hash(id + 3.1), hash(id + 7.7)) * 0.5 + 0.25;
+        float a = hash(id + 5.3) * 6.28318;
+        vec2 q = mat2(cos(a), -sin(a), sin(a), cos(a)) * (at - o) / N;
+        q.x *= 0.35 + 0.65 * hash(id + 9.1);
+        float r = (0.0012 + 0.0032 * hash(id + 11.3)) * (g == 0 ? 1.4 : 1.0);
+        float m = 1.0 - smoothstep(r - soft, r + soft, length(q));
+        if (hash(id + 13.0) > 0.45) dark = max(dark, m); else light = max(light, m);
+      }
+    }
+    // A hair now and then, bent along a curve.
+    float h = hash(vec2(floor(t / 3.0), 4.2));
+    if (h > 1.0 - 0.45 * k) {
+      vec2 q = p - vec2(hash(vec2(h, 1.0)) - 0.5, 0.15 + 0.7 * hash(vec2(h, 2.0)));
+      float a = h * 91.0;
+      q = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
+      float bend = q.y - 6.0 * q.x * q.x * (h > 0.8 ? 1.0 : -1.0);
+      dark = max(dark, (1.0 - smoothstep(0.0009, 0.0009 + soft, abs(bend))) * step(abs(q.x), 0.045) * 0.8);
+    }
+    // One thin upright scratch that wanders.
+    float x = (hash(vec2(floor(t / 7.0), 8.8)) - 0.5) * u_res.x / u_res.y + (hash(vec2(t, 2.4)) - 0.5) * 0.004;
+    light = max(light, (1.0 - smoothstep(0.0005, 0.0005 + soft, abs(p.x - x))) * 0.35 * step(1.0 - 0.7 * k, hash(vec2(floor(t / 7.0), 1.9))) * (0.4 + 0.6 * hash(vec2(floor(v_uv.y * 23.0), t))));
+    vec3 s = mix(c.rgb, vec3(0.02) * c.a, dark * 0.85);
+    outColor = vec4(mix(s, vec3(0.96) * c.a, light * 0.8), c.a);`),
 };
 
 // ---- transitions -------------------------------------------------------------
@@ -1069,6 +1130,12 @@ float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32)
 vec4 A(vec2 uv) { return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? vec4(0.0) : TEX(u_a, uv); }
 vec4 B(vec2 uv) { return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? vec4(0.0) : TEX(u_b, uv); }
 float ease(float t) { return t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(-2.0 * t + 2.0, 3.0) / 2.0; }
+// Smooth value noise, 0..1.
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 // Mirrored edges, for moves that would uncover the frame's outside.
 vec2 mirror(vec2 uv) { return 1.0 - abs(1.0 - mod(uv, 2.0)); }
 vec4 transitionAt(float p) {
@@ -1150,14 +1217,14 @@ vec4 transitionAt(float p) {
   }
   // Epic-edit moves: each smears along its motion, strongest mid-move,
   // the way a fast camera blurs, so the cut hides inside the blur.
-  if (u_type == 20 || u_type == 21) {                                                    // whip left / right
-    float dir = u_type == 20 ? 1.0 : -1.0;
+  if (u_type == 20 || u_type == 21 || u_type == 24 || u_type == 25) {                    // whip left / right / up / down
+    vec2 dir = u_type == 20 ? vec2(1.0, 0.0) : u_type == 21 ? vec2(-1.0, 0.0) : u_type == 24 ? vec2(0.0, -1.0) : vec2(0.0, 1.0);
     float span = 0.35 * pow(sin(p * 3.14159), 2.0);
     vec4 acc = vec4(0.0);
     for (int i = 0; i < 24; i++) {
       float s = e + (float(i) / 23.0 - 0.5) * span;
-      vec4 b = B(uv + vec2(dir * (s - 1.0), 0.0));
-      acc += b + A(uv + vec2(dir * s, 0.0)) * (1.0 - b.a);
+      vec4 b = B(uv + dir * (s - 1.0));
+      acc += b + A(uv + dir * s) * (1.0 - b.a);
     }
     return acc / 24.0;
   }
@@ -1188,6 +1255,59 @@ vec4 transitionAt(float p) {
     }
     return acc / 24.0;
   }
+  if (u_type == 26) {                                                                    // luma fade
+    // The next shot comes through the bright parts of this one first.
+    vec4 a = A(uv);
+    float edge = p * 1.4 - 0.2;
+    return mix(B(uv), a, smoothstep(edge - 0.2, edge + 0.2, 1.0 - dot(a.rgb, vec3(0.2126, 0.7152, 0.0722))));
+  }
+  if (u_type == 27) {                                                                    // film burn
+    // Light eats in from the right, orange at its edge and white inside,
+    // once: the shots change behind it.
+    vec2 q = uv * vec2(u_res.x / u_res.y, 1.0);
+    // Three octaves, each turned, so no grid shows in the glow.
+    float n = 0.5 * vnoise(mat2(0.9, 0.44, -0.44, 0.9) * q * 2.3 + vec2(p * 2.0, -p)) + 0.3 * vnoise(mat2(0.6, 0.8, -0.8, 0.6) * q * 4.9 - vec2(p * 3.0, p)) + 0.2 * vnoise(mat2(0.2, 0.98, -0.98, 0.2) * q * 10.3 + vec2(p, p * 3.0));
+    float heat = sin(p * 3.14159);
+    float b = clamp(heat * 1.75 - 0.75 + (n - 0.5) * 1.1 + (uv.x - 0.5) * 0.7 * (1.0 - heat * 0.6), 0.0, 1.2) * smoothstep(0.0, 0.18, heat);
+    vec3 fire = vec3(1.0, 0.32, 0.06) * smoothstep(0.0, 0.35, b) + vec3(0.0, 0.45, 0.12) * smoothstep(0.25, 0.7, b) + vec3(0.0, 0.18, 0.72) * smoothstep(0.65, 1.1, b);
+    float cover = smoothstep(0.05, 0.6, b);
+    vec4 shot = mix(A(uv), B(uv), smoothstep(0.42, 0.58, p + (n - 0.5) * 0.12));
+    return vec4(shot.rgb * (1.0 - cover) + fire, max(shot.a, cover));
+  }
+  if (u_type == 28) {                                                                    // paper tear
+    // This shot is a sheet torn from the top down along a ragged line; its
+    // halves slide off, white fibers along the tear, a shadow under them.
+    float y = uv.y * 9.0;
+    float open = 0.68 * pow(clamp(p * 1.55 - 0.55 * (1.0 - uv.y), 0.0, 1.0), 1.6);
+    float line = 0.5 + (uv.y - 0.5) * 0.14 + (vnoise(vec2(y, 3.0)) - 0.5) * 0.07 + (vnoise(vec2(y * 6.0, 8.0)) - 0.5) * 0.018;
+    float fiber = 0.008 + 0.014 * vnoise(vec2(y * 4.0, 21.0));
+    float l = line - (uv.x + open), r = (uv.x - open) - line;   // inside the left, right half when positive
+    float px = 1.0 / u_res.x;
+    vec4 paper = vec4(vec3(0.95 + 0.05 * vnoise(uv * u_res / 3.0)), 1.0);
+    vec4 sheet = l > r ? mix(paper, A(uv + vec2(open, 0.0)), smoothstep(fiber * 0.4 - px, fiber * 0.4 + px, l)) : mix(paper, A(uv - vec2(open, 0.0)), smoothstep(fiber - px, fiber + px, r));
+    float on = open < 0.0005 ? 1.0 : smoothstep(-px, px, max(l, r));
+    if (open < 0.0005) sheet = A(uv);
+    vec4 b = B(uv);
+    b.rgb *= 1.0 - 0.45 * smoothstep(-0.05, 0.0, max(l, r)) * (1.0 - smoothstep(0.5, 0.68, open));
+    return mix(b, sheet, on);
+  }
+  if (u_type == 29) {                                                                    // 3D flip
+    // A card turning about its upright middle, the next shot on its back.
+    float th = (p < 0.5 ? e : e - 1.0) * 3.14159;
+    float asp = u_res.x / u_res.y, D = 1.8 * max(asp, 1.0);
+    vec2 s = (uv - 0.5) * vec2(asp, 1.0) * (1.0 + 0.18 * sin(p * 3.14159));
+    float X = s.x * D / (D * cos(th) - s.x * sin(th));
+    vec2 q = vec2(X / asp, s.y * (D + X * sin(th)) / D) + 0.5;
+    vec4 c = D + X * sin(th) <= 0.0 ? vec4(0.0) : p < 0.5 ? A(q) : B(q);
+    return vec4(c.rgb * (0.45 + 0.55 * cos(th)), c.a);
+  }
+  if (u_type == 30) {                                                                    // flash cut
+    // A hard cut lit once: up in the last moment of this shot, falling
+    // through the first of the next.
+    float f = p < 0.5 ? pow(p * 2.0, 3.0) : 2.0 - p * 2.0;
+    vec4 c = p < 0.5 ? A(uv) : B(uv);
+    return vec4(mix(c.rgb, vec3(1.0), 0.95 * f), max(c.a, 0.95 * f));
+  }
 #endif
   return mix(A(uv), B(uv), p);
 }
@@ -1212,6 +1332,7 @@ export const TRANSITION_IDS: Record<string, number> = {
   circleOpen: 7, clockWipe: 8, slideLeft: 9, slideRight: 10, pushLeft: 11, pushUp: 12,
   zoomIn: 13, zoomOut: 14, spin: 15, blur: 16, pixelate: 17, glitch: 18, flash: 19,
   whipLeft: 20, whipRight: 21, zoomPunch: 22, spinBlur: 23,
+  whipUp: 24, whipDown: 25, lumaFade: 26, filmBurn: 27, paperTear: 28, flip3d: 29, flashCut: 30,
 };
 
 export const BLEND_IDS: Record<string, number> = {

@@ -22,9 +22,10 @@ context, and in choosing.
 
 ## Decision
 
-**A client is offered 93 tools and `call_tool`**, the three that make a
-finished edit in one call among them
-([[ADR-158 A finished short in one call]]). Every name that worked
+**A client is offered 98 tools and `call_tool`**: 90 that take the place
+of the 207, the three that make a finished edit in one call
+([[ADR-158 A finished short in one call]]) and the five short-form elements
+of ADR-154. Every name that worked
 before still works: called directly, through `call_tool`, as a step of
 `batch`, inside `edit_compound` and from `window.videoEditor`. Nothing an
 agent, a script or a saved prompt already does has to change.
@@ -93,7 +94,7 @@ picture ratio and one shows how far along the video is; sharing the word
   not a command the model never called.
 - **Three lists** (`offeredTools`): the usual one; `core`, 55 of them and
   `call_tool`, for a small model (`?tools=core`, `--core-tools`); and
-  `full`, all 219 (`?tools=full`, `--full-tools`), for a client that loads
+  `full`, all 224 (`?tools=full`, `--full-tools`), for a client that loads
   schemas on demand and would rather see every name.
 - **Adding a tool to the list is one line** in `TOOL_GROUPS`. A test fails
   when a tool is in neither `TOOL_GROUPS` nor `UNLISTED`, when it is in
@@ -123,9 +124,9 @@ picture ratio and one shows how far along the video is; sharing the word
 
 | List | Before | After |
 |---|---|---|
-| default | 207 tools, 76,700 tokens | 94 tools, 49,800 tokens |
-| `core` | 59 tools, 22,000 tokens | 56 tools, 27,700 tokens |
-| `full` | | 219 tools, 83,400 tokens |
+| default | 207 tools, 76,700 tokens | 99 tools, 52,100 tokens |
+| `core` | 59 tools, 22,000 tokens | 56 tools, 27,900 tokens |
+| `full` | | 224 tools, 85,800 tokens |
 
 The short list grew: fewer tools, and the ones on it do more. What it
 gained is reach, not size.

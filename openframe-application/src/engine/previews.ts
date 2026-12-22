@@ -17,6 +17,7 @@ import { createProject, createTrack, DEFAULT_ADJUST, DEFAULT_CROP, DEFAULT_TRANS
 import { findClip, getAsset } from "../lib/project/ops";
 import type { Asset, Clip, ImageClip, Project, VisualClip } from "../lib/project/types";
 import { planFrame, type Layer } from "../lib/render/plan";
+import { boxOf } from "../lib/versions";
 import { store, type EditorState } from "../state/store";
 import { Compositor, type SourceImage } from "./compositor";
 import { CursorPool, resolveSources, sourceImages } from "./player";
@@ -29,7 +30,7 @@ export type PreviewSpec =
   /** Text clips laid out on a 16:9 frame, shown cropped to their ink.
    * `scene` puts them over the sample (or selected) frame, else a plain
    * card-colored backdrop. */
-  | { kind: "text"; id: string; clips: Clip[]; scene: boolean };
+  | { kind: "text"; id: string; clips: Clip[]; scene: boolean; /** The frame to show; default the first where the opening layers have settled. */ still?: number };
 
 export interface PreviewMotion {
   /** A horizontal strip of `frames` frames. */
@@ -451,7 +452,9 @@ async function planFor(spec: PreviewSpec, outW: number, outH: number): Promise<P
     return { p: project(w, h, [a], [[clip]]), scenes: [a], still: 0, motion: [], seconds: 0, out: [w, h] };
   }
   if (spec.kind === "effect") {
-    const clip = { ...sceneClip(a, 0, 60, w, h), effects: [{ id: "fx", type: spec.type, enabled: true, params: effectDefaults(spec.type) }] };
+    // A still picture has no time to step: it sways.
+    const sway = spec.type === "stepTime" ? { animLoop: { type: "sway", duration: 45 } } : {};
+    const clip = { ...sceneClip(a, 0, 60, w, h), ...sway, effects: [{ id: "fx", type: spec.type, enabled: true, params: effectDefaults(spec.type) }] };
     return { p: project(w, h, [a], [[clip]]), scenes: [a], still: 15, motion: range(0, 45, 16), seconds: 1.6, out: [w, h] };
   }
   // Transition: the A shot cuts to the night shot at frame 30, 1 s long.
@@ -473,7 +476,7 @@ async function planFor(spec: PreviewSpec, outW: number, outH: number): Promise<P
  * (padded, in the card's shape) at a resolution where the crop is about the
  * card's size, so small titles stay legible and large ones stay sharp. */
 function textPlan(spec: Extract<PreviewSpec, { kind: "text" }>, outW: number, outH: number, scene: Scene | null): Plan {
-  const settle = settledFrame(spec.clips);
+  const settle = spec.still ?? settledFrame(spec.clips);
   // Measure at a nominal size, then pick the render size from the result.
   const box = inkBox(spec.clips, 960, 540, settle);
   const pad = Math.max(box.w, box.h) * 0.12 + 12;
@@ -525,29 +528,20 @@ function settledFrame(clips: Clip[]): number {
 
 /** Bounding box (pixels at w x h) of the clips' settled layout. */
 function inkBox(clips: Clip[], w: number, h: number, f: number) {
+  const frame = createProject({ width: w, height: h });
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
   let y1 = -Infinity;
   for (const c of clips) {
     if (!("transform" in c) || c.start > f) continue;
-    const t = c.transform;
-    let bw: number;
-    let bh: number;
-    if (c.type === "text") {
-      const r = rasterizeText(c, w, h);
-      bw = r.width * t.scale;
-      bh = r.height * (t.scaleY ?? t.scale);
-    } else {
-      bw = w * t.scale * (1 - c.crop.left - c.crop.right);
-      bh = h * (t.scaleY ?? t.scale) * (1 - c.crop.top - c.crop.bottom);
-    }
-    const cx = w / 2 + t.x * w;
-    const cy = h / 2 + t.y * h;
-    x0 = Math.min(x0, cx - bw / 2);
-    y0 = Math.min(y0, cy - bh / 2);
-    x1 = Math.max(x1, cx + bw / 2);
-    y1 = Math.max(y1, cy + bh / 2);
+    // A wipe's tint fills the frame; a mask or a flash is no ink.
+    if (c.type === "color" && !c.shape && (c.mask || c.keyframes?.opacity)) continue;
+    const b = boxOf(frame, c, Math.min(f, c.start + c.duration - 1) - c.start);
+    x0 = Math.min(x0, b.left);
+    y0 = Math.min(y0, b.top);
+    x1 = Math.max(x1, b.right);
+    y1 = Math.max(y1, b.bottom);
   }
   if (x1 < x0) return { x: 0, y: 0, w, h };
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };

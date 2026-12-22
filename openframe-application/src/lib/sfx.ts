@@ -236,6 +236,140 @@ export const SFX: Record<string, Sfx> = {
       }), 0.8);
     },
   },
+  // ---- for chats, lists and comedy cuts (ADR-154) ----
+  messageSent: {
+    label: "Message sent",
+    seconds: 0.28,
+    make: (r) => {
+      // A soft blip that slides up and away.
+      let ph = 0;
+      return finish(Float32Array.from({ length: Math.round(0.28 * r) }, (_, i) => {
+        const t = i / r;
+        ph += (2 * Math.PI * (520 + 760 * Math.min(1, t / 0.11))) / r;
+        return (Math.sin(ph) + 0.25 * Math.sin(2 * ph)) * env(t, 0.006, 0.05);
+      }), 0.55);
+    },
+  },
+  messageReceived: {
+    label: "Message received",
+    seconds: 0.5,
+    make: (r) =>
+      // Two round notes, the second a fourth lower: an answer arriving.
+      finish(Float32Array.from({ length: Math.round(0.5 * r) }, (_, i) => {
+        const t = i / r;
+        const note = (f: number, t0: number) => (t < t0 ? 0 : (Math.sin(2 * Math.PI * f * (t - t0)) + 0.35 * Math.sin(4 * Math.PI * f * (t - t0))) * env(t - t0, 0.004, 0.075));
+        return note(1174.7, 0) + 0.9 * note(880, 0.1);
+      }), 0.55),
+  },
+  keyboard: {
+    label: "Keyboard typing",
+    seconds: 1.4,
+    make: (r) => {
+      // Fourteen keys at an uneven pace, each a click going down and a
+      // quieter one coming up.
+      const n = Math.round(1.4 * r);
+      const bright = bandpass(noise(n, 101), r, () => 3600, 1.6), low = bandpass(noise(n, 103), r, () => 900, 2);
+      const rand = noise(64, 107);
+      const x = new Float32Array(n);
+      let at = 0.02;
+      for (let k = 0; k < 14; k++) {
+        const loud = 0.7 + 0.3 * rand[k];
+        for (const [t0, a] of [[at, loud], [at + 0.055, loud * 0.35]])
+          for (let i = Math.round(t0 * r), j = 0; j < 0.05 * r && i < n; i++, j++) x[i] += a * (bright[i] * env(j / r, 0.0004, 0.005) + 0.9 * low[i] * env(j / r, 0.0008, 0.011));
+        at += 0.095 + 0.035 * rand[k + 20];
+      }
+      return finish(x, 0.6);
+    },
+  },
+  cashRegister: {
+    label: "Cash register",
+    seconds: 1.3,
+    make: (r) => {
+      // The drawer's clack and rattle, then its bell.
+      const n = Math.round(1.3 * r);
+      const clack = bandpass(noise(n, 109), r, () => 2200, 1.2);
+      const bell = [[2093, 1, 0.38], [4186 * 1.01, 0.5, 0.22], [5588, 0.35, 0.16], [2637, 0.45, 0.3]];
+      return finish(Float32Array.from({ length: n }, (_, i) => {
+        const t = i / r;
+        const hits = [0, 0.05, 0.085].reduce((s, t0, k) => s + (t > t0 ? env(t - t0, 0.0005, 0.012) * (k ? 0.6 : 1) : 0), 0);
+        const ring = t < 0.14 ? 0 : bell.reduce((s, [f, a, d]) => s + a * Math.sin(2 * Math.PI * f * (t - 0.14)) * env(t - 0.14, 0.001, d), 0);
+        return clack[i] * hits * 1.6 + 0.5 * ring;
+      }), 0.6);
+    },
+  },
+  recordScratch: {
+    label: "Record scratch",
+    seconds: 0.6,
+    make: (r) => {
+      // A hand dragging the needle back, then forward, then off: a buzzy
+      // band whose pitch follows the hand's speed.
+      const n = Math.round(0.6 * r);
+      const speed = (t: number) => (t < 0.2 ? Math.sin((Math.PI * t) / 0.2) : t < 0.5 ? 0.85 * Math.sin((Math.PI * (t - 0.2)) / 0.3) : 0);
+      const hiss = bandpass(noise(n, 113), r, (i) => 400 + 2000 * speed(i / r), 2);
+      let ph = 0;
+      return finish(Float32Array.from({ length: n }, (_, i) => {
+        const s = speed(i / r);
+        ph += (90 + 520 * s) / r;
+        return (hiss[i] * 1.2 + 0.28 * (2 * (ph % 1) - 1)) * s;
+      }), 0.65);
+    },
+  },
+  errorBuzz: {
+    label: "Error buzz",
+    seconds: 0.55,
+    make: (r) =>
+      // Two flat low buzzes: wrong answer.
+      finish(Float32Array.from({ length: Math.round(0.55 * r) }, (_, i) => {
+        const t = i / r;
+        const t0 = t < 0.24 ? 0 : 0.24, len = t0 ? 0.3 : 0.17, d = t - t0;
+        if (d > len) return 0;
+        // Odd harmonics, summed rather than clipped so nothing aliases,
+        // and slow to fall: a phone plays no 155 Hz.
+        const buzz = (f: number) => [1, 3, 5, 7, 9, 11].reduce((s, k) => s + Math.sin(2 * Math.PI * f * k * t) / Math.sqrt(k), 0);
+        return (buzz(155.6) + 0.7 * buzz(164.8)) * Math.min(1, d / 0.005, (len - d) / 0.02);
+      }), 0.45),
+  },
+  paper: {
+    label: "Paper",
+    seconds: 0.6,
+    make: (r) => {
+      // A sheet pulled away: crackle in grains over a rustling band.
+      const n = Math.round(0.6 * r);
+      const x = bandpass(noise(n, 127), r, (i) => 2600 + 2600 * (i / n), 0.9);
+      const rand = noise(512, 131), grain = Math.round(0.0045 * r);
+      return finish(x.map((v, i) => {
+        const g = i / grain, k = Math.floor(g), w = Math.sin(Math.PI * (g - k));
+        return v * w * Math.abs(rand[k % 512]) ** 1.5 * Math.sin((Math.PI * i) / n) ** 0.7;
+      }), 0.6);
+    },
+  },
+  clockTick: {
+    label: "Clock tick",
+    seconds: 1,
+    make: (r) => {
+      // One second of a clock: a tick and, half a second on, a lower tock,
+      // so copies end to end keep time.
+      const n = Math.round(r);
+      const x = noise(n, 137);
+      const hit = (t: number, f: number) => (t < 0 ? 0 : Math.sin(2 * Math.PI * f * t) * env(t, 0.0004, 0.009) + 0.5 * Math.sin(2 * Math.PI * f * 2.6 * t) * env(t, 0.0003, 0.004));
+      return finish(Float32Array.from({ length: n }, (_, i) => {
+        const t = i / r;
+        return hit(t, 2350) + 0.8 * hit(t - 0.5, 1750) + 0.25 * x[i] * (env(t, 0.0003, 0.002) + (t > 0.5 ? env(t - 0.5, 0.0003, 0.002) : 0));
+      }), 0.55);
+    },
+  },
+  heartbeat: {
+    label: "Heartbeat",
+    seconds: 0.9,
+    make: (r) =>
+      // Lub-dub, low with enough overtone for a phone's speaker; copies end
+      // to end beat 67 times a minute.
+      finish(Float32Array.from({ length: Math.round(0.9 * r) }, (_, i) => {
+        const t = i / r;
+        const beat = (d: number, f: number) => (d < 0 ? 0 : Math.tanh(1.8 * Math.sin(2 * Math.PI * (f * d + 0.9 * (1 - Math.exp(-d / 0.03))))) * env(d, 0.006, 0.06) + 0.5 * Math.sin(2 * Math.PI * 4.2 * f * d) * env(d, 0.004, 0.028));
+        return beat(t, 56) + 0.75 * beat(t - 0.26, 68);
+      }), 0.8),
+  },
 };
 
 // ---- placing them ------------------------------------------------------------------

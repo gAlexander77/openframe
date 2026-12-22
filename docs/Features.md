@@ -439,7 +439,7 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
 
 - WebGL2 compositor: transforms, crop, 13 blend modes (CapCut's 11 plus
   Add, Difference, Exclusion), chroma key, masks, color adjustments,
-  26 effects (**Blur** up to a 300-pixel radius at 1080p, amount 500, for
+  29 effects (**Blur** up to a 300-pixel radius at 1080p, amount 500, for
   big soft glows: past the old maximum of 100 it runs on a downsampled
   pyramid, and up to 100 it draws exactly as before,
   [[ADR-069 Large blurs run on a downsampled pyramid]]; CapCut's Reduce image noise, Motion blur, Sketch
@@ -452,9 +452,14 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   Glow radii above 18 use a thresholded pyramid blur, so small highlights
   spread smoothly instead of repeating on a tap grid; radii through 18
   keep their original pixels (ADR-136).
-  24 transitions, 17 looks, adjustment layers. The **Strobe flash**
+  31 transitions, 17 looks, adjustment layers. The **Strobe flash**
   starts at 2 flashes a second: more than 3 can trigger seizures (WCAG
-  2.3.1), so keep it there.
+  2.3.1), so keep it there; the check counts cuts through white (Flash,
+  Flash cut, Dip to white, Film burn) with the flashes.
+  **Step time** plays a clip, or everything under an adjustment clip, at
+  2 to 24 pictures a second, the stop-motion look, cuts staying on time;
+  **Camcorder** and **Dust** age a picture
+  ([[ADR-154 Short-form elements are laid out in units of the short side, and step time is planned, not drawn]]).
 - **Masks** (Video > Mask, CapCut's shapes): linear, mirror, circle,
   rectangle with round corners, heart, star and a freeform Pen path, with
   feather and invert;
@@ -1148,7 +1153,7 @@ makes a 13 s one). Times are timeline seconds.
   the cut wants it (its markers move along), then end it with the
   picture, on the last beat or bar, or at a time, faded out; optionally
   cut the picture there too.
-- **Moves and sound**: Whip pan left and right, Zoom punch and Spin blur
+- **Moves and sound**: Whip pan left, right, up and down, Zoom punch and Spin blur
   transitions (motion-blurred, so the cut hides in the move), and
   `add_sound_effect`'s `end_at`, so a riser or reverse cymbal peaks on the
   drop.
@@ -1421,6 +1426,24 @@ A quiet recording need not leave the music nearly silent.
   the readable floor; the logo and room rules still apply. On 9:16,
   the headline and button start from the safe column's width, making use
   of the frame before the logo and room fitter give space (ADR-136).
+- **Short-form elements** (the Text tab's **Social** cards, or one call
+  each), what modern shorts are built from, made of ordinary clips in one
+  group, on 9:16, 1:1 and 16:9 alike: a **social card**
+  (`add_social_card`: a comment being answered, a post, a notification, a
+  message, a search that types itself), a **text conversation**
+  (`add_chat`: bubbles pushing each other up, typing dots, a sound for
+  each message), a **ranked list** (`add_ranked_list`: numbers standing,
+  up to ten items coming in on the second each is said, up or counting
+  down), a **freeze-frame name** (`add_name_card`: the shot holds and
+  turns gray, the person cut out of it with a white outline when the clip
+  has a matte, shutter and hit) and a **before and after**
+  (`add_before_after`: a wipe behind a line that stops halfway, both sides
+  named). Generic designs: no app's logo or colors. Everything sits clear
+  of the apps' buttons and of the captions showing then, and an exported
+  version keeps each element whole
+  ([[ADR-154 Short-form elements are laid out in units of the short side, and step time is planned, not drawn]]).
+  A sticker's white outline round a cut-out or keyed subject is the
+  **Border** (`set_border`), as before.
 - **Text behind the subject** (`text_behind_subject`): a title sits behind
   the person or product in a video or a photo. The background is removed
   on this computer (a video's Remove background matte; a photo cut out once
@@ -1576,7 +1599,9 @@ A quiet recording need not leave the music nearly silent.
 - **Sound effects** in the Audio tab (CapCut's is a cloud library;
   Resolve ships a local one): Whoosh, Swish, Pop, Click, Ding, Success,
   Riser and Boom, and for epic edits Impact, Sub drop, Braam, Reverse
-  cymbal, Glitch, Camera shutter and Swoosh up, synthesized on this
+  cymbal, Glitch, Camera shutter and Swoosh up, and for shorts Message
+  sent, Message received, Keyboard, Cash register, Record scratch, Error
+  buzz, Paper, Clock tick and Heartbeat, synthesized on this
   computer from sines, saws and seeded noise, so they are the same
   everywhere and nobody's license applies.
   The card's play button auditions one; double-click, + or a drag adds it
@@ -1669,8 +1694,8 @@ Three doors, one engine ([[Automation]]):
   Every answer names the tool set it came from, so the stdio bridge tells
   a connected client (`notifications/tools/list_changed`) when a newer
   build brings other tools; over HTTP the client reconnects ([[Automation]]).
-  A client is offered **93 tools** and `call_tool` for every other, about
-  50,000 tokens where the list of 207 cost 76,700. One tool does what
+  A client is offered **98 tools** and `call_tool` for every other, about
+  52,000 tokens where the list of 207 cost 76,700. One tool does what
   several did (`edit_track`, `set_picture`, `set_color`, `set_sound`,
   `set_keyframes`, `edit_markers`, `set_clip`, `pin_to_footage`,
   `clean_up_clip`, and wider `trim_clip`, `set_speed`, `preview_frames`,

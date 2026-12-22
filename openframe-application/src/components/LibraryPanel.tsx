@@ -42,7 +42,8 @@ import { organizeMedia, removeMedia } from "../lib/project/mediaOrganization";
 import type { Asset } from "../lib/project/types";
 import { formatDuration } from "../lib/time";
 import { TEXT_TEMPLATES, templateClips } from "../lib/templates";
-import { addAdjustmentLayer, addCalloutLayer, addColorLayer, addTextPreset, applyEffect, applyFilter, applyTemplate, applyTransition, presetClip, TEXT_PRESETS } from "../state/apply";
+import { ELEMENT_CARDS, elementPreview } from "../lib/elementCards";
+import { addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, applyTransition, presetClip, TEXT_PRESETS } from "../state/apply";
 import { beginDrag, type DragPayload } from "../state/drag";
 import { prefsStore, usePrefs } from "../state/prefs";
 import { edit } from "../state/actions";
@@ -644,12 +645,14 @@ function TextTab() {
   const defs: Record<string, { category: string; label: string }> = {
     ...Object.fromEntries(Object.entries(TEXT_PRESETS).map(([k, v]) => [`preset:${k}`, { category: "Basic", label: v.label }])),
     ...Object.fromEntries(Object.entries(TEXT_TEMPLATES).map(([k, v]) => [`template:${k}`, { category: v.category, label: v.label }])),
+    ...Object.fromEntries(Object.entries(ELEMENT_CARDS).map(([k, v]) => [`element:${k}`, { category: "Social", label: v.label }])),
   };
+  const elements = useMemo(() => Object.fromEntries(Object.keys(ELEMENT_CARDS).map((k) => [k, elementPreview(k)])), []);
   return (
     <CatalogTab
       defs={defs}
       hint="Click + to add at the playhead, or drag onto the timeline. Word art restyles the selected text."
-      grid={(c) => (c === "Templates" ? "card-grid wide" : "card-grid small")}
+      grid={(c) => (c === "Templates" || c === "Social" ? "card-grid wide" : "card-grid small")}
       render={(id, d) => {
         const [kind, k] = id.split(":");
         if (kind === "preset") {
@@ -660,6 +663,17 @@ function TextTab() {
               payload={{ kind: "text", preset: k, label: d.label }}
               onAdd={() => addTextPreset(k)}
               preview={<EnginePreview spec={{ kind: "text", id, clips: [presetClip(TEXT_PRESETS[k], 0, PREVIEW_FPS)], scene: false }} />}
+            />
+          );
+        }
+        if (kind === "element") {
+          return (
+            <CatalogCard
+              key={id}
+              label={d.label}
+              payload={{ kind: "element", id: k, label: d.label }}
+              onAdd={() => void addElement(k)}
+              preview={<EnginePreview spec={{ kind: "text", id, clips: elements[k], scene: true, still: ELEMENT_CARDS[k].still }} shape="wide" />}
             />
           );
         }

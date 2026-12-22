@@ -58,6 +58,7 @@ export const TOOL_GROUPS: { name: string; blurb: string; tools: string[] }[] = [
     tools: ["frame_region", "set_param", "set_keyframes", "set_animation", "set_speed", "set_picture", "set_mask", "apply_layout", "align_clips", "auto_reframe", "remove_background", "pin_to_footage", "clean_up_clip"],
   },
   { name: "Titles and graphics", blurb: "Text, captions, built ad elements, shapes and callouts.", tools: ["set_brand", "add_text", "set_text", "add_ad_element", "add_text_template", "auto_captions", "set_caption_look", "add_callout", "add_shape", "add_sticker", "add_progress_bar", "add_credits", "text_behind_subject"] },
+  { name: "Short-form elements", blurb: "What modern shorts are built from, each one call that leaves ordinary clips in a group.", tools: ["add_social_card", "add_chat", "add_ranked_list", "add_name_card", "add_before_after"] },
   { name: "Look", blurb: "Color, effects and transitions.", tools: ["set_color", "match_color", "add_effect", "set_transition", "add_cinematic_bars"] },
   { name: "Sound", blurb: "Effects, places, levels and the mix.", tools: ["add_sound_effect", "add_ambience", "set_sound", "set_fades", "set_crossfade", "normalize_loudness", "duck_under_speech", "sync_audio"] },
   { name: "Check and deliver", blurb: "Look, listen, check against the rules, export.", tools: ["preview_frames", "preview_audio", "check_project", "measure_loudness", "export_video", "export_versions", "job_status"] },
@@ -230,6 +231,11 @@ export const EXAMPLES: Record<string, Record<string, unknown>> = {
   jl_cut: { clip_id: "c_7", by: 0.6 },
   punch_in_cuts: { scale: 1.15, focus: { x: 0.5, y: 0.38 } },
   switch_angles: { angles: ["c_wide", "c_close"], cuts: [{ at: 4.2, angle: "c_close" }, { at: 9.6, angle: "c_wide" }], sound_from: "c_wide" },
+  add_social_card: { kind: "comment", name: "Maya", text: "How is it that smooth?", likes: "1.2K", time: "2h", start: 0 },
+  add_chat: { name: "Sam", messages: [{ from: "them", text: "Did it ship?" }, { from: "me", text: "An hour ago" }], start: 1 },
+  add_ranked_list: { title: "Best ramen in town", items: [{ text: "Kojima", at: 9 }, { text: "Ten Ten", at: 5 }, { text: "Moto", at: 1 }], start: 0, duration: 13, order: "down", style: "ranked" },
+  add_name_card: { clip_id: "c_1", at: 3.2, name: "Ana Ruiz", role: "Head baker" },
+  add_before_after: { before: "c_1", after: "a_9", duration: 4, labels: ["Before", "After"] },
   set_clip: { clip_ids: ["c_4", "c_5"], group: true, label: "blue" },
   transform_group: { group_id: "g_1", y: -0.1, scale: 1.2 },
   edit_compound: { action: "create", clip_ids: ["c_1", "c_2"], name: "Window" },
@@ -511,8 +517,10 @@ By hand, step by step, when the one call does not fit:
 2. Frame it while it is one clip, so every piece keeps the framing: auto_reframe {clip_id, ratio: "9:16"} follows the speaker; frame_region frames the part of a screen that matters. Then cut_ranges the lines you leave out, remove_silences {clip_id, fillers: true} on each piece left (added_clips names the new ones), and punch_in_cuts to hide the jump cuts.
 3. Captions a few words at a time: auto_captions {words_per_caption: 2, look: "boldPunch"} for recorded speech (pill and pop too; quiet makes one word a caption); add_voiceover {caption_words: 2} captions itself. set_caption_look {highlight_words: {words: [...]}} colors the one or two words a sentence that matter; replace_text fixes a misheard one; y and size move and size them all, y between -0.3 and 0.1: lower is under the apps' buttons.
 4. A hook title in the first second: add_text {text, start: 0, duration: 2.5, x: -0.04, y: -0.16, style: {size: 72, maxWidth: 0.59, background: {color: "#000000b3", padding: 18, radius: 12}}}, up to 6 words, then set_animation pop. Its box clears the apps' tabs and side buttons there.
-5. Extras on punchlines, a few: add_sticker, add_sound_effect, add_text counter for a number; add_progress_bar for a list or a tutorial.
+5. Extras on punchlines, a few: add_sticker, add_sound_effect, add_text counter for a number; add_progress_bar for a list or a tutorial. set_transition whipUp, whipDown or flashCut, a few in the whole video; add_effect stepTime for the stop-motion look.
 6. Sound: normalize_loudness on the talk; music low under it (add_media_clip or generate_music, then duck_under_speech {track_id}, set_fades).
+
+Formats made in one call, on a short made either way: add_social_card comment for a video that answers a comment, add_ranked_list with each item at the second it is said, add_chat for a story told in messages, add_name_card to freeze on a person and name them, add_before_after for a change.
 
 ${DESIGN_POINTER}`,
   },

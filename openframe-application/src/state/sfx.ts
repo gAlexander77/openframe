@@ -25,9 +25,9 @@ async function soundAsset(id: string): Promise<{ asset: Asset; fresh: boolean }>
   // Files made before Asset.sound are found by name.
   const own = store.get().project.assets.find((a) => a.kind === "audio" && (a.sound?.id === id || (!a.sound && !a.role && a.name === name)));
   if (own) return { asset: own, fresh: false };
-  const [made] = await adoptAndProbe([new File([encodeWav(s.make(RATE), RATE)], name, { type: "audio/wav" })]);
+  const [made] = await adoptAndProbe([new File([encodeWav(s.make(RATE), RATE)], name, { type: "audio/wav" })], undefined, "effects");
   if (!made) throw new Error(`Couldn't add ${s.label}`);
-  return { asset: { ...made, role: "effects", sound: { id } }, fresh: true };
+  return { asset: { ...made, sound: { id } }, fresh: true };
 }
 
 /** Add sound effect `id` at timeline frame `frame` (or second `at`; the

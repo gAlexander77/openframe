@@ -39,6 +39,20 @@ describe("planFrame", () => {
     expect(planFrame(p, 65)[0].kind).toBe("layer");
   });
 
+  it("holds frames under stepTime, on a clip and under an adjustment clip, cuts on time (ADR-154)", () => {
+    const asset = { id: "v", kind: "video" as const, name: "v", src: "v", duration: 10, hasVideo: true, hasAudio: false };
+    const base = createProject({ fps: { num: 30, den: 1 } }), main = base.tracks[0].id;
+    const step = [{ id: "e", type: "stepTime", enabled: true, params: { rate: 10 } }];
+    const film = (effects: typeof step | []) => addClip(addClip({ ...base, assets: [asset] }, main, { ...clipForAsset(asset, 0, base.fps), id: "a", duration: 50, effects } as never), main, { ...clipForAsset(asset, 50, base.fps), id: "b", duration: 60, in: 5 } as never);
+    const shown = (p: Project, from: number, n: number) => Array.from({ length: n }, (_, i) => planFrame(p, from + i)[0]).map((x) => (x.kind === "layer" && x.layer.source.kind === "video" ? `${x.layer.clipId} ${Math.round(x.layer.source.time * 30)}` : x.kind));
+    expect(shown(film(step), 0, 7)).toEqual(["a 0", "a 0", "a 0", "a 3", "a 3", "a 3", "a 6"]);
+    expect(shown(film([]), 0, 3)).toEqual(["a 0", "a 1", "a 2"]);
+    const fx = createTrack("video", "FX");
+    const p = addClip(addTrack(film([]), fx, 0), fx.id, { ...createAdjustmentClip(0, 110), effects: step } as never);
+    // The second clip starts at 50 though the step before it began at 48.
+    expect(shown(p, 47, 6)).toEqual(["a 45", "a 48", "a 48", "b 150", "b 151", "b 151"]);
+  });
+
   it("adds a filter's look on top of the clip's own adjustments", () => {
     let p = twoClips();
     p = { ...p, tracks: [{ ...p.tracks[0], clips: p.tracks[0].clips.map((c) => (c.id === "a" ? { ...c, filter: { type: "warm", intensity: 0.5 } } : c)) }] };

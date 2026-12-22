@@ -153,6 +153,15 @@ export const EFFECTS: Record<string, EffectDef> = {
   motionBlur: { label: "Motion blur", category: "Blur", params: { amount: { ...amount(30), pixels: true }, angle: { label: "Angle", unit: "°", min: 0, max: 180, default: 0 } } },
   sketch: { label: "Sketch", category: "Stylize", params: { amount: amount(50), mix: { label: "Mix", unit: "%", min: 0, max: 100, default: 100 }, width: { label: "Line width", min: 0.5, max: 6, default: 1, step: 0.5, pixels: true } } },
   halftone: { label: "Halftone", category: "Stylize", params: { size: { label: "Dot size", min: 3, max: 40, default: 10, pixels: true } } },
+  // Time in steps (posterize time): the picture holds each of `rate`
+  // frames a second. Not a shader: the plan picks the held frame
+  // (lib/render/plan.ts, ADR-154), so motion, keys and effects step too.
+  stepTime: { label: "Step time", category: "Motion", params: { rate: { label: "Frames a second", unit: "/s", min: 2, max: 24, default: 12, step: 1 } } },
+  // A home video camera: scan lines, colors bled sideways, lifted blacks
+  // and a warm cast.
+  camcorder: { label: "Camcorder", category: "Stylize", params: { amount: amount(70) } },
+  // Specks, hairs and a scratch, new ones twelve times a second.
+  dust: { label: "Dust", category: "Stylize", params: { amount: amount(50) } },
   // Cinematic bars: black bands that letterbox the picture to a ratio
   // (pillarbox on a wider canvas); amount slides them in, 0 to 100.
   letterbox: { label: "Letterbox", category: "Stylize", params: { ratio: { label: "Ratio", unit: ":1", min: 1, max: 4, default: 2.39, step: 0.01 }, amount: amount(100) } },
@@ -183,6 +192,8 @@ export function effectDefaults(type: string): Record<string, number> {
 export interface TransitionDef {
   label: string;
   category: "Basic" | "Wipe" | "Motion" | "Stylized";
+  /** Its own length where the usual one would miss the point. */
+  seconds?: number;
 }
 
 export const TRANSITIONS: Record<string, TransitionDef> = {
@@ -211,6 +222,14 @@ export const TRANSITIONS: Record<string, TransitionDef> = {
   whipRight: { label: "Whip pan right", category: "Motion" },
   zoomPunch: { label: "Zoom punch", category: "Motion" },
   spinBlur: { label: "Spin blur", category: "Motion" },
+  whipUp: { label: "Whip pan up", category: "Motion" },
+  whipDown: { label: "Whip pan down", category: "Motion" },
+  flip3d: { label: "3D flip", category: "Motion" },
+  lumaFade: { label: "Luma fade", category: "Stylized" },
+  filmBurn: { label: "Film burn", category: "Stylized" },
+  paperTear: { label: "Paper tear", category: "Stylized" },
+  // One white frame or two over a hard cut; longer, it is Flash.
+  flashCut: { label: "Flash cut", category: "Stylized", seconds: 0.15 },
 };
 
 // ---- filters (looks) ---------------------------------------------------------

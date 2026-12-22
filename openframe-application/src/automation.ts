@@ -16,7 +16,7 @@ import { playbackProxyState } from "./engine/playbackProxies";
 import { matchColor } from "./state/colorMatch";
 import { exportStills } from "./engine/export";
 import { player } from "./engine/player";
-import { COMMANDS, PROJECT_FILE_COMMANDS, validate, describeProject, runAgentCommand, type CommandReport } from "./lib/commands";
+import { commandSounds, COMMANDS, PROJECT_FILE_COMMANDS, validate, describeProject, runAgentCommand, type CommandReport } from "./lib/commands";
 import { commandLabel } from "./lib/commandLabels";
 import { paramAt } from "./lib/keyframes";
 import { STICKERS } from "./lib/stickers";
@@ -94,11 +94,11 @@ const automation = {
     }
     const report: CommandReport = {};
     if (name === "add_sticker") return execAddSticker(args, report).then(() => ({ ...describe(), ...report }));
-    // A callout's click is made first, as add_sound_effect's files are, and
-    // lands with the callout in one edit (ADR-120).
-    const callout = args as { sound?: unknown; to?: { sound?: unknown }[] } | null;
-    if (name === "add_callout" && (callout?.sound === true || (Array.isArray(callout?.to) && callout.to.some((t) => t?.sound === true)))) {
-      return soundFiles(["click"]).then(({ add, done }) => {
+    // Sounds a command lands with are made first, as add_sound_effect's
+    // files are, and land in the same edit (ADR-120, ADR-154).
+    const sounds = commandSounds(name, args);
+    if (sounds.length) {
+      return soundFiles(sounds).then(({ add, done }) => {
         store.editDocument(commandLabel(name, args), (p) => runAgentCommand(add(p), name, args, report, store.get().linkage));
         done();
         return { ...describe(), ...report };

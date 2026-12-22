@@ -107,8 +107,8 @@ export async function importEach(files: ImportedFile[], signal = projectWork.cap
  * media as part of an edit (a voiceover's speech) adds them inside that
  * edit, so one undo takes the clips and their media together. Call
  * `prepare` on each once they are in the project. */
-export async function probeFiles(files: ImportedFile[], signal = projectWork.capture()): Promise<Asset[]> {
-  return (await probeEach(files, signal)).flatMap((o) => ("asset" in o ? [o.asset] : []));
+export async function probeFiles(files: ImportedFile[], signal = projectWork.capture(), role?: Asset["role"]): Promise<Asset[]> {
+  return (await probeEach(files, signal, role)).flatMap((o) => ("asset" in o ? [o.asset] : []));
 }
 
 type Probed = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } | { file: ImportedFile; lutFile: true } | { file: ImportedFile; fontFile: true } | { file: ImportedFile; error: string };
@@ -119,7 +119,7 @@ type Probed = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } |
  * path, a URL, the web's storage key), or, when that has no extension, its
  * first bytes. A failure is toasted and answered with its reason.
  */
-async function probeEach(files: ImportedFile[], signal: AbortSignal): Promise<Probed[]> {
+async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asset["role"]): Promise<Probed[]> {
   const out: Probed[] = [];
   for (const file of files) {
     if (signal.aborted) return [];
@@ -193,6 +193,7 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal): Promise<Pr
         videoCodec: info.videoCodec,
         audioCodec: info.audioCodec,
         rotation: info.rotation,
+        ...(role ? { role } : {}),
       };
       let audioRole: AudioRoleGuess | undefined;
       if (asset.kind === "audio" && !assetRole(asset)) {
@@ -303,9 +304,10 @@ export async function adoptAndImport(files: File[], signal = projectWork.capture
 }
 
 /** Files made in the app (speech), saved where the project keeps media
- * and probed, for the caller's edit to add (probeFiles). */
-export async function adoptAndProbe(files: File[], signal = projectWork.capture()): Promise<Asset[]> {
-  return probeFiles(await platform.adoptFiles(files), signal);
+ * and probed, for the caller's edit to add (probeFiles). A `role` the
+ * maker knows is kept, not guessed from the sound. */
+export async function adoptAndProbe(files: File[], signal = projectWork.capture(), role?: Asset["role"]): Promise<Asset[]> {
+  return probeFiles(await platform.adoptFiles(files), signal, role);
 }
 
 export { prepare };

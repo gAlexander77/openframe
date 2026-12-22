@@ -18,7 +18,10 @@ import { addTemplate, TEXT_TEMPLATES, wordArtStyle } from "../lib/templates";
 import { framesToSeconds, secondsToFrames, type Rational } from "../lib/time";
 import { titleWrap } from "../lib/ads";
 import { footageUnder, underPoint } from "../lib/anchors";
-import { runCommand } from "../lib/commands";
+import { commandSounds, runCommand } from "../lib/commands";
+import { ELEMENT_CARDS } from "../lib/elementCards";
+import { projectWork } from "./projectWork";
+import { soundFiles } from "./sfx";
 import { store } from "./store";
 import { toast } from "./toast";
 
@@ -262,7 +265,7 @@ export function applyTransition(type: string, clipId?: Id, dropped = false) {
     return;
   }
   const before = store.get().project;
-  store.edit(`Add ${TRANSITIONS[type].label.toLowerCase()}`, (q) => ops.setTransition(q, left!.id, { type, duration: secondsToFrames(transitionSeconds(), q.fps) }));
+  store.edit(`Add ${TRANSITIONS[type].label.toLowerCase()}`, (q) => ops.setTransition(q, left!.id, { type, duration: secondsToFrames(TRANSITIONS[type].seconds ?? transitionSeconds(), q.fps) }));
   if (store.get().project === before) toast("Transitions go between two touching clips on the same track");
   else {
     store.select([left.id]);
@@ -309,6 +312,41 @@ export function addCalloutLayer(at?: number) {
     return void toast(e instanceof Error ? e.message : String(e), "error");
   }
   if (ring) store.select([ring]);
+}
+
+/** A short-form element (ADR-154) at the playhead or a drop, with its
+ * sample words, as its command adds it: a name card freezes the video
+ * there, a before and after wipes from the selected clip to the other one
+ * selected, or to the next on its track. Its clips come selected. */
+export async function addElement(id: string, at?: number) {
+  const card = ELEMENT_CARDS[id];
+  if (!card) return;
+  const s = store.get(), f = at ?? s.playhead, p = s.project;
+  let args: Record<string, unknown> = { ...card.args, start: framesToSeconds(f, p.fps) };
+  if (id === "name_card") {
+    const shot = footageUnder(p, f);
+    if (shot?.type !== "video") return void toast("Move the playhead over a video to freeze");
+    args = { ...card.args, clip_id: shot.id, at: args.start };
+  } else if (id === "before_after") {
+    const shots = visualSelection(p).filter((c) => c.type === "video" || c.type === "image").sort((a, b) => a.start - b.start);
+    const before = shots[0] ?? footageUnder(p, f);
+    const after = shots[1] ?? (before && ops.findClip(p, before.id)?.track.clips.find((c) => c.start === ops.clipEnd(before)));
+    if (!before || !after) return void toast("Select the before clip and the after clip first");
+    args = { before: before.id, after: after.id };
+  }
+  const signal = projectWork.capture();
+  try {
+    const { add, done } = await soundFiles(commandSounds(card.command, args));
+    signal.throwIfAborted();
+    const had = new Set(p.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+    edit(`Add ${card.label.toLowerCase()}`, (q) => runCommand(add(q), card.command, args));
+    done();
+    const ids = store.get().project.tracks.flatMap((t) => t.clips).filter((c) => !had.has(c.id) && c.type !== "audio" && c.group).map((c) => c.id);
+    store.select(ids);
+    revealAdded(ids);
+  } catch (e) {
+    if (!signal.aborted) toast(e instanceof Error ? e.message : String(e), "error");
+  }
 }
 
 export function addAdjustmentLayer(at?: number) {

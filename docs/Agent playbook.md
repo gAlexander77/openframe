@@ -110,8 +110,10 @@ By hand, step by step, when the one call does not fit:
 2. Frame it while it is one clip, so every piece keeps the framing: auto_reframe {clip_id, ratio: "9:16"} follows the speaker; frame_region frames the part of a screen that matters. Then cut_ranges the lines you leave out, remove_silences {clip_id, fillers: true} on each piece left (added_clips names the new ones), and punch_in_cuts to hide the jump cuts.
 3. Captions a few words at a time: auto_captions {words_per_caption: 2, look: "boldPunch"} for recorded speech (pill and pop too; quiet makes one word a caption); add_voiceover {caption_words: 2} captions itself. set_caption_look {highlight_words: {words: [...]}} colors the one or two words a sentence that matter; replace_text fixes a misheard one; y and size move and size them all, y between -0.3 and 0.1: lower is under the apps' buttons.
 4. A hook title in the first second: add_text {text, start: 0, duration: 2.5, x: -0.04, y: -0.16, style: {size: 72, maxWidth: 0.59, background: {color: "#000000b3", padding: 18, radius: 12}}}, up to 6 words, then set_animation pop. Its box clears the apps' tabs and side buttons there.
-5. Extras on punchlines, a few: add_sticker, add_sound_effect, add_text counter for a number; add_progress_bar for a list or a tutorial.
+5. Extras on punchlines, a few: add_sticker, add_sound_effect, add_text counter for a number; add_progress_bar for a list or a tutorial. set_transition whipUp, whipDown or flashCut, a few in the whole video; add_effect stepTime for the stop-motion look.
 6. Sound: normalize_loudness on the talk; music low under it (add_media_clip or generate_music, then duck_under_speech {track_id}, set_fades).
+
+Formats made in one call, on a short made either way: add_social_card comment for a video that answers a comment, add_ranked_list with each item at the second it is said, add_chat for a story told in messages, add_name_card to freeze on a person and name them, add_before_after for a change.
 
 ## Prompts
 

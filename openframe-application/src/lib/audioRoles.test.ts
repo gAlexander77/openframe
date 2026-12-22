@@ -5,7 +5,6 @@ import { clipForAsset, createProject, createTrack } from "./project/defaults";
 import { addClip, addTrack } from "./project/ops";
 import type { Asset, Project, Track } from "./project/types";
 import { runCommand } from "./commands";
-import { SFX } from "./sfx";
 
 const audio = (id: string, extra: Partial<Asset> = {}): Asset => ({ id, kind: "audio", name: `${id}.wav`, src: `${id}.wav`, duration: 10, hasVideo: false, hasAudio: true, ...extra });
 
@@ -29,7 +28,7 @@ it("knows what a file is by where it came from, not by its name", () => {
   expect(assetRole(audio("x", { role: "ambience", sound: { id: "wind", seed: 1 } }))).toBe("ambience");
   expect(assetRole(audio("x"))).toBeUndefined();
   // Effect files made before Asset.role, by the names the library gave them.
-  for (const s of Object.values(SFX)) expect(assetRole({ ...audio("x"), name: `${s.label}.wav` }), s.label).toBe("effects");
+  for (const label of ["Whoosh", "Swish", "Pop", "Click", "Ding", "Success", "Riser", "Impact", "Sub drop", "Braam", "Reverse cymbal", "Glitch", "Camera shutter", "Swoosh up", "Boom"]) expect(assetRole({ ...audio("x"), name: `${label}.wav` }), label).toBe("effects");
   expect(assetRole({ ...audio("x"), name: "Riser take 2.wav" })).toBeUndefined();
 });
 

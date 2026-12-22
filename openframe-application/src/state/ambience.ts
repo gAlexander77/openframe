@@ -72,9 +72,9 @@ export async function addAmbience(req: AmbienceRequest): Promise<AmbienceAnswer>
     try {
       const { wav } = await renderBedFile(req.name, seconds, seed, RATE, (x) => updateToast(tid, { progress: x }), signal);
       signal.throwIfAborted();
-      const [made] = await adoptAndProbe([new File([wav], bedFileName(req.name, seconds, seed), { type: "audio/wav" })]);
+      const [made] = await adoptAndProbe([new File([wav], bedFileName(req.name, seconds, seed), { type: "audio/wav" })], undefined, "ambience");
       if (!made) throw new Error(`Couldn't add ${bed.label}`);
-      asset = fresh = { ...made, role: "ambience", sound: { id: req.name, seed } };
+      asset = fresh = { ...made, sound: { id: req.name, seed } };
     } finally {
       dismiss(tid);
     }

@@ -794,9 +794,11 @@ export function freezeFrame(p: Project, clipId: Id, at: number, frames: number, 
     return p;
   }
   const c = loc.clip;
+  // Held as it is keyed there: a push-in frozen midway stays pushed in.
+  const held = Object.keys(c.keyframes ?? {}).reduce((x, path) => setPath(x, path, paramAt(c, path, at - c.start)), c);
   const freeze: VideoClip = {
     // Muted, so its inserts would do nothing but share their ids.
-    ...omit(c, ["transitionOut", "animIn", "animOut", "keyframes", "speedCurve", "reverse", "inserts"]),
+    ...omit(held, ["transitionOut", "animIn", "animOut", "keyframes", "speedCurve", "reverse", "inserts"]),
     id: uid("c"),
     start: at,
     duration: frames,

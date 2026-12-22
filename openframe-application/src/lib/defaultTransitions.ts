@@ -45,7 +45,7 @@ export function applyDefaultTransitions(p: Project, o: DefaultTransitionOptions)
         if (!join || join.most <= 0) return skip(join?.why ?? "no handles");
         q = setCrossfade(q, c.id, newCrossfade(join, o.duration ?? defaults.audioSeconds));
       } else {
-        q = setTransition(q, c.id, { type, duration: secondsToFrames(o.duration ?? defaults.videoSeconds, p.fps) });
+        q = setTransition(q, c.id, { type, duration: secondsToFrames(o.duration ?? TRANSITIONS[type]?.seconds ?? defaults.videoSeconds, p.fps) });
       }
       cuts.applied.push(cut);
     });

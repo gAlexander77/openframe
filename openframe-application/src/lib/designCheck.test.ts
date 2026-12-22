@@ -432,3 +432,16 @@ it("a used file that cannot be read is an error that names it; an unused one is 
   expect(r.ok).toBe(false);
   expect(r.findings.filter((f) => f.rule === "media_missing")).toMatchObject([{ level: "error", at: 6, message: expect.stringContaining("shot.mp4") }]);
 });
+
+it("counts cuts through white with the flashes (ADR-154)", () => {
+  const cuts = (type: string, every: number) => {
+    let p = createProject();
+    for (let i = 0; i < 6; i++) p = runCommand(p, "add_color_clip", { color: "#203040", start: i * every, duration: every, track_id: p.tracks[0].id });
+    for (const c of p.tracks[0].clips.slice(0, 5)) p = runCommand(p, "set_transition", { clip_id: c.id, type });
+    return p;
+  };
+  expect(cuts("flashCut", 0.3).tracks[0].clips[0]).toMatchObject({ transitionOut: { type: "flashCut", duration: 4 } });
+  expect(rules(cuts("flashCut", 0.3))).toContain("flashes_too_fast");
+  expect(rules(cuts("flashCut", 1))).not.toContain("flashes_too_fast");
+  expect(rules(cuts("whipUp", 0.3))).not.toContain("flashes_too_fast");
+});

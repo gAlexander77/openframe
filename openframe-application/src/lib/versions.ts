@@ -40,6 +40,7 @@ import { seenLetters, seenTexts, seenShots, textOverlaps, upscaledShots, type Fi
 import { paramAt } from "./keyframes";
 import { clipEnd, findCompound, getAsset, liftRange, projectDuration, sourceTimeAt } from "./project/ops";
 import type { Clip, ColorClip, CompoundClip, Id, ImageClip, Keyframe, Project, TextClip, TextStyle, Track, VideoClip, VisualClip } from "./project/types";
+import { anchorShift } from "./render/plan";
 import { fittedSize, textLines, textPad } from "./render/size";
 import { lookFor, focusAt, restLayer, reframeShot, type Focus, type Looks, type OptionNote, type Reframe, type ShotTargets, type SubjectNote } from "./reframe";
 import { anchorOf, reanchor } from "./anchors";
@@ -284,13 +285,17 @@ function fullFrame(p: Project, c: VisualClip, m: Frame): boolean {
 function fittedShot(p: Project, c: VisualClip): boolean {
   if ((c.type !== "video" && c.type !== "image") || (c.type === "image" && getAsset(p, c.assetId)?.sticker)) return false;
   const k = c.crop, m = c.mask;
-  if (k.left + k.right + k.top + k.bottom > 1e-3 || (m && !m.invert && m.shape !== "linear" && m.shape !== "mirror") || c.border || c.group || c.anchor) return false;
+  if (k.left + k.right + k.top + k.bottom > 1e-3 || (m && !m.invert && m.shape !== "linear" && m.shape !== "mirror") || c.anchor) return false;
+  // A held frame or a wipe over a shot (a name card, a before and after,
+  // ADR-154) is framed as that shot is, though grouped, outlined and on it.
+  const onShot = !!c.group && ((c.type === "video" && !!c.freeze) || (m?.shape === "linear" && !!(c.keyframes?.["mask.x"] ?? c.keyframes?.["mask.y"])));
+  if (!onShot && (c.border || c.group)) return false;
   const W = p.width, H = p.height;
   const middle = (b: Rect) => b.left <= W * 0.45 && b.right >= W * 0.55 && b.top <= H * 0.45 && b.bottom >= H * 0.55;
   const ti = p.tracks.findIndex((t) => t.clips.some((x) => x.id === c.id));
   const mid = c.start + Math.floor(c.duration / 2);
   const under = p.tracks.slice(ti + 1).some((t) => t.kind === "video" && !t.hidden && t.clips.some((x) => !x.disabled && (x.type === "video" || x.type === "image" || x.type === "compound") && mid >= x.start && mid < x.start + x.duration && middle(boxOf(p, x, mid - x.start))));
-  if (ti >= 0 && under) return false;
+  if (ti >= 0 && under && !onShot) return false;
   const frames = new Set([0, ...KEYED.flatMap((path) => (c.keyframes?.[path] ?? []).map((key) => key.f))]);
   for (const rel of frames) {
     if (rel < 0 || rel >= c.duration || Math.abs(paramAt(c, "transform.rotation", rel)) > 1e-3) continue;
@@ -640,10 +645,13 @@ function contentBox(p: Project, id: Id, depth: number): Rect {
 export function boxOf(q: Project, c: VisualClip, rel = 0, depth = 0): Rect {
   const sc = paramAt(c, "transform.scale", rel), scy = c.transform.scaleY !== undefined ? paramAt(c, "transform.scaleY", rel) : sc;
   const rad = (paramAt(c, "transform.rotation", rel) * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+  // Placed by its anchor point (a chat's bubble by its bottom corner,
+  // ADR-154), the box is off its position by the anchor's own offset.
+  const pin = anchorShift(q, c, { ax: paramAt(c, "transform.anchorX", rel), ay: paramAt(c, "transform.anchorY", rel), scale: sc, scaleY: scy, rotation: (rad * 180) / Math.PI });
   const at = (w: number, h: number, ox: number, oy: number): Rect => {
     const hw = (Math.abs(cos) * w + Math.abs(sin) * h) / 2, hh = (Math.abs(sin) * w + Math.abs(cos) * h) / 2;
-    const cx = q.width / 2 + paramAt(c, "transform.x", rel) * q.width + cos * ox - sin * oy;
-    const cy = q.height / 2 + paramAt(c, "transform.y", rel) * q.height + sin * ox + cos * oy;
+    const cx = q.width / 2 + (paramAt(c, "transform.x", rel) + pin.dx) * q.width + cos * ox - sin * oy;
+    const cy = q.height / 2 + (paramAt(c, "transform.y", rel) + pin.dy) * q.height + sin * ox + cos * oy;
     return { left: cx - hw, right: cx + hw, top: cy - hh, bottom: cy + hh };
   };
   if (c.type === "compound") {
@@ -841,7 +849,7 @@ function ownPlan(master: Project, q: Project, m: Measured, captions: Span[] = []
  * rest (ADR-067). */
 function layOut(master: Project, q: Project, m: Measured, plan: { f: number; left: number; top: number; room?: Rect }, placed: Map<Id, Clip>) {
   const g = Math.min(q.width, q.height) / Math.min(master.width, master.height);
-  const { rest, before, was, now, group, size } = m;
+  const { set, rest, before, was, now, group, size } = m;
   const floor = minTextSize(q.width, q.height);
   const R = plan.room;
   const held = !!R && group && now.some((c) => c.type === "text");
@@ -879,8 +887,13 @@ function layOut(master: Project, q: Project, m: Measured, plan: { f: number; lef
         return;
       }
       const x0 = paramAt(v, "transform.x", rel), y0 = paramAt(v, "transform.y", rel);
-      let moved = mapPath(v, "transform.x", (x) => +(x0 + dx / q.width + ((x - x0) * master.width * (x > x0 ? kx.out : kx.back)) / q.width).toFixed(5));
-      moved = mapPath(moved, "transform.y", (y) => +(y0 + dy / q.height + ((y - y0) * master.height * (y > y0 ? ky.out : ky.back)) / q.height).toFixed(5));
+      // A group's part that moves without leaving the frame moves within
+      // the group's layout (a chat's bubbles pushed up by the next one):
+      // as far as the layout grew, not as the frame's edges did (ADR-154).
+      const within = group && ["transform.x", "transform.y"].every((path) => (c.keyframes?.[path] ?? []).every((k) => Math.abs(k.v) <= 0.5));
+      const sx = within ? { out: g * f, back: g * f } : kx, sy = within ? { out: g * f, back: g * f } : ky;
+      let moved = mapPath(v, "transform.x", (x) => +(x0 + dx / q.width + ((x - x0) * master.width * (x > x0 ? sx.out : sx.back)) / q.width).toFixed(5));
+      moved = mapPath(moved, "transform.y", (y) => +(y0 + dy / q.height + ((y - y0) * master.height * (y > y0 ? sy.out : sy.back)) / q.height).toFixed(5));
       placed.set(c.id, moved);
     });
     const boxes = () => now.map((c) => boxOf(q, (placed.get(c.id) ?? c) as VisualClip, rest - c.start));
@@ -927,8 +940,30 @@ function layOut(master: Project, q: Project, m: Measured, plan: { f: number; lef
     f *= 0.99 * Math.min((R.right - R.left) / (u.right - u.left), (R.bottom - R.top) / (u.bottom - u.top), 1);
     u = place(f, cx - (size.w * f) / 2, cy - (size.h * f) / 2);
   }
+  // Held type that now crosses other type of the group (a ten-line list on
+  // 4:5, whose safe area is half its height): all of it at one readable
+  // scale instead, its layout whole, past the safe area where it must be
+  // (ADR-154).
+  let high = R.top, low = R.bottom;
+  const texts = now.flatMap((c, i) => (c.type === "text" ? [i] : []));
+  // The letters' boxes, without the raster's room for an outline.
+  const inked = (view: Project, c: TextClip, b: Rect): Rect => {
+    const pad = textPad(view, c) * c.transform.scale;
+    return { left: b.left + pad, right: b.right - pad, top: b.top + pad, bottom: b.bottom - pad };
+  };
+  const meet = (a: Rect, b: Rect) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2;
+  const old = (i: number) => inked(master, set[i] as TextClip, before[i]);
+  const at = (i: number) => {
+    const c = (placed.get(now[i].id) ?? now[i]) as TextClip;
+    return inked(q, c, boxOf(q, c, rest - c.start));
+  };
+  if (texts.some((i) => texts.some((j) => j > i && now[i].start < clipEnd(now[j]) && now[j].start < clipEnd(now[i]) && !meet(old(i), old(j)) && meet(at(i), at(j))))) {
+    f = Math.min(1, Math.max(f, ...texts.map((i) => floor / (now[i] as TextClip).style.size)));
+    [high, low] = [0.05 * q.height, 0.95 * q.height];
+    u = place(f, cx - (size.w * f) / 2, cy - (size.h * f) / 2);
+  }
   const into = (lo: number, hi: number, min: number, max: number) => (hi - lo > max - min ? 0 : lo < min ? min - lo : hi > max ? max - hi : 0);
-  const sx = into(u.left, u.right, R.left, R.right), sy = into(u.top, u.bottom, R.top, R.bottom);
+  const sx = into(u.left, u.right, R.left, R.right), sy = into(u.top, u.bottom, high, low);
   if (Math.abs(sx) < 0.5 && Math.abs(sy) < 0.5) return;
   for (const c of now) {
     let v = mapPath((placed.get(c.id) ?? c) as VisualClip, "transform.x", (x) => +(x + sx / q.width).toFixed(5));

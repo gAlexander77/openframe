@@ -774,11 +774,15 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
         add({ rule: "flashes_too_fast", level: "error", clip_id: c.id, at: sec(c.start), message: `A strobe flashes ${e.params.rate} times a second; more than 3 can trigger seizures (WCAG 2.3.1, broadcast and UK ad rules)`, fix: "edit the effect's rate to 3 or less (set_param effects.<index>.rate)" });
     }
   }
-  const flashStarts = all.filter(({ c }) => "effects" in c && c.effects.some((e) => e.type === "flash" && e.enabled !== false) && c.duration <= p.fps.num / p.fps.den).map(({ c }) => c.start).sort((a, b) => a - b);
+  const flashStarts = [
+    ...all.filter(({ c }) => "effects" in c && c.effects.some((e) => e.type === "flash" && e.enabled !== false) && c.duration <= p.fps.num / p.fps.den).map(({ c }) => c.start),
+    // A cut through white or fire is a flash too (ADR-154).
+    ...all.flatMap(({ c }) => ("transitionOut" in c && ["flash", "flashCut", "dipWhite", "filmBurn"].includes(c.transitionOut?.type ?? "") ? [clipEnd(c)] : [])),
+  ].sort((a, b) => a - b);
   const second = Math.round(p.fps.num / p.fps.den);
   for (let i = 0; i + 3 < flashStarts.length; i++)
     if (flashStarts[i + 3] - flashStarts[i] < second) {
-      add({ rule: "flashes_too_fast", level: "error", at: sec(flashStarts[i]), message: "Four or more flash hits within one second", fix: "keep flash hits at least a third of a second apart, or use another hit (zoom, shake)" });
+      add({ rule: "flashes_too_fast", level: "error", at: sec(flashStarts[i]), message: "Four or more flash hits (or cuts through white) within one second", fix: "keep flash hits at least a third of a second apart, or use another hit (zoom, shake) or a plain cut" });
       break;
     }
 

@@ -33,6 +33,7 @@ import type {
   Crop,
   DropShadow,
   EdgeMode,
+  Effect,
   Id,
   Mask,
   MatteMode,
@@ -259,6 +260,15 @@ export function animationAt(clip: VisualClip, r: number): AnimState {
  * cycles; this only bounds the work if one slipped through. */
 const MAX_DEPTH = 16;
 
+/** The frame an enabled Step time effect holds at frame `r` of its clip
+ * (ADR-154): the first of the step r falls in, `rate` steps a second
+ * counted from the clip's start; r itself without one. */
+export function steppedFrame(r: number, effects: Effect[], fps: Project["fps"]): number {
+  const rate = effects.find((e) => e.enabled && e.type === "stepTime")?.params.rate;
+  const step = rate ? fps.num / fps.den / rate : 0;
+  return step > 1 ? Math.ceil(Math.floor(r / step + 1e-6) * step - 1e-6) : r;
+}
+
 /** Resolve a visual clip at timeline frame f. `f` may lie outside the clip
  * (a transition borrows frames past its edges): parameters clamp to the
  * clip's range, and the source time keeps running (handles) — the decoder
@@ -266,6 +276,7 @@ const MAX_DEPTH = 16;
  * path of compound clips the clip is seen through ("" on the project's own
  * timeline). */
 export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", depth = 0, opts: PlanOptions = {}): Layer | null {
+  f = clip.start + steppedFrame(f - clip.start, clip.effects, p.fps);
   const r = Math.min(Math.max(f - clip.start, 0), clip.duration - 1);
   let source: LayerSource;
   if (clip.type === "video") {
@@ -520,14 +531,19 @@ function planTracks(p: Project, tracks: Track[], f: number, prefix: string, dept
   // Track mattes (ADR-056): matte clips are not drawn; the clip each one
   // cuts carries the matte's layer.
   const mattes = mattesAt(tracks, f);
-  const withMatte = (layer: Layer, clip: VisualClip, ti: number): Layer => {
+  const withMatte = (layer: Layer, clip: VisualClip, ti: number, at: number): Layer => {
     const m = clip.trackMatte && matteClip(tracks, ti, clip, f);
     if (m === undefined || !clip.trackMatte) return layer;
-    return { ...layer, trackMatte: { layer: m ? layerAt(p, m, f, prefix, depth, opts) : null, mode: clip.trackMatte.mode } };
+    return { ...layer, trackMatte: { layer: m ? layerAt(p, m, Math.max(m.start, at), prefix, depth, opts) : null, mode: clip.trackMatte.mode } };
   };
+  // Step time on an adjustment layer holds the tracks under it, each clip
+  // from its own first frame on, so the cuts under it stay on time.
+  const steps = tracks.map((t) => (t.kind === "video" && !t.hidden ? t.clips.find((c) => c.type === "adjustment" && !c.disabled && c.start <= f && f < c.start + c.duration && c.effects.some((e) => e.type === "stepTime")) : undefined) as AdjustmentClip | undefined);
+  const now = f;
   for (let ti = tracks.length - 1; ti >= 0; ti--) {
     const track = tracks[ti];
     if (track.kind !== "video" || track.hidden) continue;
+    const held = steps.slice(0, ti).reduceRight((g, a) => (a ? a.start + steppedFrame(g - a.start, a.effects, p.fps) : g), now);
     const clips = track.clips;
     let handled = false;
     // Transitions take precedence over the two clips they join.
@@ -543,15 +559,15 @@ function planTracks(p: Project, tracks: Track[], f: number, prefix: string, dept
       if (b.start !== cut || a.disabled || b.disabled || mattes.has(a.id) || mattes.has(b.id)) continue;
       const w = transitionWindow(cut, tr.duration);
       if (f < w.from || f >= w.to) continue;
-      const from = layerAt(p, a, f, prefix, depth, opts);
-      const to = layerAt(p, b, f, prefix, depth, opts);
+      const from = layerAt(p, a, held, prefix, depth, opts);
+      const to = layerAt(p, b, held, prefix, depth, opts);
       if (from && to) {
         // A transition that moves the pictures blurs with them when either
         // side has motion blur on (ADR-058).
         const mb = a.motionBlur ?? b.motionBlur;
         const spread = mb ? Math.min(720, Math.max(0, mb.shutter)) / 360 / tr.duration : 0;
         const samples = spread && MOVING_TRANSITIONS.has(tr.type) ? samplesFor(spread * Math.max(p.width, p.height), opts.motionSamples ?? MOTION_SAMPLES.full) : 1;
-        items.push({ kind: "transition", type: tr.type, progress: (f - w.from + 0.5) / tr.duration, from: transitionSide(p, a, from, withMatte(from, a, ti)), to: transitionSide(p, b, to, withMatte(to, b, ti)), ...(samples > 1 ? { motion: { spread, samples } } : {}) });
+        items.push({ kind: "transition", type: tr.type, progress: (f - w.from + 0.5) / tr.duration, from: transitionSide(p, a, from, withMatte(from, a, ti, held)), to: transitionSide(p, b, to, withMatte(to, b, ti, held)), ...(samples > 1 ? { motion: { spread, samples } } : {}) });
         handled = true;
       }
     }
@@ -574,11 +590,11 @@ function planTracks(p: Project, tracks: Track[], f: number, prefix: string, dept
         time: framesToSeconds(r, p.fps),
       });
     } else if (clip.type !== "audio") {
-      const layer = layerAt(p, clip, f, prefix, depth, opts);
+      const layer = layerAt(p, clip, Math.max(clip.start, held), prefix, depth, opts);
       if (layer && layer.opacity > 0) {
         const fill = "canvas" in clip && clip.canvas ? canvasLayer(p, clip, layer) : null;
         if (fill) items.push({ kind: "layer", layer: fill });
-        items.push({ kind: "layer", layer: withMatte(layer, clip, ti) });
+        items.push({ kind: "layer", layer: withMatte(layer, clip, ti, held) });
       }
     }
   }

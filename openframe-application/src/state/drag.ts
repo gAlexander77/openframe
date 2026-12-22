@@ -11,6 +11,7 @@ export type DragPayload =
   | { kind: "text"; preset: string; label: string }
   | { kind: "sticker"; id: string; label: string }
   | { kind: "template"; id: string; label: string }
+  | { kind: "element"; id: string; label: string }
   | { kind: "effect"; type: string; label: string }
   | { kind: "transition"; type: string; label: string }
   | { kind: "filter"; type: string; label: string }

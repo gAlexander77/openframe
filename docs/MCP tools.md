@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-The 93 tools the editor offers an AI model over MCP, in the order a video gets made, then the 35 specialist ones `call_tool` runs and the 91 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+The 98 tools the editor offers an AI model over MCP, in the order a video gets made, then the 35 specialist ones `call_tool` runs and the 91 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -39,7 +39,7 @@ Playbooks, step by step: help with topic ad, epic_edit (cut to music), documenta
 
 ## The three lists
 
-A client is offered the 93 tools and `call_tool`. One that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 55 of them and `call_tool`, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]); `?tools=full` or `--full-tools` offers every name there is. Every list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
+A client is offered the 98 tools and `call_tool`. One that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 55 of them and `call_tool`, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]); `?tools=full` or `--full-tools` offers every name there is. Every list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
 
 `help`, `make_short`, `build_video`, `describe_project`, `list_catalog`, `new_project`, `import_media`, `preview_media`, `add_media_clip`, `add_color_clip`, `add_adjustment_clip`, `split`, `trim_clip`, `move_clip`, `delete_clips`, `cut_ranges`, `close_gaps`, `remove_silences`, `jl_cut`, `batch`, `undo`, `add_voiceover`, `get_transcript`, `auto_captions`, `add_text`, `set_text`, `set_animation`, `add_ad_element`, `set_caption_look`, `transform_group`, `align_clips`, `set_brand`, `frame_region`, `auto_reframe`, `add_callout`, `set_param`, `set_keyframes`, `set_speed`, `set_transition`, `set_color`, `add_effect`, `generate_music`, `analyze_music`, `cut_to_beats`, `duck_under_speech`, `set_fades`, `set_crossfade`, `add_sound_effect`, `normalize_loudness`, `preview_frames`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `job_status`
 
@@ -54,6 +54,7 @@ A client is offered the 93 tools and `call_tool`. One that connects with `?tools
 - **Music and beats**: `generate_music`, `analyze_music`, `cut_music`, `fit_music`, `cut_to_beats`, `add_beat_hits`, `edit_markers`
 - **Picture and motion**: `frame_region`, `set_param`, `set_keyframes`, `set_animation`, `set_speed`, `set_picture`, `set_mask`, `apply_layout`, `align_clips`, `auto_reframe`, `remove_background`, `pin_to_footage`, `clean_up_clip`
 - **Titles and graphics**: `set_brand`, `add_text`, `set_text`, `add_ad_element`, `add_text_template`, `auto_captions`, `set_caption_look`, `add_callout`, `add_shape`, `add_sticker`, `add_progress_bar`, `add_credits`, `text_behind_subject`
+- **Short-form elements**: `add_social_card`, `add_chat`, `add_ranked_list`, `add_name_card`, `add_before_after`
 - **Look**: `set_color`, `match_color`, `add_effect`, `set_transition`, `add_cinematic_bars`
 - **Sound**: `add_sound_effect`, `add_ambience`, `set_sound`, `set_fades`, `set_crossfade`, `normalize_loudness`, `duck_under_speech`, `sync_audio`
 - **Check and deliver**: `preview_frames`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `export_versions`, `job_status`
@@ -144,7 +145,7 @@ A recording of someone talking, or a stretch of one, made into a finished vertic
 | `cues[].asset_id` | string |  | A cutaway: a video or picture shown full frame, silent |
 | `cues[].in` | number |  | Source seconds the cutaway starts at (0..) |
 | `cues[].text` | string |  | A title shown then |
-| `cues[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "none" |  | A sound effect with it; none for silence. Default the look's |
+| `cues[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "messageSent" \| "messageReceived" \| "keyboard" \| "cashRegister" \| "recordScratch" \| "errorBuzz" \| "paper" \| "clockTick" \| "heartbeat" \| "none" |  | A sound effect with it; none for silence. Default the look's |
 | `cues[].duration` | number |  | Seconds it stays; default to the phrase's end, 2 to 4 (0.2..) |
 | `music` | boolean \| { asset_id, style } |  | false for none; {asset_id} for your own; {style} for one made here. Default: the music already there, else the look's own quiet bed |
 | `music.asset_id` | string |  | Your own song |
@@ -198,8 +199,8 @@ A whole video from a plan, in one call, in a new project: shots in order, each w
 | `shots[].callout.y` | number | yes | Top edge, a fraction of its height (0..1) |
 | `shots[].callout.w` | number | yes | Width, a fraction of the picture's width (0.01..1) |
 | `shots[].callout.h` | number | yes | Height, a fraction of its height (0.01..1) |
-| `shots[].transition` | "dissolve" \| "dipBlack" \| "dipWhite" \| "wipeLeft" \| "wipeRight" \| "wipeUp" \| "wipeDown" \| "circleOpen" \| "clockWipe" \| "slideLeft" \| "slideRight" \| "pushLeft" \| "pushUp" \| "zoomIn" \| "zoomOut" \| "spin" \| "blur" \| "pixelate" \| "glitch" \| "flash" \| "whipLeft" \| "whipRight" \| "zoomPunch" \| "spinBlur" \| "none" |  | How the shot is entered; default a straight cut, which most should be |
-| `shots[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" |  | A sound effect as it starts |
+| `shots[].transition` | "dissolve" \| "dipBlack" \| "dipWhite" \| "wipeLeft" \| "wipeRight" \| "wipeUp" \| "wipeDown" \| "circleOpen" \| "clockWipe" \| "slideLeft" \| "slideRight" \| "pushLeft" \| "pushUp" \| "zoomIn" \| "zoomOut" \| "spin" \| "blur" \| "pixelate" \| "glitch" \| "flash" \| "whipLeft" \| "whipRight" \| "zoomPunch" \| "spinBlur" \| "whipUp" \| "whipDown" \| "flip3d" \| "lumaFade" \| "filmBurn" \| "paperTear" \| "flashCut" \| "none" |  | How the shot is entered; default a straight cut, which most should be |
+| `shots[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "messageSent" \| "messageReceived" \| "keyboard" \| "cashRegister" \| "recordScratch" \| "errorBuzz" \| "paper" \| "clockTick" \| "heartbeat" |  | A sound effect as it starts |
 | `shots[].volume` | number |  | Its own sound's level; default 0 under a voice or music, else 1 (0..4) |
 | `name` | string |  | The project's name |
 | `ratio` | "9:16" \| "16:9" \| "1:1" \| "4:5" |  | The canvas; default 9:16 |
@@ -248,7 +249,7 @@ The looks: boldPunch: Big capitals one to three words at a time, punch-ins on th
 | `cues[].asset_id` | string |  | A cutaway: a video or picture shown full frame, silent |
 | `cues[].in` | number |  | Source seconds the cutaway starts at (0..) |
 | `cues[].text` | string |  | A title shown then |
-| `cues[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "none" |  | A sound effect with it; none for silence. Default the look's |
+| `cues[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "messageSent" \| "messageReceived" \| "keyboard" \| "cashRegister" \| "recordScratch" \| "errorBuzz" \| "paper" \| "clockTick" \| "heartbeat" \| "none" |  | A sound effect with it; none for silence. Default the look's |
 | `cues[].duration` | number |  | Seconds it stays; default to the phrase's end, 2 to 4 (0.2..) |
 | `music` | boolean \| { asset_id, style } |  | false for none; {asset_id} for your own; {style} for one made here. Default: the music already there, else the look's own quiet bed |
 | `music.asset_id` | string |  | Your own song |
@@ -562,7 +563,7 @@ Lay pictures (or video clips) end to end as a slideshow in one call: each is on 
 | `seconds_each` | number |  | Seconds each one is on; default 3 (0.2..) |
 | `duration` | number |  | Instead of seconds_each: seconds for the whole slideshow, shared equally (0.5..) |
 | `motion` | "ken_burns" \| "none" |  | ken_burns (default): a slow move on each; none: still |
-| `transition` | "dissolve" \| "dipBlack" \| "dipWhite" \| "wipeLeft" \| "wipeRight" \| "wipeUp" \| "wipeDown" \| "circleOpen" \| "clockWipe" \| "slideLeft" \| "slideRight" \| "pushLeft" \| "pushUp" \| "zoomIn" \| "zoomOut" \| "spin" \| "blur" \| "pixelate" \| "glitch" \| "flash" \| "whipLeft" \| "whipRight" \| "zoomPunch" \| "spinBlur" \| "none" |  | The transition at every cut; default dissolve |
+| `transition` | "dissolve" \| "dipBlack" \| "dipWhite" \| "wipeLeft" \| "wipeRight" \| "wipeUp" \| "wipeDown" \| "circleOpen" \| "clockWipe" \| "slideLeft" \| "slideRight" \| "pushLeft" \| "pushUp" \| "zoomIn" \| "zoomOut" \| "spin" \| "blur" \| "pixelate" \| "glitch" \| "flash" \| "whipLeft" \| "whipRight" \| "zoomPunch" \| "spinBlur" \| "whipUp" \| "whipDown" \| "flip3d" \| "lumaFade" \| "filmBurn" \| "paperTear" \| "flashCut" \| "none" |  | The transition at every cut; default dissolve |
 | `transition_seconds` | number |  | Seconds each transition takes; default 0.5, at most a third of the shorter picture (0.05..) |
 | `fit` | "fill" \| "fit" \| "blur" |  | fill (default) covers the frame; fit shows all of each picture, with bands; blur fits it over a blurred copy of itself |
 | `track_id` | string |  | Video track id; default the main track |
@@ -2036,6 +2037,121 @@ Example:
 {"name":"text_behind_subject","arguments":{"clip_id":"c_2","text_clip_ids":["c_5"]}}
 ```
 
+## Short-form elements
+
+What modern shorts are built from, each one call that leaves ordinary clips in a group.
+
+### add_social_card
+
+Add a social-style card over the footage: a comment being answered, a post, a notification, a direct message or a search being typed. One box that fits its words, generic on purpose (no app's logo or colors), readable on 9:16, 1:1 and 16:9, inside the safe area and above the captions showing then; it pops in over 0.2 s and fades out. comment: who and what they said in a bubble with their picture on its corner, the usual opening of a reply video. post: picture, name and handle over the text, with time and likes under it. notification: an icon with a title line and the text. message: a bubble in the accent color. search: a search box the text types itself into. The parts are ordinary clips in one group (transform_group moves it; delete_clips with all their ids removes it); a comment's and a message's box follow the text when it is edited, for the others add the card again. Example: {kind: 'comment', name: 'Maya', text: 'How is it that smooth?', likes: '1.2K', start: 0}.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `kind` | "comment" \| "post" \| "notification" \| "message" \| "search" | yes | Which card |
+| `text` | string | yes | What it says; a post reads best under 25 words |
+| `name` | string |  | Who wrote it, or the app a notification is from; cut with an ellipsis past one line |
+| `handle` | string |  | post: a line under the name, as '@maya'; the others use it when there is no name |
+| `avatar` | string |  | Image asset id for the picture; default the name's first letter on a color |
+| `likes` | string |  | As it should read: '1.2K' becomes '1.2K likes', other words stay |
+| `time` | string |  | As it should read: '2h', 'now' |
+| `meta` | string |  | Anything more on the small line, as '214 replies' |
+| `start` | number | yes | Timeline seconds (0..) |
+| `duration` | number |  | Seconds; default 2.7, longer when the words take longer to read (0.3..) |
+| `y` | number |  | The card's middle, a fraction of the frame's height from the center (-0.5 top .. 0.5 bottom); default -0.2, kept inside the safe area (-0.5..0.5) |
+| `theme` | "light" \| "dark" |  | light (default) or dark |
+| `accent` | string |  | CSS color of a message's bubble, a notification's icon and the likes; default the brand's primary |
+
+Example:
+
+```json
+{"name":"add_social_card","arguments":{"kind":"comment","name":"Maya","text":"How is it that smooth?","likes":"1.2K","time":"2h","start":0}}
+```
+
+### add_chat
+
+Play a text conversation: bubbles come in one after another, theirs on the left and mine on the right, each pushing the ones before it up, with typing dots before theirs and a sound for each. Messages come 0.8 to 1.5 s apart, by how long the one before takes to read; interval sets one pace, and a message's at (timeline seconds) puts it on a word of a voiceover. A longer chat scrolls: bubbles pushed past the top fade out there. Every bubble is a text clip in one group, its box as large as its words; a message edited to more lines grows up over the one before, so for longer words add the chat again. The answer says when each message lands. Keep each message under 12 words. Example: {messages: [{from: 'them', text: 'Did it ship?'}, {from: 'me', text: 'An hour ago'}], name: 'Sam', start: 1}.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `messages` | { from, text, at }[] | yes | In order |
+| `messages[].from` | "me" \| "them" | yes | me (right, accent color) or them (left) |
+| `messages[].text` | string | yes | What it says |
+| `messages[].at` | number |  | Timeline seconds it lands at; default after the one before (0..) |
+| `name` | string |  | Who the chat is with, on a tag above it |
+| `start` | number | yes | Timeline seconds (0..) |
+| `interval` | number |  | Seconds between messages, in place of the reading pace (0.4..10) |
+| `typing` | boolean |  | Typing dots for half a second before each of theirs (default true) |
+| `sound` | boolean |  | A sent and a received sound (default true). Made on this computer: inside a batch only when the project has them already |
+| `theme` | "light" \| "dark" |  | Their bubbles: light (default) or dark |
+| `accent` | string |  | CSS color of my bubbles; default the brand's primary |
+| `y` | number |  | The chat's middle, a fraction of the frame's height from the center; default the safe area's middle (-0.5..0.5) |
+
+Example:
+
+```json
+{"name":"add_chat","arguments":{"name":"Sam","messages":[{"from":"them","text":"Did it ship?"},{"from":"me","text":"An hour ago"}],"start":1}}
+```
+
+### add_ranked_list
+
+Add a ranking or a list that fills in: the numbers stand in a column from the start and the items come in one at a time, a bar behind the one being talked about. Up to 10 items in one type size that fits them all, a title in a box over them, on the left of the safe area so the footage stays in view. order down counts down to number 1 (items are still given 1 first); style ranked colors the first three gold, silver and bronze. Give each item its at (timeline seconds, when its clip or its line starts), else they come evenly over duration. All parts are text and shape clips in one group. Example: {title: 'Best ramen in town', items: [{text: 'Kojima', at: 9}, {text: 'Ten Ten', at: 5}, {text: 'Moto', at: 1}], start: 0, duration: 13, order: 'down', style: 'ranked'}.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `title` | string |  | What is ranked; up to two lines |
+| `items` | { text, at }[] | yes | Number 1 first; two or three words each read best |
+| `items[].text` | string | yes | The item |
+| `items[].at` | number |  | Timeline seconds it comes in at (0..) |
+| `start` | number | yes | Timeline seconds (0..) |
+| `duration` | number |  | Seconds; default 2 an item and one more (1..) |
+| `order` | "up" \| "down" |  | up: 1 comes in first (default); down: a countdown to 1 |
+| `style` | "numbered" \| "ranked" |  | numbered (default) or ranked (1. 2. 3. in gold, silver and bronze) |
+| `y` | number |  | The list's middle, a fraction of the frame's height from the center; default the safe area's middle (-0.5..0.5) |
+
+Example:
+
+```json
+{"name":"add_ranked_list","arguments":{"title":"Best ramen in town","items":[{"text":"Kojima","at":9},{"text":"Ten Ten","at":5},{"text":"Moto","at":1}],"start":0,"duration":13,"order":"down","style":"ranked"}}
+```
+
+### add_name_card
+
+Introduce a person with a freeze frame: the shot holds at `at`, turns gray, and the name lands in big type with a shutter and a hit. When the clip has a matte (remove_background run on it before), the person stands out in color with a thick white outline; otherwise the whole held frame moves in slightly. The hold is inserted: the rest of the shot plays on after it. Pick a frame with the face clear and the eyes open (preview_media), and leave the lower third free. Example: {clip_id: 'c_1', at: 3.2, name: 'Ana Ruiz', role: 'Head baker'}.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `clip_id` | string | yes | The video clip to freeze |
+| `at` | number | yes | Timeline seconds of the frame to hold (0..) |
+| `name` | string | yes | The name |
+| `role` | string |  | A line under it |
+| `seconds` | number |  | How long it holds; default 2 (0.8..10) |
+| `sound` | boolean |  | A shutter as it freezes and a hit as the name lands (default true). Made on this computer: inside a batch only when the project has them already |
+
+Example:
+
+```json
+{"name":"add_name_card","arguments":{"clip_id":"c_1","at":3.2,"name":"Ana Ruiz","role":"Head baker"}}
+```
+
+### add_before_after
+
+Compare two pictures with a wipe: a white line crosses the frame, stops halfway with both showing, then goes on, each side named. before and after are asset ids or clip ids; a before clip stays where it is and is wiped over, an after clip is copied with its look (a graded copy of the same shot shows a grade). Both fill the frame, silent, grouped above everything but the captions. Example: {before: 'c_1', after: 'a_9', duration: 4, labels: ['Before', 'After']}.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `before` | string | yes | Clip id (in place) or video or image asset id |
+| `after` | string | yes | Clip id (a copy is used) or video or image asset id |
+| `start` | number |  | Timeline seconds; default where the before clip starts (0..) |
+| `duration` | number |  | Seconds; default 4, at least 2.5 to be read (1..) |
+| `direction` | "right" \| "left" \| "down" \| "up" |  | The way the line travels; default right |
+| `labels` | string[] |  | The two names, before first; default Before and After; '' leaves one out |
+
+Example:
+
+```json
+{"name":"add_before_after","arguments":{"before":"c_1","after":"a_9","duration":4,"labels":["Before","After"]}}
+```
+
 ## Look
 
 Color, effects and transitions.
@@ -2125,10 +2241,12 @@ Example:
 
 Put an effect on a picture or an adjustment clip; type none takes every effect off. params override the effect's defaults (list_catalog effects has each one's, with ranges). Keep a flash at 3 a second or slower: faster can trigger seizures (WCAG 2.3.1).
 
+Add a video effect to a visual or adjustment clip. params override the effect's defaults. Keep the strobe flash (flash) at 3 flashes a second or slower: faster flashing can trigger seizures (WCAG 2.3.1). stepTime (rate 8 to 12) plays the clip as if shot at that many frames a second, the stop-motion look; on an adjustment clip it steps everything under it, cuts staying on time.
+
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `clip_id` | string | yes | Clip id |
-| `type` | "blur" \| "zoomBlur" \| "pixelate" \| "rgbSplit" \| "glitch" \| "vhs" \| "grain" \| "scanlines" \| "invert" \| "posterize" \| "duotone" \| "mirror" \| "kaleidoscope" \| "fisheye" \| "shake" \| "zoomPulse" \| "zoom" \| "flash" \| "glow" \| "lightLeak" \| "denoise" \| "motionBlur" \| "sketch" \| "halftone" \| "letterbox" \| "magnify" \| "none" | yes | Effect |
+| `type` | "blur" \| "zoomBlur" \| "pixelate" \| "rgbSplit" \| "glitch" \| "vhs" \| "grain" \| "scanlines" \| "invert" \| "posterize" \| "duotone" \| "mirror" \| "kaleidoscope" \| "fisheye" \| "shake" \| "zoomPulse" \| "zoom" \| "flash" \| "glow" \| "lightLeak" \| "denoise" \| "motionBlur" \| "sketch" \| "halftone" \| "stepTime" \| "camcorder" \| "dust" \| "letterbox" \| "magnify" \| "none" | yes | Effect |
 | `params` | object |  | Effect parameters |
 
 Example:
@@ -2144,8 +2262,8 @@ Put a transition on the cut after a clip, after several, or on every cut. The ne
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `clip_id` | string |  | The clip before the cut |
-| `type` | "dissolve" \| "dipBlack" \| "dipWhite" \| "wipeLeft" \| "wipeRight" \| "wipeUp" \| "wipeDown" \| "circleOpen" \| "clockWipe" \| "slideLeft" \| "slideRight" \| "pushLeft" \| "pushUp" \| "zoomIn" \| "zoomOut" \| "spin" \| "blur" \| "pixelate" \| "glitch" \| "flash" \| "whipLeft" \| "whipRight" \| "zoomPunch" \| "spinBlur" \| "none" | yes | Transition |
-| `duration` | number |  | Seconds (0.05..) |
+| `type` | "dissolve" \| "dipBlack" \| "dipWhite" \| "wipeLeft" \| "wipeRight" \| "wipeUp" \| "wipeDown" \| "circleOpen" \| "clockWipe" \| "slideLeft" \| "slideRight" \| "pushLeft" \| "pushUp" \| "zoomIn" \| "zoomOut" \| "spin" \| "blur" \| "pixelate" \| "glitch" \| "flash" \| "whipLeft" \| "whipRight" \| "zoomPunch" \| "spinBlur" \| "whipUp" \| "whipDown" \| "flip3d" \| "lumaFade" \| "filmBurn" \| "paperTear" \| "flashCut" \| "none" | yes | Transition |
+| `duration` | number |  | Seconds; default 0.5, flashCut 0.15 (0.05..) |
 | `clip_ids` | string[] |  | Several clips instead of clip_id: the clip before each cut |
 | `every_cut` | boolean |  | Every cut on the main track instead |
 | `audio` | boolean |  | every_cut: crossfade the sound too |
@@ -2185,17 +2303,17 @@ Effects, places, levels and the mix.
 
 Add sound effects made on this computer: whooshes, pops, clicks, risers, impacts. start places one at a second; end_at ends it there instead, so a rise or a reverseCymbal peaks on the hit. sounds takes many in one call.
 
-Add built-in sound effects, made on this computer: whoosh (Whoosh, 0.8 s), swish (Swish, 0.35 s), pop (Pop, 0.15 s), click (Click, 0.06 s), ding (Ding, 1.4 s), success (Success, 0.5 s), rise (Riser, 2 s), impact (Impact, 1.2 s), subDrop (Sub drop, 1.8 s), braam (Braam, 3 s), reverseCymbal (Reverse cymbal, 2 s), glitch (Glitch, 0.5 s), shutter (Camera shutter, 0.25 s), swooshUp (Swoosh up, 0.9 s), boom (Boom, 1.5 s). One lands at `start` (default the playhead), or so that it ENDS at `end_at`: a riser or reverse cymbal then peaks exactly there (put end_at on the drop or a cut); a hit, boom or sub drop goes at the beat with start. They land on the effects stem: an SFX track (made the first time, reused after; overlapping sounds get a second SFX track), never a gap on the voiceover or the music; track_id puts them on a track of your own. `sounds` places many at once, as one undo step: a whoosh on every cut of a montage in one call (it cannot go in batch). Each file is made once per project and reused. add_ambience lays continuous natural sound (wind, water, rain, city, a rocket's rumble, room tone). Answers the new clip ids.
+Add built-in sound effects, made on this computer, at a second or ending on one. They are whoosh (Whoosh, 0.8 s), swish (Swish, 0.35 s), pop (Pop, 0.15 s), click (Click, 0.06 s), ding (Ding, 1.4 s), success (Success, 0.5 s), rise (Riser, 2 s), impact (Impact, 1.2 s), subDrop (Sub drop, 1.8 s), braam (Braam, 3 s), reverseCymbal (Reverse cymbal, 2 s), glitch (Glitch, 0.5 s), shutter (Camera shutter, 0.25 s), swooshUp (Swoosh up, 0.9 s), boom (Boom, 1.5 s), messageSent (Message sent, 0.28 s), messageReceived (Message received, 0.5 s), keyboard (Keyboard typing, 1.4 s), cashRegister (Cash register, 1.3 s), recordScratch (Record scratch, 0.6 s), errorBuzz (Error buzz, 0.55 s), paper (Paper, 0.6 s), clockTick (Clock tick, 1 s), heartbeat (Heartbeat, 0.9 s). One lands at `start` (default the playhead), or so that it ENDS at `end_at`: a riser or reverse cymbal then peaks exactly there (put end_at on the drop or a cut); a hit, boom or sub drop goes at the beat with start. They land on the effects stem: an SFX track (made the first time, reused after; overlapping sounds get a second SFX track), never a gap on the voiceover or the music; track_id puts them on a track of your own. `sounds` places many at once, as one undo step: a whoosh on every cut of a montage in one call (it cannot go in batch). Each file is made once per project and reused. add_ambience lays continuous natural sound (wind, water, rain, city, a rocket's rumble, room tone). Answers the new clip ids.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
-| `name` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" |  | Which effect (list_catalog section sound_effects has their lengths) |
+| `name` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "messageSent" \| "messageReceived" \| "keyboard" \| "cashRegister" \| "recordScratch" \| "errorBuzz" \| "paper" \| "clockTick" \| "heartbeat" |  | Which effect (list_catalog section sound_effects has their lengths) |
 | `start` | number |  | Timeline seconds the sound starts (0..) |
 | `end_at` | number |  | Timeline seconds the sound ends instead (start = end_at - its length) (0..) |
 | `volume` | number |  | Gain, 1 as made (0.5 is about -6 dB, 0.25 -12 dB); default 1 (0..4) |
 | `track_id` | string |  | An audio track to put them on (default the SFX track); where a sound would overlap one there, a new track of its role just below |
 | `sounds` | { name, start, end_at, volume, track_id }[] |  | Many sounds in one call instead of name: each with its own name, start or end_at, volume and track_id |
-| `sounds[].name` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" | yes | Which effect |
+| `sounds[].name` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "messageSent" \| "messageReceived" \| "keyboard" \| "cashRegister" \| "recordScratch" \| "errorBuzz" \| "paper" \| "clockTick" \| "heartbeat" | yes | Which effect |
 | `sounds[].start` | number |  | Timeline seconds it starts (default the playhead) (0..) |
 | `sounds[].end_at` | number |  | Timeline seconds it ends instead (0..) |
 | `sounds[].volume` | number |  | Gain, default 1 (0..4) |
