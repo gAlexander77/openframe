@@ -38,6 +38,7 @@ export function applyDefaultTransitions(p: Project, o: DefaultTransitionOptions)
       const skip = (reason: string) => cuts.skipped.push({ ...cut, reason });
       if (t.locked) return skip("locked");
       if (!next || next.start !== clipEnd(c) || (audio ? next.type !== "audio" : next.type === "audio")) return skip("no neighbor");
+      if (c.type === "adjustment" || next.type === "adjustment") return skip("adjustment layer");
       if (!o.replace && (audio ? !!c.crossfade : "transitionOut" in c && !!c.transitionOut)) return skip("already had one");
       if (audio) {
         const join = crossfadeJoin(q, c.id);

@@ -62,6 +62,7 @@ a clock, so no frame is ever dropped
 | `lib/project/ops.ts` | Every edit: place, split, trims, speed, freeze, detach, settle |
 | `lib/project/compound.ts` | Compound clips: create, break apart, a compound's timeline as a view and back (ADR-037) |
 | `lib/commands.ts` | Named commands + JSON Schemas; `describeProject` |
+| `lib/paramRules.ts`, `state/lockNotice.ts` | What `set_param` refuses, and the notice for an edit a locked track refused (ADR-152) |
 | `lib/analysis/*` | Silence, scene and beat detection, pure ([[AI tools]]) |
 | `lib/render/plan.ts` | What is visible at a frame, fully resolved; a compound clip's layer carries its nested plan |
 | `lib/export.ts` | Export settings to plan: sizes, rates, bitrates, estimate |

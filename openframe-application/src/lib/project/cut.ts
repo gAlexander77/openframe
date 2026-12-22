@@ -4,7 +4,7 @@
 // wrap them (ADR-017 explains why their times are source seconds).
 
 import { nearestFrame, type Rational } from "../time";
-import { clipEnd, deleteClips, findClip, isTimed, sourcePerFrame, splitClip } from "./ops";
+import { clipEnd, deleteClips, findClip, framesForSource, isTimed, splitClip } from "./ops";
 import type { AudioClip, Clip, Id, Project, VideoClip } from "./types";
 
 /** Seconds into the source file, [start, end). */
@@ -16,8 +16,9 @@ export interface SourceRange {
 type TimedClip = VideoClip | AudioClip;
 
 /** The timeline frame where source time `t` plays inside `c` (unclamped),
- * a tie to the earlier frame, as secondsToFrames rounds (ADR-106). */
-export const frameOfSource = (c: TimedClip, t: number, fps: Rational) => c.start + nearestFrame((t - c.in) / sourcePerFrame(c, fps));
+ * through its speed curve or backward, a tie to the earlier frame, as
+ * secondsToFrames rounds (ADR-106). */
+export const frameOfSource = (c: TimedClip, t: number, fps: Rational) => c.start + nearestFrame(framesForSource(c, c.reverse ? c.in - t : t - c.in, fps));
 
 /** Two clips' ids traded. */
 const swapIds = (p: Project, a: Id, b: Id): Project => ({
@@ -30,7 +31,11 @@ const swapIds = (p: Project, a: Id, b: Id): Project => ({
 export function framesOfRanges(c: TimedClip, ranges: SourceRange[], fps: Rational): [number, number][] {
   const out: [number, number][] = [];
   const spans = ranges
-    .map((r) => [Math.max(c.start, frameOfSource(c, r.start, fps)), Math.min(clipEnd(c), frameOfSource(c, r.end, fps))] as [number, number])
+    .map((r) => {
+      // Played backward, a range's end comes first.
+      const [a, b] = (c.reverse ? [r.end, r.start] : [r.start, r.end]).map((t) => frameOfSource(c, t, fps));
+      return [Math.max(c.start, a), Math.min(clipEnd(c), b)] as [number, number];
+    })
     .filter(([a, b]) => b > a)
     .sort((x, y) => x[0] - y[0]);
   for (const [a, b] of spans) {
@@ -45,16 +50,20 @@ export function framesOfRanges(c: TimedClip, ranges: SourceRange[], fps: Rationa
  * clip's source is a nested timeline. */
 const cuttable = (c: Clip | undefined): c is TimedClip => !!c && isTimed(c) && c.type !== "compound" && !c.freeze;
 
-/** Clips lined up with `c` on other unlocked tracks: same media, same
- * position, same source window (a video and the audio detached from it).
- * Cutting one without the other would knock them out of sync. */
+/** Do two clips play the same source at the same frames: same position,
+ * same window, same speed, curve and direction? */
+export const samePlay = (a: TimedClip, b: TimedClip) =>
+  a.assetId === b.assetId && a.start === b.start && a.duration === b.duration && a.speed === b.speed && Math.abs(a.in - b.in) < 1e-6 && !a.reverse === !b.reverse && JSON.stringify(a.speedCurve?.points) === JSON.stringify(b.speedCurve?.points);
+
+/** Clips lined up with `c` on other unlocked tracks (a video and the audio
+ * detached from it). Cutting one without the other would knock them out of
+ * sync. */
 export function linkedPartners(p: Project, c: TimedClip): Id[] {
   const ids: Id[] = [];
   for (const t of p.tracks) {
     if (t.locked) continue;
     for (const x of t.clips) {
-      if (x.id === c.id || !cuttable(x)) continue;
-      if (x.assetId === c.assetId && x.start === c.start && x.duration === c.duration && x.speed === c.speed && Math.abs(x.in - c.in) < 1e-6) ids.push(x.id);
+      if (x.id !== c.id && cuttable(x) && samePlay(x, c)) ids.push(x.id);
     }
   }
   return ids;

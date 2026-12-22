@@ -46,6 +46,7 @@ import { ANIMATIONS, BLEND_MODES, CLIP_LABELS, EFFECTS, FILTERS, TRANSITIONS, ef
 import { copyEffectStack, editEffects, EFFECT_ACTIONS, pasteEffectStack, type EffectAction } from "./effectStack";
 import { paramAt, setPath, upsertKey } from "./keyframes";
 import { keyframeProblem, partNeeds } from "./animatable";
+import { meantPath, ownerOf, paramProblem } from "./paramRules";
 import { CURVE_MAX, CURVE_MIN, PRESETS, cleanPoints, normalizeWindow, speedAt } from "./speed";
 import { cleanCurve, CURVE_CHANNELS, isIdentityCurve, type CurveChannel } from "./curves";
 import { HSL_BANDS, hueToPuck, puckToBalance, WHEELS } from "./grade";
@@ -80,7 +81,7 @@ import { AD_ELEMENTS, addAdElement, SPOTS, titleWrap, type AdBackground, type Ad
 import { isFootage, placeOnTop, placeStack, underAdjustmentNote } from "./overlays";
 import { COUNTER_FORMATS, COUNTER_MAX_DECIMALS, COUNTER_TOKEN } from "./counter";
 import { creditsRoll, creditsStyle, CREDITS_BLOCK, CREDITS_LINE_SECONDS } from "./credits";
-import { cutNeighbors, soundMate, splitEdit } from "./project/splitEdit";
+import { cutNeighbors, retimeWithSound, soundMate, splitEdit } from "./project/splitEdit";
 import { MOMENT_SCALE, PUNCH_FOCUS, PUNCH_SCALE, punchInCuts, punchMoments } from "./punchIn";
 import { AngleError, switchAngles } from "./multicam";
 import { FEATHER_MAX, LINE_WIDTH, parseColor } from "./shapes";
@@ -130,6 +131,13 @@ function selectedIds(a: Record<string, unknown>): Id[] {
 }
 
 export class CommandError extends Error {}
+
+/** An edit refused because it would change a locked track (ADR-152). */
+export class LockedTrackError extends CommandError {
+  constructor(readonly track: Track, command: string) {
+    super(`track ${JSON.stringify(track.name)} is locked, so ${command} cannot change its clips: update_track {track_id: "${track.id}", locked: false} unlocks it`);
+  }
+}
 
 /** Run an op that throws plain errors, reporting them as command errors. */
 function commandError(fn: () => Project): Project {
@@ -315,10 +323,19 @@ function trackOrThrow(p: Project, id: unknown): Track {
   return t;
 }
 
+/** The track a new clip was asked onto. On the wrong kind addClip did
+ * nothing, and the command reported success or crashed on the clip that
+ * was not there (ADR-152). */
+function trackFor(p: Project, clip: Clip, id: unknown): Id {
+  const t = trackOrThrow(p, id);
+  if ((clip.type === "audio") !== (t.kind === "audio")) throw new CommandError(`${t.name} is ${t.kind === "audio" ? "an audio" : "a video"} track: a ${clip.type} clip goes on ${clip.type === "audio" ? "an audio" : "a video"} track`);
+  return t.id;
+}
+
 /** The track a new clip should land on: the one asked for, else the first
  * of the right kind with room, else a new track. */
 function landingTrack(p: Project, clip: Clip, trackId?: unknown): [Project, Id] {
-  if (trackId !== undefined) return [p, trackOrThrow(p, trackId).id];
+  if (trackId !== undefined) return [p, trackFor(p, clip, trackId)];
   if (clip.type === "audio") {
     // By what the sound is (ADR-098): an imported song never lands in a
     // gap on the voiceover or the effects track.
@@ -327,7 +344,7 @@ function landingTrack(p: Project, clip: Clip, trackId?: unknown): [Project, Id] 
   }
   const media = clip.type === "video" || clip.type === "image";
   const main = ops.mainTrack(p);
-  if (media && ops.rangeFree(main, clip.start, clip.duration)) return [p, main.id];
+  if (media && !main.locked && ops.rangeFree(main, clip.start, clip.duration)) return [p, main.id];
   // Tracks of adjustment layers (beat hits, bars, grades) take only more of them.
   const free = p.tracks.find((t) => t.kind === "video" && !t.main && !t.locked && (clip.type === "adjustment" || !isEffectTrack(t)) && ops.rangeFree(t, clip.start, clip.duration));
   if (free) return [p, free.id];
@@ -731,7 +748,8 @@ export const COMMANDS: Command[] = [
       if (a.volume !== undefined && "volume" in clip) clip = { ...clip, volume: Number(a.volume) } as Clip;
       if (a.in !== undefined && clip.type === "image" && asset.animated) clip = { ...clip, imageIn: Number(a.in) };
       if (a.in !== undefined && "in" in clip) clip = { ...clip, in: Number(a.in) } as Clip;
-      const room = ops.roomRight(p, { ...clip, duration: 0 } as Clip);
+      const room = ops.sourceFrames(p, clip);
+      if (room < 1 && a.in !== undefined) throw new CommandError(`in ${Number(a.in)} s is past the end of ${asset.name} (${+ops.sourceSeconds(p, clip as ops.TimedClip).toFixed(3)} s)`);
       const wanted = a.duration !== undefined ? span(p, a.start, a.duration) : clip.duration;
       clip = { ...clip, duration: Math.max(1, Math.min(wanted, room === Infinity ? wanted : room)) } as Clip;
       if ((clip.type === "video" || clip.type === "image") && asset.width && asset.height) {
@@ -832,7 +850,7 @@ export const COMMANDS: Command[] = [
       // text added after its button went under it, on a free track below
       // the grade (Claude film test 2, ADR-116).
       if (a.track_id === undefined) return placeOnTop(p, clip, "Titles");
-      const q = ops.addClip(p, trackOrThrow(p, a.track_id).id, clip);
+      const q = ops.addClip(p, trackFor(p, clip, a.track_id), clip);
       noteUnderAdjustment(q, clip.id, "a title", report);
       return q;
     },
@@ -1158,9 +1176,12 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_speed",
-    description: "Constant speed for a video or audio clip (2 = twice as fast, 0.5 = slow motion). The clip's length changes; later clips on its track move with it.",
+    description: "Constant speed for a video or audio clip (2 = twice as fast, 0.5 = slow motion). The clip's length changes; later clips on its track move with it, and a video's detached sound takes the same speed.",
     input: S.obj({ clip_id: S.str("Clip id"), speed: S.num("Multiplier", { minimum: 0.05, maximum: 100 }) }, ["clip_id", "speed"]),
-    run: (p, a) => ops.setSpeed(p, clipOrThrow(p, a.clip_id).clip.id, Number(a.speed)),
+    run: (p, a) => {
+      const { id } = clipOrThrow(p, a.clip_id).clip;
+      return retimeWithSound(p, id, (q) => ops.setSpeed(q, id, Number(a.speed)));
+    },
   },
   {
     name: "add_audio_insert",
@@ -1392,7 +1413,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_param",
-    description: "Set a numeric clip parameter by path, e.g. opacity (0..1), volume (1 = 0 dB), transform.x / transform.y (canvas fractions from center), transform.scale (1 = fit; the horizontal scale when not uniform), transform.scaleY (vertical scale; setting it makes the scale non-uniform), transform.rotation (degrees), adjust.exposure / adjust.contrast / adjust.saturation / adjust.temperature (-100..100), grade values such as adjust.hsl.red.saturation, adjust.wheels.gain.y (-100..100) and adjust.lut.intensity (0..1). If the path has keyframes, sets a keyframe at `at` instead (without at it is refused: remove_keyframes first to set one value), which ramps from the key before; hold true keeps what plays before `at` as it was (a key on the frame before holds it) and changes the value there, as a step (on a path without keys it makes those two keys). An effect's parameter: effects.<index>.<param> (its place in the stack, from 0), effects.<id>.<param> or effects.<type>.<param>, e.g. effects.0.amount; list_catalog section effects has each one's parameters. Sound fades are frames here; set_fades takes seconds.",
+    description: "Set a numeric clip parameter by path, e.g. opacity (0..1), volume (1 = 0 dB), transform.x / transform.y (canvas fractions from center), transform.scale (1 = fit; the horizontal scale when not uniform), transform.scaleY (vertical scale; setting it makes the scale non-uniform), transform.rotation (degrees), adjust.exposure / adjust.contrast / adjust.saturation / adjust.temperature (-100..100), grade values such as adjust.hsl.red.saturation, adjust.wheels.gain.y (-100..100) and adjust.lut.intensity (0..1). If the path has keyframes, sets a keyframe at `at` instead (without at it is refused: remove_keyframes first to set one value), which ramps from the key before; hold true keeps what plays before `at` as it was (a key on the frame before holds it) and changes the value there, as a step (on a path without keys it makes those two keys). An effect's parameter: effects.<index>.<param> (its place in the stack, from 0), effects.<id>.<param> or effects.<type>.<param>, e.g. effects.0.amount; list_catalog section effects has each one's parameters. Sound fades are frames here; set_fades takes seconds. A clip's place, length, in point and speed are not set here: move_clip, trim_clip, slip_clip, set_speed.",
     input: S.obj({ clip_ids: S.ids("Clips"), path: S.str("Parameter path"), value: S.num("New value"), at: S.num("Timeline seconds, for keyframed paths"), hold: S.bool("With at: hold the value before at until the frame before it, so the change is a step there and not a ramp from the key before") }, ["clip_ids", "path", "value"]),
     run: (p, a) => {
       const ids = a.clip_ids as Id[];
@@ -1404,6 +1425,8 @@ export const COMMANDS: Command[] = [
       return ids.reduce((q, id) => {
         const { clip } = clipOrThrow(q, id);
         const path = paramPath(clip, String(a.path));
+        const owner = ownerOf(path);
+        if (owner) throw new CommandError(`set_param does not set ${path}: use ${owner}`);
         if (path === "pitch") {
           if (a.at !== undefined || hold) throw new CommandError("pitch is not keyframeable; omit at and hold");
           if (Number(a.value) < -12 || Number(a.value) > 12) throw new CommandError("pitch is -12..12 semitones");
@@ -1439,7 +1462,10 @@ export const COMMANDS: Command[] = [
         // half of one (a colorize with no color crashed every frame, a mask
         // with one number every describe_project and undo; ADR-108).
         const lacking = now === undefined ? missingPart(clip, path) : null;
-        if (lacking) throw new CommandError(`${a.path} is not on clip ${clip.id}: ${partNeeds(clip, path) ?? `it has no ${lacking}`}`);
+        const meant = lacking && !partNeeds(clip, path) ? meantPath(clip, path) : undefined;
+        if (lacking) throw new CommandError(`${a.path} is not on clip ${clip.id}: ${partNeeds(clip, path) ?? `it has no ${lacking}`}${meant ? `; did you mean ${meant}?` : ""}`);
+        const wrong = COLOR_PATHS.has(path) ? null : paramProblem(clip, path, Number(a.value), now, TEXT_STYLE_SCHEMA, new Set(p.luts?.map((l) => l.id)));
+        if (wrong) throw new CommandError(wrong);
         return ops.setParam(q, [id], path, Number(a.value), rel, hold);
       }, p);
     },
@@ -1964,7 +1990,7 @@ export const COMMANDS: Command[] = [
         ...(anchor ? { anchor } : {}),
       } as Clip;
       if (a.track_id === undefined) return placeOnTop(p, clip, "Graphics");
-      const q = ops.addClip(p, trackOrThrow(p, a.track_id).id, clip);
+      const q = ops.addClip(p, trackFor(p, clip, a.track_id), clip);
       noteUnderAdjustment(q, clip.id, "a shape", report);
       return q;
     },
@@ -2495,6 +2521,8 @@ export const COMMANDS: Command[] = [
     run: (p, a) => {
       const { clip } = clipOrThrow(p, a.clip_id);
       if (a.type === "none") return ops.setTransition(p, clip.id, null);
+      const next = ops.findClip(p, clip.id)!.track.clips.find((c) => c.start === ops.clipEnd(clip));
+      if (clip.type === "adjustment" || next?.type === "adjustment") throw new CommandError("an adjustment layer has no picture to mix: fade it with opacity keyframes instead");
       return ops.setTransition(p, clip.id, { type: String(a.type), duration: f(p, a.duration ?? 0.5) });
     },
   },
@@ -2696,7 +2724,7 @@ export const COMMANDS: Command[] = [
           clips: t.clips.map((c) => {
             if (c.type !== "text" || !c.caption) return c;
             const [text, n] = replaceText(c.text, String(a.find), String(a.replace), o);
-            return n ? { ...c, text } : c;
+            return n ? { ...c, text, ...(c.style.runs ? { style: { ...c.style, runs: shiftRuns(c.style.runs, c.text, text) } } : {}) } : c;
           }),
         })),
       };
@@ -3015,7 +3043,7 @@ export const COMMANDS: Command[] = [
       },
       ["clip_id"],
     ),
-    run: (p, a) => epic(() => setSpeedRamp(p, a as unknown as SpeedRamp)),
+    run: (p, a) => epic(() => retimeWithSound(p, String(a.clip_id), (q) => setSpeedRamp(q, a as unknown as SpeedRamp))),
   },
   {
     name: "fit_music",
@@ -3439,13 +3467,14 @@ export const COMMANDS: Command[] = [
       const { clip } = clipOrThrow(p, a.clip_id);
       if (!ops.isTimed(clip)) throw new CommandError(`${clip.type} clips have no speed`);
       if (clip.type === "compound" && a.preset !== "none") throw new CommandError("compound clips take a constant speed only; ramp the clips inside with edit_compound");
-      if (a.preset === "none") return ops.setSpeedCurve(p, clip.id, null);
-      if (a.preset !== undefined) return ops.setSpeedCurve(p, clip.id, PRESETS[String(a.preset)].points, String(a.preset));
+      const curve = (points: Parameters<typeof ops.setSpeedCurve>[2], preset?: string) => retimeWithSound(p, clip.id, (q) => ops.setSpeedCurve(q, clip.id, points, preset));
+      if (a.preset === "none") return curve(null);
+      if (a.preset !== undefined) return curve(PRESETS[String(a.preset)].points, String(a.preset));
       const pts = cleanPoints((a.points ?? []) as { t: number; speed: number }[], (x) => x.t);
       if (!pts) throw new CommandError("give a preset or at least one point");
       // Pin the ends so the curve covers the whole clip, holding the end speeds.
       const norm = [...(pts[0].t > 0 ? [{ t: 0, speed: pts[0].speed }] : []), ...pts, ...(pts[pts.length - 1].t < 1 ? [{ t: 1, speed: pts[pts.length - 1].speed }] : [])];
-      return ops.setSpeedCurve(p, clip.id, norm, "custom");
+      return curve(norm, "custom");
     },
   },
   {
@@ -3456,7 +3485,7 @@ export const COMMANDS: Command[] = [
       const { clip } = clipOrThrow(p, a.clip_id);
       const problem = ops.reverseProblem(clip);
       if (problem) throw new CommandError(problem);
-      return ops.setReverse(p, clip.id, a.reverse === true);
+      return retimeWithSound(p, clip.id, (q) => ops.setReverse(q, clip.id, a.reverse === true));
     },
   },
   {
@@ -3585,7 +3614,7 @@ export const COMMANDS: Command[] = [
   {
     name: "batch",
     description:
-      "Run several editing commands in order as one edit (one undo step), all or nothing: set_animation on many clips, a run of add_keyframe, a whole title sequence. Not the tools that listen, render, look or take a while (duck_under_speech, generate_music, auto_captions, add_voiceover, add_sound_effect, import_media, previews, checks, export): call those on their own. Each step sees what the steps before it did; a failing step names its number and nothing changes. A step can name what an earlier step added: \"$2\" is the first clip step 2 added, \"$2.2\" its second, \"$2.track\" the track it added (steps count from 1), anywhere in args, e.g. [{command: 'add_text', args: {text: 'SALE', start: 1, duration: 2}}, {command: 'set_animation', args: {clip_id: '$1', slot: 'in', type: 'pop'}}].",
+      "Run several editing commands in order as one edit (one undo step), all or nothing: set_animation on many clips, a run of add_keyframe, a whole title sequence. Not the tools that listen, render, look or take a while (duck_under_speech, generate_music, auto_captions, add_voiceover, add_sound_effect, import_media, previews, checks, export): call those on their own. Each step sees what the steps before it did; a failing step names its number and nothing changes. A step can name what an earlier step added: \"$2\" is the first clip step 2 added, \"$2.2\" its second, \"$2.track\" the track it added (steps count from 1), wherever args take an id, e.g. [{command: 'add_text', args: {text: 'SALE', start: 1, duration: 2}}, {command: 'set_animation', args: {clip_id: '$1', slot: 'in', type: 'pop'}}].",
     input: S.obj(
       {
         commands: {
@@ -3600,11 +3629,12 @@ export const COMMANDS: Command[] = [
     run: (p, a, report) => {
       const added: Id[][] = [], addedTracks: Id[][] = [];
       const ids = (q: Project) => q.tracks.flatMap((t) => t.clips.map((c) => c.id));
-      // "$2" / "$2.2" / "$2.track": the first / second clip, or the track, step 2 added.
-      const ref = (v: unknown): unknown => {
-        if (Array.isArray(v)) return v.map(ref);
-        if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, ref(x)]));
-        const m = typeof v === "string" ? /^\$(\d+)(?:\.(\d+|track))?$/.exec(v) : null;
+      // "$2" / "$2.2" / "$2.track": the first / second clip, or the track,
+      // step 2 added. In an id argument only: a title's "$49" is a price.
+      const ref = (v: unknown, key = ""): unknown => {
+        if (Array.isArray(v)) return v.map((x) => ref(x, key));
+        if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, ref(x, k)]));
+        const m = typeof v === "string" && ID_ARGUMENT.test(key) ? /^\$(\d+)(?:\.(\d+|track))?$/.exec(v) : null;
         if (!m) return v;
         const step = Number(m[1]) - 1;
         const id = m[2] === "track" ? addedTracks[step]?.[0] : added[step]?.[Number(m[2] ?? 1) - 1];
@@ -3765,6 +3795,22 @@ function seedOf(id: string): number {
 
 export const COMMAND_INDEX = new Map(COMMANDS.map((c) => [c.name, c]));
 
+/** Arguments that name a clip, track, marker or file by its id. */
+export const ID_ARGUMENT = /(^|_)ids?$|^angles?$|^sound_from$/;
+
+/** Refuse an edit that changed what is on a locked track: "locked tracks
+ * never change" was each command's own to remember, and some twenty did not
+ * (ADR-152). A new frame rate rescales every clip, locked or not. */
+function keepsLocks(p: Project, next: Project, name: string) {
+  // A batch's steps were each checked; update_track is what unlocks.
+  if (name === "update_track" || name === "batch" || p.fps.num * next.fps.den !== next.fps.num * p.fps.den) return;
+  for (const t of p.tracks) {
+    if (!t.locked || !t.clips.length) continue;
+    const now = next.tracks.find((x) => x.id === t.id)?.clips;
+    if (now !== t.clips && (now?.length !== t.clips.length || now.some((c, i) => c !== t.clips[i] && JSON.stringify(c) !== JSON.stringify(t.clips[i])))) throw new LockedTrackError(t, name);
+  }
+}
+
 /** Run one command with validation. Throws CommandError with every problem. */
 export function runCommand(p: Project, name: string, args: unknown = {}, report?: CommandReport): Project {
   const cmd = COMMAND_INDEX.get(name);
@@ -3776,6 +3822,7 @@ export function runCommand(p: Project, name: string, args: unknown = {}, report?
   const errs = validate(args, cmd.input);
   if (errs.length) throw new CommandError(errs.join("; "));
   const next = cmd.run(p, args as Record<string, unknown>, report);
+  keepsLocks(p, next, name);
   if (report && ["add_text", "add_shape", "add_color_clip", "add_media_clip", "add_sticker"].includes(name) && (args as Record<string, unknown>).mode !== "insert") {
     for (const track of p.tracks) for (const clip of track.clips) {
       const kept = ops.findClip(next, clip.id)?.clip;
@@ -3814,7 +3861,7 @@ export function runAgentCommand(p: Project, name: string, args: unknown = {}, re
     // A detached sound an edit left behind its picture is said, with the
     // call that lines it up again: it used to go without a word (ADR-147).
     for (const l of report ? lostSync(p, out) : []) {
-      const note = `${l.audio}, the sound of ${l.video}, is now ${+Math.abs(l.seconds).toFixed(3)} s out of sync with its picture (its place on its track was taken, or one of the two moved alone): sync_to_clip {clip_id: "${l.audio}", to_clip_id: "${l.video}", offset: 0} lines it up again.`;
+      const note = l.retimed ? `${l.audio}, the sound of ${l.video}, no longer plays at its picture's speed: only one of the two was retimed. Give ${l.audio} the same set_speed, set_speed_curve or set_reverse, then sync_to_clip lines it up again.` : `${l.audio}, the sound of ${l.video}, is now ${+Math.abs(l.seconds).toFixed(3)} s out of sync with its picture (its place on its track was taken, or one of the two moved alone): sync_to_clip {clip_id: "${l.audio}", to_clip_id: "${l.video}", offset: 0} lines it up again.`;
       if (!report!.notes?.includes(note)) (report!.notes ??= []).push(note);
     }
     return out;

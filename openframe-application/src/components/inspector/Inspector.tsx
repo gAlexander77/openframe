@@ -20,6 +20,7 @@ import type { EffectAction } from "../../lib/effectStack";
 import { compoundView } from "../../lib/project/compound";
 import { DEFAULT_ADJUST, DEFAULT_TRANSFORM } from "../../lib/project/defaults";
 import * as ops from "../../lib/project/ops";
+import { retimeWithSound } from "../../lib/project/splitEdit";
 import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, HighlightStyle, Id, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
 import { frameClips, pictureAspect } from "../../lib/align";
 import { footageUnder, underPoint } from "../../lib/anchors";
@@ -689,7 +690,7 @@ function SpeedTab({ clip }: { clip: ops.TimedClip }) {
       {!clip.freeze && (
         <Section title="Playback">
           <Row label="Reverse">
-            <Toggle label="Reverse" on={!!clip.reverse} onChange={(v) => edit(v ? "Reverse" : "Play forward", (p) => ops.setReverse(p, clip.id, v))} />
+            <Toggle label="Reverse" on={!!clip.reverse} onChange={(v) => edit(v ? "Reverse" : "Play forward", (p) => retimeWithSound(p, clip.id, (q) => ops.setReverse(q, clip.id, v)))} />
           </Row>
           {clip.type === "video" && !clip.reverse && (
             <Row label="Frame blending">
@@ -719,12 +720,12 @@ function CurveSpeed({ clip }: { clip: VideoClip | AudioClip }) {
   return (
     <>
       <div className="anim-grid">
-        <button className={`anim-tile${!curve ? " on" : ""}`} onClick={() => curve && edit("Remove speed curve", (p) => ops.setSpeedCurve(p, clip.id, null))}>
+        <button className={`anim-tile${!curve ? " on" : ""}`} onClick={() => curve && edit("Remove speed curve", (p) => retimeWithSound(p, clip.id, (q) => ops.setSpeedCurve(q, clip.id, null)))}>
           <span className="anim-demo none" />
           <span>None</span>
         </button>
         {Object.entries(PRESETS).map(([k, d]) => (
-          <button key={k} className={`anim-tile${curve?.preset === k ? " on" : ""}`} onClick={() => curve?.preset !== k && edit(`Speed curve: ${d.label}`, (p) => ops.setSpeedCurve(p, clip.id, d.points, k))}>
+          <button key={k} className={`anim-tile${curve?.preset === k ? " on" : ""}`} onClick={() => curve?.preset !== k && edit(`Speed curve: ${d.label}`, (p) => retimeWithSound(p, clip.id, (q) => ops.setSpeedCurve(q, clip.id, d.points, k)))}>
             <CurvePreview points={d.points} />
             <span>{d.label}</span>
           </button>
@@ -748,10 +749,10 @@ function StandardSpeed({ clip }: { clip: ops.TimedClip }) {
   const [dur, setDur] = useState<string | null>(null);
   // CapCut's Speed > Duration: type a length and the speed follows, the
   // same source filling it (Rate stretch by the numbers).
-  const fit = (seconds: number) => edit(`Duration ${seconds}s`, (p) => stretchClip(p, clip.id, "end", clip.start + Math.max(1, secondsToFrames(seconds, fps))));
+  const fit = (seconds: number) => edit(`Duration ${seconds}s`, (p) => retimeWithSound(p, clip.id, (q) => stretchClip(q, clip.id, "end", clip.start + Math.max(1, secondsToFrames(seconds, fps)))));
   const apply = (speed: number) => {
     const s = Math.min(SPEED_MAX, Math.max(SPEED_MIN, +speed.toFixed(2)));
-    edit(`Speed ${s}x`, (p) => ops.setSpeed(p, clip.id, s));
+    edit(`Speed ${s}x`, (p) => retimeWithSound(p, clip.id, (q) => ops.setSpeed(q, clip.id, s)));
   };
   // What was typed applies on Enter, on leaving the field, and when the
   // field goes away unblurred (another clip selected); junk changes nothing.
@@ -781,7 +782,7 @@ function StandardSpeed({ clip }: { clip: ops.TimedClip }) {
           {...rangeGesture(() => `Speed ${(ops.findClip(store.get().project, clip.id)?.clip as ops.TimedClip | undefined)?.speed ?? clip.speed}x`)}
           onChange={(e) => {
             const s = +fromLog(Number(e.target.value)).toFixed(2);
-            store.previewGesture((p) => ops.settle(p, ops.setSpeed(p, clip.id, s), { magnet: store.get().magnet, linkage: store.get().linkage }), `Speed ${s}x`);
+            store.previewGesture((p) => ops.settle(p, retimeWithSound(p, clip.id, (q) => ops.setSpeed(q, clip.id, s)), { magnet: store.get().magnet, linkage: store.get().linkage }), `Speed ${s}x`);
           }}
           aria-label="Speed"
         />

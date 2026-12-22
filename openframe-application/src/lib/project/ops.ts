@@ -131,20 +131,24 @@ export function sourceRange(c: TimedClip, fps: Rational): [number, number] {
   return c.reverse ? [c.in - span, c.in] : [c.in, c.in + span];
 }
 
-/** How many frames the clip's end could still grow before running out of
- * source. Stills, text and freezes are unlimited. A sound reaches the frame
+/** The longest the clip can be, from its `in` to where its source runs
+ * out. Stills, text and freezes are unlimited. A sound reaches the frame
  * its last sample plays in, so its tail is never cut (ADR-113); a picture
- * only the frames it fills. */
-export function roomRight(p: Project, c: Clip): number {
+ * only the frames it fills (`partial`: the one its last frame starts in
+ * too). */
+export function sourceFrames(p: Project, c: Clip, partial = c.type === "audio"): number {
   if (!isTimed(c) || c.freeze) return Infinity;
   // Reading forward, the end eats into what is after `in`; reversed, into
   // what is before it.
   const avail = c.reverse ? c.in : sourceSeconds(p, c) - c.in;
   if (avail === Infinity) return Infinity;
   const frames = framesForSource(c, avail, p.fps);
-  const total = c.type === "audio" ? Math.ceil(frames - 1e-6) : Math.floor(frames + 1e-6);
-  return Math.max(0, total - c.duration);
+  return partial ? Math.ceil(frames - 1e-6) : Math.floor(frames + 1e-6);
 }
+
+/** How many frames the clip's end could still grow before running out of
+ * source. */
+export const roomRight = (p: Project, c: Clip): number => Math.max(0, sourceFrames(p, c) - c.duration);
 
 /** How many frames the clip's start could move left before the source runs
  * out (source frame 0, or the source's end for a reversed clip). */
@@ -198,7 +202,8 @@ const shiftPoints = (pts: SpeedPoint[], by: number) => pts.map((x) => ({ ...x, f
 function moveLeftEdge(c: Clip, d: number, fps: Rational): Clip {
   let out = { ...c, start: c.start + d, duration: c.duration - d } as Clip;
   if (isTimed(c) && !c.freeze) {
-    out = { ...out, in: c.in + dir(c) * sourceOffset(c, d, fps) } as Clip;
+    // Pulled back to the file's first frame, rounding left it a hair before 0.
+    out = { ...out, in: Math.max(0, c.in + dir(c) * sourceOffset(c, d, fps)) } as Clip;
     if (c.speedCurve) out = { ...out, speedCurve: { ...c.speedCurve, points: shiftPoints(c.speedCurve.points, -d) } } as Clip;
   }
   if (c.type === "image") out = { ...out, imageIn: (c.imageIn ?? 0) + framesToSeconds(d, fps) } as Clip;
@@ -301,15 +306,17 @@ function clearRange(clips: Clip[], from: number, to: number, fps: Rational): Cli
       const [l, rest] = splitParts(c, from, fps);
       const [, r] = splitParts(rest, to, fps);
       out.push(l, r);
-    } else if (c.start < from) out.push({ ...c, duration: from - c.start } as Clip);
-    else out.push(moveLeftEdge(c, to - c.start, fps));
+    } else if (c.start < from) {
+      // The cut it joined at its end is gone, and the join with it.
+      out.push(omit({ ...c, duration: from - c.start } as Clip, ["transitionOut", "crossfade", "crossfadeCurve"]));
+    } else out.push(moveLeftEdge(c, to - c.start, fps));
   }
   return out;
 }
 
 /** Premiere's Lift (gap stays) and Extract (ripple): take the timeline
  * range [from, to) out of every unlocked track, cutting clips that cross
- * its edges. A clip cut short at `from` loses its transition, whose
+ * its edges. A clip that ends at `from` loses its transition, whose
  * partner is gone. */
 export function liftRange(p: Project, from: number, to: number, ripple: boolean): Project {
   if (to <= from) return p;
@@ -695,12 +702,16 @@ export function slideClip(p: Project, clipId: Id, deltaFrames: number): Project 
 // ---- speed, freeze, detach -------------------------------------------------
 
 /** Give a clip a new length (and the fields that go with it), rippling the
- * later clips on its track by the difference. */
+ * later clips on its track by the difference. Every frame of it starts
+ * inside the file: a clip slowed back down grew by what its shortest
+ * length, one frame, had rounded up (ADR-152). */
 function retime(p: Project, clipId: Id, fn: (c: TimedClip) => TimedClip): Project {
   const loc = findClip(p, clipId);
   if (!loc || !isTimed(loc.clip)) return p;
   const c = loc.clip;
-  const next = fn(c);
+  const to = fn(c);
+  if (to === c) return p;
+  const next = { ...to, duration: Math.min(to.duration, Math.max(1, sourceFrames(p, to, true))) };
   const d = next.duration - c.duration;
   return withTrack(p, loc.track.id, (t) =>
     setClips(
@@ -760,7 +771,7 @@ export function setReverse(p: Project, clipId: Id, reverse: boolean): Project {
   if (!loc || !isTimed(loc.clip) || loc.clip.type === "compound" || loc.clip.freeze || !!loc.clip.reverse === reverse) return p;
   const c = loc.clip;
   const [lo, hi] = sourceRange(c, p.fps);
-  return updateClip(p, clipId, () => (reverse ? { ...c, reverse: true, in: hi } : { ...omit(c, ["reverse"]), in: lo }));
+  return updateClip(p, clipId, () => (reverse ? { ...c, reverse: true, in: hi } : { ...omit(c, ["reverse"]), in: Math.max(0, lo) }));
 }
 
 /** CapCut's "Change pitch" toggle: off keeps the pitch at any speed. */
@@ -784,11 +795,12 @@ export function freezeFrame(p: Project, clipId: Id, at: number, frames: number, 
   }
   const c = loc.clip;
   const freeze: VideoClip = {
-    ...omit(c, ["transitionOut", "animIn", "animOut", "keyframes", "speedCurve", "reverse"]),
+    // Muted, so its inserts would do nothing but share their ids.
+    ...omit(c, ["transitionOut", "animIn", "animOut", "keyframes", "speedCurve", "reverse", "inserts"]),
     id: uid("c"),
     start: at,
     duration: frames,
-    in: sourceTimeAt(c, at, p.fps),
+    in: Math.max(0, sourceTimeAt(c, at, p.fps)),
     freeze: true,
     muted: true,
   };
@@ -802,6 +814,9 @@ export function freezeFrame(p: Project, clipId: Id, at: number, frames: number, 
   return tail ? deleteClips(q, [tail.id], true) : q;
 }
 
+/** Keyframe paths that shape a clip's sound. */
+const SOUND_KEYS = /^(volume|pan|eq|lowpass|highpass|echo|reverb)(\.|$)/;
+
 /** Move a video clip's sound onto an audio track (CapCut's Extract audio),
  * so J/L cuts and separate audio edits become possible. The picture and
  * its sound are linked as a group (Premiere's linked clips): they select,
@@ -811,6 +826,7 @@ export function detachAudio(p: Project, clipId: Id): Project {
   const loc = findClip(p, clipId);
   if (!loc || loc.clip.type !== "video" || loc.clip.muted) return p;
   const v = loc.clip;
+  const keys = Object.entries(v.keyframes ?? {}).filter(([path]) => SOUND_KEYS.test(path));
   const audio: AudioClip = {
     id: uid("c"),
     type: "audio",
@@ -830,10 +846,11 @@ export function detachAudio(p: Project, clipId: Id): Project {
     ...Object.fromEntries((["pitch", "fadeInCurve", "fadeOutCurve", "voice", "saturation", "ringMod", "mono", "eq", "compressor", "fill", "highpass", "lowpass", "echo", "reverb", "tapeStop"] as const).filter((key) => v[key] !== undefined).map((key) => [key, structuredClone(v[key])])),
     muted: false,
     ...(v.inserts ? { inserts: v.inserts.map(i => ({ ...structuredClone(i), id: uid("insert") })) } : {}),
+    ...(keys.length ? { keyframes: structuredClone(Object.fromEntries(keys)) } : {}),
     group: v.group ?? uid("g"),
   };
   let q = updateClip(p, clipId, (c) => ({ ...c, muted: true, group: audio.group }) as Clip);
-  let track = q.tracks.find((t) => t.kind === "audio" && rangeFree(t, audio.start, audio.duration));
+  let track = q.tracks.find((t) => t.kind === "audio" && !t.locked && rangeFree(t, audio.start, audio.duration));
   if (!track) {
     track = createTrack("audio", "Audio");
     q = { ...q, tracks: [...q.tracks, track] };
@@ -925,12 +942,13 @@ export function toggleKeyframe(p: Project, clipId: Id, path: string, f: number, 
 }
 
 /** Attach a transition to the cut after `clipId`. Only adjacent clips can
- * share one; its length is capped by the shorter clip. */
+ * share one, and only pictures: an adjustment layer has none to mix. Its
+ * length is capped by the shorter clip. */
 export function setTransition(p: Project, clipId: Id, tr: Transition | null): Project {
   const loc = findClip(p, clipId);
   if (!loc) return p;
   const next = loc.track.clips[loc.clipIndex + 1];
-  if (tr && (!next || next.start !== clipEnd(loc.clip))) return p;
+  if (tr && (!next || next.start !== clipEnd(loc.clip) || loc.clip.type === "adjustment" || next.type === "adjustment")) return p;
   return updateClip(p, clipId, (c) => {
     if (!tr) return omit(c, ["transitionOut"]);
     const max = Math.min(c.duration, next!.duration);
@@ -1246,8 +1264,14 @@ export function setFps(p: Project, fps: Rational): Project {
   const r = (fps.num / fps.den) / (p.fps.num / p.fps.den);
   if (r === 1) return { ...p, fps };
   const f = (n: number) => Math.round(n * r);
-  const keys = (k: Clip["keyframes"]) =>
-    k ? Object.fromEntries(Object.entries(k).map(([path, list]) => [path, list.map((x) => ({ ...x, f: f(x.f) }))])) : k;
+  // Two keys a lower rate puts on one frame: the last stands there, and the
+  // first keeps the frame before when it is free, so a step stays a step.
+  const rescaled = <K extends { f: number }>(list: K[]): K[] => {
+    const at = list.map((x) => f(x.f));
+    const taken = new Set(at);
+    return list.flatMap((x, i) => (at[i] !== at[i + 1] ? [{ ...x, f: at[i] }] : at[i] !== at[i - 1] && !taken.has(at[i] - 1) ? [{ ...x, f: at[i] - 1 }] : []));
+  };
+  const keys = (k: Clip["keyframes"]) => (k ? Object.fromEntries(Object.entries(k).map(([path, list]) => [path, rescaled(list)])) : k);
   const anim = <T extends { duration: number } | undefined>(a: T): T => (a ? { ...a, duration: Math.max(1, f(a.duration)) } : a);
   const scale = (tracks: Track[]) => tracks.map((t) => {
     let prevEnd = 0;
@@ -1259,12 +1283,13 @@ export function setFps(p: Project, fps: Rational): Project {
       if (isTimed(c) && c.speedCurve) out.speedCurve = { ...c.speedCurve, points: c.speedCurve.points.map((x) => ({ ...x, f: x.f * r })) };
       for (const k of ["fadeIn", "fadeOut"]) if (typeof out[k] === "number") out[k] = f(out[k] as number);
       if (Array.isArray(out.wordTimes)) out.wordTimes = (out.wordTimes as number[]).map(f);
+      if ("anchor" in c && c.anchor) out.anchor = { ...c.anchor, keys: rescaled(c.anchor.keys) };
       for (const k of ["animIn", "animOut", "animLoop", "transitionOut"]) if (out[k]) out[k] = anim(out[k] as { duration: number });
       return out as unknown as Clip;
     });
     return { ...t, clips };
   });
-  const marks = (list: Marker[]) => list.map((m) => ({ ...m, frame: f(m.frame) }));
+  const marks = (list: Marker[]) => list.map((m) => ({ ...m, frame: f(m.frame), ...(m.duration ? { duration: Math.max(1, f(m.duration)) } : {}) }));
   // Nested timelines share the project's rate (ADR-037), so they rescale too.
   const compounds = p.compounds?.map((k) => ({ ...k, tracks: scale(k.tracks), markers: marks(k.markers) }));
   return { ...p, fps, tracks: scale(p.tracks), markers: marks(p.markers), ...(compounds ? { compounds } : {}) };

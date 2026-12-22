@@ -5,8 +5,8 @@
 // own, written back after each edit. Pure ops, like ops.ts.
 
 import { frameAt, type Rational } from "../time";
-import { createCompoundClip, createTrack, uid } from "./defaults";
-import { addClip, clipEnd, deleteClips, findClip, findCompound, pruneEmptyTracks, rangeFree, setFps, sourceTimeAt, splitParts, timelineEnd } from "./ops";
+import { createCompoundClip, uid } from "./defaults";
+import { addClip, clipEnd, deleteClips, findClip, findCompound, isTimed, pruneEmptyTracks, rangeFree, setFps, sourceTimeAt, splitParts, timelineEnd, updateTrack } from "./ops";
 import type { Clip, Compound, CompoundClip, Id, Marker, Project, Track } from "./types";
 
 /** The inner timeline frame a compound clip shows at timeline frame `f`.
@@ -58,6 +58,11 @@ function withCompounds(p: Project, list: Compound[]): Project {
 
 const label = (c: Clip) => c.name ?? (c.type === "text" ? `"${c.text}"` : `a ${c.type} clip`);
 
+const sounds = (c: Clip) => isTimed(c) && !c.muted && !c.disabled && !c.freeze;
+
+/** Is a track heard: not muted, not all the way down, and soloed when any is? */
+const heard = (p: Project, t: Track) => !t.muted && t.volume > 0 && (!!t.solo || !p.tracks.some((x) => x.solo));
+
 /** Why these clips cannot become a compound clip, or null when they can. */
 export function compoundProblem(p: Project, ids: Id[]): string | null {
   const locs = ids.map((id) => findClip(p, id)).filter((l) => !!l);
@@ -71,6 +76,13 @@ export function compoundProblem(p: Project, ids: Id[]): string | null {
   const sel = new Set(ids);
   const blocker = dest.clips.find((c) => !sel.has(c.id) && c.start < end && clipEnd(c) > start);
   if (blocker) return `${label(blocker)} is in the way on ${dest.name}: a compound clip takes the whole span of the clips in it. Select it too, or move it.`;
+  // The compound clip is heard as its one track is, whatever tracks its
+  // sounds came from.
+  const lost = !heard(p, { ...dest, solo: true }) && locs.find((l) => sounds(l.clip) && heard(p, l.track));
+  if (lost) return `The compound clip goes on ${dest.name}, which is ${dest.muted ? "muted" : "turned all the way down"}: ${label(lost.clip)} on ${lost.track.name} would fall silent. ${dest.muted ? "Unmute" : "Turn up"} ${dest.name} first.`;
+  const solo = !dest.solo && locs.find((l) => l.track.solo);
+  const other = solo && dest.clips.find((c) => !sel.has(c.id) && sounds(c));
+  if (other) return `${solo.track.name} is soloed and ${dest.name}, where the compound clip goes, is not: soloing it would bring back ${label(other)}. Turn off solo first.`;
   return null;
 }
 
@@ -80,6 +92,9 @@ export function compoundProblem(p: Project, ids: Id[]): string | null {
  * keep their ids, tracks (one inner track per track they came from, in the
  * same order), timing relative to each other, effects, keyframes and
  * transitions between them; a transition to a clip left outside is dropped.
+ * What is heard stays what was heard: the compound clip's track goes on
+ * muting, soloing and leveling it, so the copy of that track inside does not
+ * do so again, and it is soloed when a track that went inside was.
  * Returns the project unchanged (and clipId null) when compoundProblem
  * names a reason.
  */
@@ -104,8 +119,9 @@ export function createCompound(p: Project, ids: Id[], name?: string): { project:
         if (inner.group && split.has(inner.group)) delete inner.group;
         return [inner];
       });
-      const { main: _m, ...base } = t;
-      return { ...base, id: uid("t"), locked: false, clips, ...(t.inserts ? { inserts: t.inserts.map(i => ({ ...structuredClone(i), id: uid("insert") })) } : {}), ...(t.main ? { main: true } : {}) };
+      const { main: _m, pan, ...base } = t;
+      const level = t === dest ? { volume: 1, muted: false, hidden: false } : { volume: dest.volume > 0 ? t.volume / dest.volume : t.volume, ...(pan ? { pan } : {}) };
+      return { ...base, ...level, id: uid("t"), locked: false, clips, ...(t.inserts ? { inserts: t.inserts.map(i => ({ ...structuredClone(i), id: uid("insert") })) } : {}), ...(t.main ? { main: true } : {}) };
     });
   // One main video track, as every timeline has: the one that came from
   // the main track, else the bottom video track (normalizeProject's rule).
@@ -117,11 +133,24 @@ export function createCompound(p: Project, ids: Id[], name?: string): { project:
   const clip = createCompoundClip(compound.id, start, end - start);
   let q = deleteClips(p, ids);
   q = addClip(q, dest.id, clip, "overwrite");
+  if (!dest.solo && picked.some((x) => x.t.solo)) q = updateTrack(q, dest.id, { solo: true });
   q = pruneEmptyTracks({ ...q, compounds: [...(q.compounds ?? []), compound] });
   return { project: q, clipId: clip.id };
 }
 
 // ---- copy ------------------------------------------------------------------------
+
+const freshInserts = <T extends { inserts?: Track["inserts"] }>(o: T) => (o.inserts ? { inserts: o.inserts.map((i) => ({ ...structuredClone(i), id: uid("insert") })) } : {});
+
+/** A clip under its new id, its references to other clips (a track matte,
+ * what it is pinned to) under theirs, and its inserts its own. */
+function renamed(c: Clip, ids: Map<Id, Id>): Clip {
+  const to = (id: Id) => ids.get(id) ?? id;
+  const out = { ...c, id: to(c.id), ...("inserts" in c ? freshInserts(c) : {}) } as Clip;
+  if ("trackMatte" in out && out.trackMatte?.clipId) out.trackMatte = { ...out.trackMatte, clipId: to(out.trackMatte.clipId) };
+  if ("anchor" in out && out.anchor) out.anchor = { ...out.anchor, clipId: to(out.anchor.clipId) };
+  return out;
+}
 
 /**
  * An independent copy of compound `id` (Premiere's Make Subsequence of a
@@ -129,7 +158,7 @@ export function createCompound(p: Project, ids: Id[], name?: string): { project:
  * tracks and clips under fresh ids, so a styled precomp (a floating
  * window: footage, mask, border, shadow) is a template, and the copy can
  * take other footage (replace_clip inside edit_compound) without touching
- * the original. Track mattes and groups inside follow the new ids. A
+ * the original. Track mattes, pins and groups inside follow the new ids. A
  * compound played inside it is copied too, and so on down, so a window
  * nested in a labeled card is the copy's own as well: a unique copy shares
  * nothing with the original (shared, editing the copy's window changed
@@ -151,15 +180,13 @@ export function copyCompound(p: Project, id: Id): { project: Project; compoundId
   const tracks = k.tracks.map((t) => ({
     ...t,
     id: uid("t"),
-    ...(t.inserts ? { inserts: t.inserts.map(i => ({ ...structuredClone(i), id: uid("insert") })) } : {}),
+    ...freshInserts(t),
     clips: t.clips.map((c) => {
-      const out = { ...c, id: ids.get(c.id)! } as Clip;
-      if ("inserts" in out && out.inserts) out.inserts = out.inserts.map(i => ({ ...structuredClone(i), id: uid("insert") }));
+      const out = renamed(c, ids);
       if (c.group) {
         if (!groups.has(c.group)) groups.set(c.group, uid("g"));
         out.group = groups.get(c.group);
       }
-      if ("trackMatte" in out && out.trackMatte?.clipId) out.trackMatte = { ...out.trackMatte, clipId: ids.get(out.trackMatte.clipId) ?? out.trackMatte.clipId };
       if (out.type === "compound") out.compoundId = nested.get(out.compoundId) ?? out.compoundId;
       return out;
     }),
@@ -200,7 +227,8 @@ const fitsMain = (t: Track, clips: Clip[], from: number, to: number) => {
  * visible stays at the same frames, parts hidden by the compound clip's
  * trims are trimmed off, the bottom inner track lands on the compound
  * clip's track and the others above it (audio on audio tracks), each on a
- * new track where the old one has no room. The compound clip's own effects,
+ * new track where the old one has no room or is heard another way (its
+ * mute, solo, volume, pan or inserts). The compound clip's own effects,
  * transform and volume go with it, as in Resolve. The compound itself stays
  * in the project while anything still plays it (pruneCompounds, which the
  * store runs on the whole document).
@@ -225,16 +253,40 @@ export function breakCompound(p: Project, clipId: Id): Project {
       if (clipEnd(c) > we) c = splitParts(c, we, p.fps)[0];
       return [c];
     });
-  const fits = (t: Track, clips: Clip[]) =>
+  const room = (t: Track, clips: Clip[]) =>
     !t.locked && clips.every((c) => rangeFree(t, c.start, c.duration)) && (!t.main || fitsMain(t, clips, ws, we));
+  /** How an inner track's clips were shown and heard: through its own
+   * settings, then the compound clip's track's. */
+  const home = loc.track, soloed = inner.tracks.some((t) => t.solo);
+  const through = (t: Track) => ({
+    hidden: t.hidden || home.hidden,
+    muted: t.muted || home.muted || (soloed && !t.solo && !home.solo),
+    solo: !!home.solo && (!soloed || !!t.solo),
+    volume: +(t.volume * home.volume).toFixed(6),
+    pan: Math.max(-1, Math.min(1, (t.pan ?? 0) + (home.pan ?? 0))),
+  });
+  const fits = (t: Track, clips: Clip[], from: Track) => {
+    const as = through(from);
+    const alike = !clips.some(isTimed) || (t.muted === as.muted && !!t.solo === as.solo && t.volume === as.volume && (t.pan ?? 0) === as.pan && !t.inserts?.length && !from.inserts?.length);
+    return room(t, clips) && t.hidden === as.hidden && alike;
+  };
+  const freshTrack = (from: Track): Track => {
+    const { main: _m, solo: _s, pan: _p, ...base } = from, { solo, pan, ...as } = through(from);
+    return { ...base, ...as, ...(solo ? { solo } : {}), ...(pan ? { pan } : {}), ...freshInserts(from), id: uid("t"), locked: false, clips: [] };
+  };
   // Groups too: a second copy broken apart gets groups of its own.
   const taken = new Set(q.tracks.flatMap((t) => t.clips.flatMap((c) => (c.group ? [c.group] : []))));
   const regroup = new Map<Id, Id>();
+  // Ids stay when they are free (a compound played once), so a
+  // create-then-break round trip keeps every reference working. While the
+  // compound still plays elsewhere its clips keep them: two clips with one
+  // id made every edit of one change the other (ADR-152).
+  const elsewhere = [...q.tracks, ...(p.compounds ?? []).flatMap((k) => k.tracks)].some((t) => t.clips.some((c) => c.type === "compound" && c.compoundId === K.compoundId && c.id !== clipId));
+  const shown = inner.tracks.flatMap((t) => t.clips);
+  const ids = new Map(elsewhere || shown.some((c) => findClip(q, c.id)) ? shown.map((c) => [c.id, uid("c")] as const) : []);
   const place = (trackId: Id, clips: Clip[]) => {
     for (const c of clips) {
-      // Ids stay when they are free here (a compound played once), so a
-      // create-then-break round trip keeps every reference working.
-      let clip = findClip(q, c.id) ? ({ ...c, id: uid("c") } as Clip) : c;
+      let clip = ids.size ? renamed(c, ids) : c;
       if (clip.group && taken.has(clip.group)) {
         if (!regroup.has(clip.group)) regroup.set(clip.group, uid("g"));
         clip = { ...clip, group: regroup.get(clip.group) };
@@ -251,12 +303,11 @@ export function breakCompound(p: Project, clipId: Id): Project {
     const clips = window(t);
     if (!clips.length) continue;
     const want = first ? at : at - 1;
+    // Left empty, the compound clip's own track takes the inner one's settings.
+    if (first && !q.tracks[at].clips.length && room(q.tracks[at], clips)) q = updateTrack(q, home.id, through(t));
     const cand = q.tracks[want];
-    if (cand && cand.kind === "video" && fits(cand, clips)) at = want;
-    else {
-      const fresh = { ...createTrack("video", t.name), muted: t.muted, hidden: t.hidden, volume: t.volume };
-      q = { ...q, tracks: [...q.tracks.slice(0, at), fresh, ...q.tracks.slice(at)] };
-    }
+    if (cand && cand.kind === "video" && fits(cand, clips, t)) at = want;
+    else q = { ...q, tracks: [...q.tracks.slice(0, at), freshTrack(t), ...q.tracks.slice(at)] };
     place(q.tracks[at].id, clips);
     first = false;
   }
@@ -265,9 +316,9 @@ export function breakCompound(p: Project, clipId: Id): Project {
     if (t.kind !== "audio") continue;
     const clips = window(t);
     if (!clips.length) continue;
-    let dest = q.tracks.find((x) => x.kind === "audio" && fits(x, clips));
+    let dest = q.tracks.find((x) => x.kind === "audio" && fits(x, clips, t));
     if (!dest) {
-      dest = { ...createTrack("audio", t.name), muted: t.muted, volume: t.volume, ...(t.role ? { role: t.role } : {}) };
+      dest = freshTrack(t);
       q = { ...q, tracks: [...q.tracks, dest] };
     }
     place(dest.id, clips);

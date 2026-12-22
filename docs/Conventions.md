@@ -60,3 +60,6 @@ choice. Docs land in the same commit as the code they describe.
 - The engine and UI: driven for real — the web build through Playwright, the
   desktop app over WebView2's debug port ([[Driving the app]]).
 - When a test matters, prove it bites: break the code, watch it fail, revert.
+- `src/lib/commands.fuzz.test.ts` runs random commands and checks the
+  document after each. After changing commands or ops, run it wider:
+  `SEEDS=100 STEPS=150 FROM=1000` (set in the environment, about a minute).

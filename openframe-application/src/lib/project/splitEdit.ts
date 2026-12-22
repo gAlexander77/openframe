@@ -5,8 +5,10 @@
 // sync and nothing else moves.
 
 import { createTrack } from "./defaults";
-import { clipEnd, detachAudio, findClip, getAsset, moveClip, rollBounds, rollEdit, sourceTimeAt, type TrimStop } from "./ops";
+import { samePlay } from "./cut";
+import { clipEnd, detachAudio, findClip, getAsset, moveClip, rollBounds, rollEdit, shiftKeys, sourceFrames, sourceTimeAt, type TrimStop } from "./ops";
 import { MUSIC_CROSSFADE, MusicCutError, setCrossfade } from "../musicCut";
+import { framesToSeconds } from "../time";
 import type { AudioClip, Clip, Id, Project, VideoClip } from "./types";
 
 export interface SplitEdit {
@@ -28,6 +30,52 @@ export function soundMate(p: Project, v: VideoClip): AudioClip | undefined {
   const overlap = (a: Clip) => Math.min(clipEnd(a), clipEnd(v)) - Math.max(a.start, v.start);
   const mates = p.tracks.flatMap((t) => t.clips).filter((c): c is AudioClip => c.type === "audio" && !!v.group && c.group === v.group && c.assetId === v.assetId && inSync(c));
   return mates.sort((a, b) => overlap(b) - overlap(a))[0];
+}
+
+/**
+ * Change a clip's speed, curve or direction (`retime`, an op on one clip),
+ * and a picture's detached sound with it: alone, the picture ran away from
+ * its own sound (ADR-152). A sound cut where the picture is takes the same
+ * change; at a constant speed a J or L cut's keeps its lead and its tail.
+ * Later sounds on its track move as the later pictures do (`ripple` false:
+ * they do not, as when a rate stretch drags one edge). A sound on a locked
+ * track stays, and lostSync tells of it.
+ * shortcut: a J or L cut under a speed curve or a reverse is left as it is
+ * (lostSync tells); it needs the curve carried past the picture's edges.
+ */
+export function retimeWithSound(p: Project, clipId: Id, retime: (q: Project) => Project, ripple = true): Project {
+  const v = findClip(p, clipId)?.clip;
+  const q = retime(p);
+  if (q === p || v?.type !== "video" || !v.muted) return q;
+  const mate = soundMate(p, v);
+  const now = findClip(q, clipId)?.clip;
+  if (!mate || now?.type !== "video") return q;
+  const { track, clipIndex: i } = findClip(p, mate.id)!;
+  if (track.locked) return q;
+  const by = ripple ? now.duration - v.duration : 0;
+  const prev = i ? clipEnd(track.clips[i - 1]) : 0, next: Clip | undefined = track.clips[i + 1];
+  const room = next ? next.start + by : Infinity;
+  const { speedCurve: _curve, reverse: _reverse, ...plain } = mate;
+  let moved: AudioClip;
+  if (samePlay(v, mate)) {
+    moved = { ...plain, start: now.start, duration: Math.min(now.duration, room - now.start), in: now.in, speed: now.speed, ...(now.speedCurve ? { speedCurve: now.speedCurve } : {}), ...(now.reverse ? { reverse: true } : {}) };
+  } else {
+    if ([v, mate, now].some((c) => c.speedCurve || c.reverse || c.freeze)) return q;
+    // Where the sound meets its neighbors it goes on meeting them;
+    // elsewhere its lead and its length scale with the speed.
+    const scaled = (frames: number) => Math.round((frames * v.speed) / now.speed);
+    const reads = (start: number) => now.in + framesToSeconds(start - now.start, p.fps) * now.speed;
+    const lead = now.start + scaled(mate.start - v.start);
+    let start = i && mate.start === prev ? prev : Math.max(prev, lead);
+    while (reads(start) < -1e-9) start++;
+    const end = next && next.start === clipEnd(mate) ? room : Math.min(room, lead + scaled(mate.duration));
+    moved = { ...plain, start, in: Math.max(0, reads(start)), speed: now.speed, ...(mate.keyframes ? { keyframes: shiftKeys(mate.keyframes, lead - start) } : {}) };
+    moved.duration = Math.min(end - start, sourceFrames(p, moved));
+  }
+  // No room left for it (a long J cut under a much shorter picture).
+  if (moved.start < prev || moved.duration < 1) return q;
+  const clips = track.clips.map((c, n) => (n === i ? moved : n > i && by ? { ...c, start: c.start + by } : c));
+  return { ...q, tracks: q.tracks.map((t) => (t.id === track.id ? { ...t, clips } : t)) };
 }
 
 /** The audio clip that plays a video clip's sound: one an earlier detach

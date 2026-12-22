@@ -6,6 +6,11 @@ through the app; agents and pipelines can write it directly or build it
 with commands. The TypeScript source of truth is `src/lib/project/types.ts`;
 `normalizeProject` (`src/lib/project/defaults.ts`) is the gate every file
 passes through, filling defaults and rejecting what cannot be repaired.
+It repairs a frame rate of 0 (the default rate), a clip id used twice (the
+later clip gets a new one, and what names it follows), and numbers nothing
+can draw or play: opacity and crop edges stay within 0..1, pan within
+-1..1, volume and fades at 0 or more
+([[ADR-152 One check guards locked tracks, and set_param writes only what reopens]]).
 
 ## Units
 

@@ -841,6 +841,10 @@ every copy of that compound clip. **Break apart** (Alt+Shift+G) puts the
 clips back where they were. Undo works the same inside and out, and saving
 or exporting always takes the whole project.
 
+What you hear stays the same going in and coming out. The compound clip sits
+on the lowest video track of the clips you chose; if that track is muted and
+the others are not, unmute it first.
+
 ## Preview sources
 
 Choose **Preview** under a media card to open its source. Play, scrub or step
@@ -1021,7 +1025,10 @@ video thumbnails or clip names, and choose small, medium or large tracks.
 These choices stay with your profile and do not change exports. Medium
 retains individual heights set in track menus. On taller tracks (audio,
 video and the main track) the name has a line of its own above the lock,
-eye and sound buttons; point at a header to read a long name in full.
+eye and sound buttons; point at a header to read a long name in full. A
+tool that would change a locked track's clips does nothing and says which
+track to unlock. The inspector can still change a clip you selected before
+locking its track.
 Right-click a track header and choose a **Track color** swatch to tint its
 clips. A clip with its own label color keeps that color instead. **No
 track color** removes the tint.

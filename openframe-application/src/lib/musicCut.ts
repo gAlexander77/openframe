@@ -8,7 +8,7 @@
 // of two audio clips.
 
 import { cutRanges } from "./project/cut";
-import { clipEnd, findClip, splitClip, updateClip } from "./project/ops";
+import { clipEnd, findClip, sourceFrames, splitClip, updateClip } from "./project/ops";
 import type { AudioClip, Clip, Id, Project } from "./project/types";
 import { framesToSeconds } from "./time";
 
@@ -160,11 +160,14 @@ export function repeatMusic(p: Project, o: MusicCut & { times: number }): { proj
     const split = piece.start + Math.round((stopAt - piece.in) * rate);
     const inB = Math.max(0, stopAt - len);
     const pieceOut = piece.in + framesToSeconds(piece.duration, p.fps);
-    const end = split + Math.round((pieceOut - inB) * rate);
+    const end = split + Math.min(Math.round((pieceOut - inB) * rate), sourceFrames(p, { ...piece, in: inB }));
     const grow = end - clipEnd(piece);
     // Everything after it on its track moves later by what it grows.
     const track = q.tracks.find((t) => t.id === trackId)!;
     for (const x of [...track.clips].filter((x) => x.start >= clipEnd(piece) && x.id !== piece.id).sort((a, b) => b.start - a.start)) q = updateClip(q, x.id, (y) => ({ ...y, start: y.start + grow }) as Clip);
+    // Repeated up to the clip's very end there is no later part to split
+    // off: a frame of one is made first.
+    if (split >= clipEnd(piece)) q = updateClip(q, piece.id, (y) => ({ ...y, duration: split - y.start + 1 }) as Clip);
     q = splitClip(q, piece.id, split);
     const next = q.tracks.find((t) => t.id === trackId)!.clips.find((x) => x.start === split && x.type === "audio" && x.assetId === c.assetId) as AudioClip;
     q = updateClip(q, next.id, (y) => ({ ...y, in: +inB.toFixed(6), duration: end - split }) as Clip);

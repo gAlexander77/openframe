@@ -7,6 +7,7 @@
 import { useRef, useState } from "react";
 import { Plus, RotateCcw, Trash2 } from "../../icons";
 import * as ops from "../../lib/project/ops";
+import { retimeWithSound } from "../../lib/project/splitEdit";
 import type { AudioClip, Project, VideoClip } from "../../lib/project/types";
 import { CURVE_MAX, CURVE_MIN, PRESETS, clampSpeed, normalizeWindow, speedAt, toFrames, type NormPoint } from "../../lib/speed";
 import { edit, settleOptions } from "../../state/actions";
@@ -51,7 +52,7 @@ export function SpeedGraph({ clip }: { clip: Timed }) {
   const last = pts.length - 1;
   const selected = sel !== null && sel <= last ? sel : null;
   const preset = curve.preset;
-  const apply = (p: Project, next: NormPoint[]) => ops.setSpeedCurve(p, clip.id, next, preset);
+  const apply = (p: Project, next: NormPoint[]) => retimeWithSound(p, clip.id, (q) => ops.setSpeedCurve(q, clip.id, next, preset));
 
   const local = (e: React.PointerEvent) => {
     const r = svg.current!.getBoundingClientRect();

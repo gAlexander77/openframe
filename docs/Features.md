@@ -159,9 +159,15 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   type and length and the audio crossfade length (initially Dissolve and
   0.5 s for each); right-click a transition card to Set as default, marked
   by its Default badge. One undo removes the whole application. Gaps,
-  locked tracks and existing transitions are skipped; lengths fit each
+  locked tracks, adjustment layers and existing transitions are skipped; lengths fit each
   join. Agents use `apply_default_transitions`, with optional type,
   duration and replace overrides and an applied/skipped cut report.
+- **Locked tracks stay as they are for every command.** An edit that would
+  change a locked track's clips is refused as a whole and names the track;
+  the app says so in a notice. The inspector's own controls, which run no
+  command, do not check yet. Moving a shot still carries what is pinned
+  to it, and a new frame rate rescales everything
+  ([[ADR-152 One check guards locked tracks, and set_param writes only what reopens]]).
 - **Mute and solo track keys:** act on the tracks of selected clips,
   together in one undo step. A mixed selection turns them all on; when
   all are on, it turns them off. The Timeline menu exposes both actions.
@@ -201,6 +207,8 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   same edge with it, and any agent edit that leaves an extracted sound
   out of sync with its picture says so and names the call that lines
   them up ([[ADR-147 Story tools reuse the title, the roll and the detached sound]]).
+  A picture's speed, curve or direction changes its extracted sound the
+  same way, a J or L cut's keeping its lead at a constant speed.
 - **Punch-ins on jump cuts** (`punch_in_cuts`): where two pieces of one
   take meet with something cut out between them, every other piece is
   drawn a little larger (default 1.15) about where a framed face sits, so
@@ -785,6 +793,7 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
 - **Standard**: one rate, 0.1x to 100x, with quick picks; the clip keeps
   its source and later clips move with the new length. Or type the
   **Duration** (CapCut's) and the speed follows, the same source filling it.
+  A video's extracted sound takes the same speed.
 - **Frame blending** (Speed > Playback; `set_frame_blending`; Premiere's
   Time Interpolation): slow motion, or a source rate unlike the project's,
   mixes neighboring source frames instead of repeating them, in preview
@@ -1481,6 +1490,8 @@ A quiet recording need not leave the music nearly silent.
   `preview_media file` reads the exported Nero chapter table independently
   by range without downloading the media payload. Other containers and
   QuickTime chapter tracks are explicitly outside this inspection.
+- **Canvas fill through transitions:** a blurred or solid fill moves and
+  dissolves with its picture.
 - **Canvas and cutaways:** solid canvas fill covers the complete canvas
   behind cropped or transformed media. `add_media_clip` retains whole-source
   fitting by default and reports transparent bands; `fit: "fill"` covers

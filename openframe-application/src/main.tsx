@@ -10,8 +10,10 @@ import { restoreAgents } from "./components/AgentsSection";
 import { installTooltips } from "./components/tooltip";
 import { runHeadlessIfAsked } from "./state/headless";
 import { loadBundledFonts, loadSavedFonts } from "./state/fonts";
+import { installLockNotice } from "./state/lockNotice";
 
 installTooltips();
+installLockNotice();
 void restoreAgents();
 // Nothing is drawn before the app's own fonts are here: a canvas draws the
 // fallback face instead and says nothing (ADR-153).

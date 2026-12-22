@@ -389,7 +389,7 @@ describe("set_param sets what a clip has, and only that (ADR-108)", () => {
       if (!on.length) unset.push(path);
       for (const id of on) {
         // style.color takes 0xRRGGBB, the rest a plain number.
-        const value = path === "style.color" ? 0x336699 : path.endsWith("cutoff") ? 900 : 0.5;
+        const value = path === "style.color" ? 0x336699 : path.endsWith("cutoff") ? 900 : path === "style.size" ? 90 : 0.5;
         expect(() => runCommand(p, "set_param", { clip_ids: [id], path, value }), `${path} on ${id}`).not.toThrow();
       }
     }

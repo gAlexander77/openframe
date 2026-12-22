@@ -105,7 +105,7 @@ async (page) => {
     // An agent's crossfade is drawn too.
     await page.evaluate(async (id) => {
       const ve = window.videoEditor;
-      ve.exec("set_param", { clip_ids: [id], path: "in", value: 1 });
+      ve.exec("slip_clip", { clip_id: id, by: 1 });
     }, ids.c);
     const res = await page.evaluate(async (id) => {
       const r = await window.videoEditor.mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "set_crossfade", arguments: { clip_id: id, seconds: 0.03 } } });

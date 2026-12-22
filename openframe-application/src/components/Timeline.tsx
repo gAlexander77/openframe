@@ -13,6 +13,7 @@ import { closeAllGaps, closeGap, gapAt } from "../lib/project/gaps";
 import { stretchClip } from "../lib/project/stretch";
 import { expandGroups, syncOffsets } from "../lib/project/groups";
 import * as ops from "../lib/project/ops";
+import { retimeWithSound } from "../lib/project/splitEdit";
 import type { Clip, ClipLabel, Id, Project, Track } from "../lib/project/types";
 import { CLIP_LABELS } from "../lib/catalog";
 import { enableToggle } from "../lib/clipEnable";
@@ -528,7 +529,7 @@ export function Timeline() {
       const touching = !!nb && (g.edge === "end" ? nb.start === loc.clip.start + loc.clip.duration : nb.start + nb.duration === loc.clip.start);
       if (g.mode === "stretch") {
         // Premiere's Rate Stretch: the edge sets the length, the speed follows.
-        store.previewGesture((base) => ops.settle(base, stretchClip(base, g.id, g.edge, f), opts));
+        store.previewGesture((base) => ops.settle(base, retimeWithSound(base, g.id, (q) => stretchClip(q, g.id, g.edge, f), g.edge === "end"), opts));
         const c = ops.findClip(store.get().project, g.id)?.clip;
         if (c && "speed" in c) setReadout({ x: e.clientX, y: e.clientY, text: `Speed ${+c.speed.toFixed(2)}x  ·  Duration ${formatTimecode(c.duration, s.project.fps)}` });
         store.set({ trimPreview: { kind: "trim", id: g.id, edge: g.edge }, hoverFrame: null });

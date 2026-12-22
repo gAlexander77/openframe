@@ -86,6 +86,9 @@ function shapeNeeds(c: Clip, path: string): string | null {
   return null;
 }
 
+/** Does the renderer or the mixer read `path` on this kind of clip? */
+export const animates = (c: Clip, path: string) => patterns.some((re, i) => ROWS[i].on(c) && re.test(path));
+
 /** The paths that animate on this clip, as a model reads them. */
 export function animatablePaths(c: Clip): string[] {
   return ROWS.filter((r) => r.on(c)).map((r) => r.path);

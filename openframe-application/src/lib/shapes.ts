@@ -223,7 +223,9 @@ const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinit
  * then draws as a plain solid). Numbers out of range are clamped. */
 export function cleanShape(raw: unknown): Shape | undefined {
   if (!isObj(raw) || !SHAPE_KINDS.includes(raw.kind as Shape["kind"])) return undefined;
-  const size = (v: unknown, d: number) => (fin(v) ? Math.max(0.001, Math.min(4, v)) : d);
+  // A height worked out from a width, or a callout around a zoomed picture,
+  // passes the 4 a command takes: it opened smaller than it was saved.
+  const size = (v: unknown, d: number) => (fin(v) ? Math.max(1e-4, Math.min(1e4, v)) : d);
   const out: Shape = { kind: raw.kind as Shape["kind"], width: size(raw.width, 0.3), height: size(raw.height, 0.1) };
   if (fin(raw.radius) && raw.radius > 0) out.radius = clamp01(raw.radius);
   if (raw.fill === false) out.fill = false;

@@ -1,6 +1,7 @@
 import { copyEffectStack, editEffects, pasteEffectStack } from "./effectStack";
 import { uid } from "./project/defaults";
 import { findClip, updateClip } from "./project/ops";
+import { FX_KEYED_PATHS, FX_KEYS } from "./soundFx";
 import type { Clip, Keyframe, LutFile, Project, Insert } from "./project/types";
 import { framesToSeconds, secondsToFrames, type Rational } from "./time";
 
@@ -43,11 +44,13 @@ export function pasteAttributes(p: Project, ids: string[], copied: AttributeClip
     const patch: Record<string, unknown> = {};
     for (const group of nonEffects) for (const field of fields[group]) patch[field] = structuredClone((source as unknown as Record<string, unknown>)[field]);
     if (Array.isArray(patch.inserts)) patch.inserts = (patch.inserts as Insert[]).map(i => ({ ...i, id: uid("insert") }));
-    if (target.type === "compound") for (const field of ["pitch", "voice", "mono", "saturation", "ringMod"]) delete patch[field];
+    // What a compound clip does not take, opening the file would drop.
+    if (target.type === "compound") for (const field of ["pitch", "voice", "mono", ...FX_KEYS]) delete patch[field];
     if (groups.includes("audio")) for (const field of ["fadeIn", "fadeOut"]) patch[field] = Math.min(Math.floor(target.duration / 2), Math.max(0, secondsToFrames(framesToSeconds(patch[field] as number, copied.fps), p.fps)));
     const keyframes = Object.fromEntries(Object.entries(target.keyframes ?? {}).filter(([path]) => !nonEffects.some((g) => matches(path, g))));
     for (const [path, keys] of Object.entries(source.keyframes ?? {})) {
       if (!nonEffects.some((g) => matches(path, g))) continue;
+      if (target.type === "compound" && (FX_KEYED_PATHS as readonly string[]).includes(path)) continue;
       const byFrame = new Map<number, Keyframe>();
       for (const key of [...keys].sort((a, b) => a.f - b.f)) {
         const f = secondsToFrames(framesToSeconds(key.f, copied.fps), p.fps);

@@ -13,7 +13,7 @@ import { effectDefaults } from "./catalog";
 import { clipForAsset, createAdjustmentClip, createTrack, uid } from "./project/defaults";
 import * as ops from "./project/ops";
 import type { AdjustmentClip, AudioClip, Clip, Effect, Id, Keyframe, Project, SpeedPoint, Track, VideoClip } from "./project/types";
-import { CURVE_MAX, CURVE_MIN, PRESETS, type NormPoint } from "./speed";
+import { cleanPoints, CURVE_MAX, CURVE_MIN, PRESETS, type NormPoint } from "./speed";
 import { framesToSeconds, secondsToFrames } from "./time";
 import type { SectionLabel } from "./analysis/beats";
 import { markClip } from "./markers";
@@ -200,7 +200,11 @@ export function cutToBeats(p: Project, o: CutToBeats): Project {
     const len = q[j] - at;
     let clip = clipForAsset(asset, at, fps);
     clip = { ...clip, duration: len } as Clip;
-    if (clip.type === "video") clip = { ...clip, in: source, speed, muted: o.mute !== false } as VideoClip;
+    if (clip.type === "video") {
+      clip = { ...clip, in: source, speed, muted: o.mute !== false } as VideoClip;
+      // Slowed as far as it goes, a short file may still end before the grid point.
+      clip.duration = Math.min(len, Math.max(1, ops.sourceFrames(p, clip)));
+    }
     p = ops.addClip(p, track.id, clip, "overwrite");
     nextIn.set(asset.id, source + framesToSeconds(len, fps) * speed);
     at = q[j];
@@ -352,8 +356,11 @@ export function addCinematicBars(p: Project, o: CinematicBars): Project {
   const nOut = Math.min(Math.floor(len / 2), secondsToFrames(o.animate_out ?? 0, fps));
   const keys: Keyframe[] = [];
   if (nIn > 0) keys.push({ f: 0, v: 0, ease: "easeInOut" }, { f: nIn, v: 100 });
-  if (nOut > 0) keys.push({ f: len - nOut, v: 100, ease: "easeInOut" }, { f: len, v: 0 });
-  else if (keys.length) keys.push({ f: len, v: 100 });
+  if (nOut > 0) {
+    // In and out that meet share the frame they meet on.
+    if (nIn === len - nOut) keys.pop();
+    keys.push({ f: len - nOut, v: 100, ease: "easeInOut" }, { f: len, v: 0 });
+  } else if (keys.length) keys.push({ f: len, v: 100 });
   const clip: AdjustmentClip = { ...createAdjustmentClip(start, len), name: "Cinematic bars", effects: [fx], ...(keys.length ? { keyframes: { [path]: keys } } : {}) };
   const covers = (c: Clip) => c.type === "adjustment" || isPicture(p, c);
   const bars = p.tracks.find((t) => t.kind === "video" && !t.locked && t.name.startsWith("Bars") && t.clips.every((c) => c.type === "adjustment"));
@@ -439,7 +446,9 @@ export function setSpeedRamp(p: Project, o: SpeedRamp): Project {
     points = [...new Set(at)].sort((a, b) => a - b).map((x) => ({ f: x, speed: rampAt(x, u, e, h, base, speed) }));
   }
   const clamp = (s: number) => Math.min(CURVE_MAX, Math.max(CURVE_MIN, s));
-  points = points.map((x) => ({ ...x, speed: clamp(x.speed) }));
+  // Points the beat pushed onto one frame count once, as the file loader
+  // reads them: the ramp played one way and reopened another.
+  points = cleanPoints(points, (x) => x.f)!;
   const media = ops.getAsset(p, c.assetId);
   const d = media && media.duration > 0 ? media.duration : Infinity;
   const read = (pts: SpeedPoint[]) => ops.sourceOffset({ ...c, speedCurve: { points: pts } }, L, fps);

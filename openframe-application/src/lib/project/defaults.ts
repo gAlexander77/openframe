@@ -265,6 +265,8 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 const num = (v: unknown, fallback: number) =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback;
 
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
 const VISUAL_TYPES = new Set(["video", "image", "text", "color", "compound"]);
 
 /** Set an optional field, or remove it when its cleaned value is absent. */
@@ -286,7 +288,7 @@ function normalizeAdjust(raw: unknown, where: string, lutIds: Set<string>) {
   return a;
 }
 
-function normalizeClip(raw: unknown, where: string, lutIds: Set<string>): Clip {
+export function normalizeClip(raw: unknown, where: string, lutIds: Set<string>): Clip {
   if (!isObj(raw)) throw new ProjectError(`${where}: clip must be an object`);
   const type = raw.type;
   if (typeof type !== "string" || !CLIP_TYPES.has(type)) {
@@ -300,15 +302,16 @@ function normalizeClip(raw: unknown, where: string, lutIds: Set<string>): Clip {
   c.duration = Math.max(1, Math.round(num(c.duration, 1)));
   if (VISUAL_TYPES.has(type)) {
     const base = visual();
-    c.transform = { ...base.transform, ...(isObj(c.transform) ? c.transform : {}) };
+    c.transform = { ...base.transform, ...(isObj(c.transform) ? Object.fromEntries(Object.entries(c.transform).filter(([k, v]) => /^flip[XY]$/.test(k) || Number.isFinite(v))) : {}) };
     const crop = { ...base.crop, ...(isObj(c.crop) ? c.crop : {}) };
+    for (const k of ["left", "top", "right", "bottom"] as const) crop[k] = clamp(num(crop[k], 0), 0, 1);
     if (crop.feather !== undefined) {
       if (typeof crop.feather === "number" && Number.isFinite(crop.feather) && crop.feather >= 0) crop.feather = Math.min(1080, crop.feather);
       else delete crop.feather;
     }
     c.crop = crop;
     c.adjust = normalizeAdjust(c.adjust, where, lutIds);
-    c.opacity = num(c.opacity, 1);
+    c.opacity = clamp(num(c.opacity, 1), 0, 1);
     c.blend = typeof c.blend === "string" ? c.blend : "normal";
     c.effects = cleanEffects(c.effects);
     // Graphics (ADR-056 to ADR-059, ADR-062): optional, and a malformed one is
@@ -324,13 +327,16 @@ function normalizeClip(raw: unknown, where: string, lutIds: Set<string>): Clip {
   if (VISUAL_TYPES.has(type) || type === "adjustment") optional(c, "mask", cleanMask(c.mask));
   if (type === "adjustment") {
     c.adjust = normalizeAdjust(c.adjust, where, lutIds);
-    c.opacity = num(c.opacity, 1);
+    c.opacity = clamp(num(c.opacity, 1), 0, 1);
     c.effects = cleanEffects(c.effects);
   }
   if (type === "video" || type === "audio" || type === "compound") {
     for (const [k, v] of Object.entries(DEFAULT_SOUND)) {
       if (typeof c[k] !== typeof v) c[k] = v;
     }
+    c.volume = Math.max(0, num(c.volume, 1));
+    c.pan = clamp(num(c.pan, 0), -1, 1);
+    for (const k of ["fadeIn", "fadeOut"]) c[k] = Math.max(0, Math.round(num(c[k], 0)));
     c.in = Math.max(0, num(c.in, 0));
     c.speed = num(c.speed, 1) > 0 ? num(c.speed, 1) : 1;
     if (isObj(c.duck) && c.duck.held !== undefined) {
@@ -402,11 +408,10 @@ function normalizeClip(raw: unknown, where: string, lutIds: Set<string>): Clip {
 export function normalizeProject(raw: unknown): Project {
   if (!isObj(raw)) throw new ProjectError("project must be a JSON object");
   const base = createProject();
-  const fps = isObj(raw.fps)
-    ? { num: num(raw.fps.num, 30), den: num(raw.fps.den, 1) }
-    : typeof raw.fps === "number"
-      ? { num: raw.fps, den: 1 }
-      : base.fps;
+  // A rate of 0 divides every time in the document: such a file opens at
+  // the default rate.
+  const rate = isObj(raw.fps) ? { num: num(raw.fps.num, 30), den: num(raw.fps.den, 1) } : { num: num(raw.fps, base.fps.num), den: 1 };
+  const fps = rate.num > 0 && rate.den > 0 ? rate : base.fps;
   const assets: Asset[] = (Array.isArray(raw.assets) ? raw.assets : []).map((a, i) => {
     if (!isObj(a) || typeof a.src !== "string") {
       throw new ProjectError(`assets[${i}]: needs at least a "src"`);
@@ -463,6 +468,34 @@ export function normalizeProject(raw: unknown): Project {
       markers: normalizeMarkers(k.markers),
     };
   });
+  const markers = normalizeMarkers(raw.markers);
+  // So are clip ids, and track ids on one timeline: with one twice, every
+  // edit of the second copy changed the first. The first keeps it, and what
+  // names the second on its own timeline follows it.
+  const ids = new Set<string>();
+  for (const t of [{ tracks, markers }, ...compounds]) {
+    const here = new Set<string>(), moved = new Map<string, string>(), trackIds = new Set<string>();
+    for (const track of t.tracks) {
+      if (trackIds.has(track.id)) track.id = uid("t");
+      trackIds.add(track.id);
+      for (const c of track.clips) {
+        const was = c.id;
+        if (ids.has(was)) {
+          c.id = uid("c");
+          if (!here.has(was)) moved.set(was, c.id);
+        }
+        ids.add(c.id);
+        here.add(was);
+      }
+    }
+    if (!moved.size) continue;
+    const now = (id: string) => moved.get(id) ?? id;
+    for (const c of t.tracks.flatMap((x) => x.clips)) {
+      if ("trackMatte" in c && c.trackMatte?.clipId) c.trackMatte = { ...c.trackMatte, clipId: now(c.trackMatte.clipId) };
+      if ("anchor" in c && c.anchor) c.anchor = { ...c.anchor, clipId: now(c.anchor.clipId) };
+    }
+    for (const m of t.markers) if (m.follows) m.follows = { ...m.follows, clip: now(m.follows.clip) };
+  }
   // Insert ids are document-wide: editing one must never target a copy.
   const insertIds = new Set<string>();
   for (const t of [...tracks, ...compounds.flatMap(k => k.tracks)]) {
@@ -477,7 +510,6 @@ export function normalizeProject(raw: unknown): Project {
   const cyclic = (id: string, path: string[]): boolean =>
     path.includes(id) || byId.get(id)!.tracks.some((t) => t.clips.some((c) => c.type === "compound" && cyclic(c.compoundId, [...path, id])));
   for (const k of compounds) if (cyclic(k.id, [])) throw new ProjectError(`compounds: ${k.id} contains itself`);
-  const markers = normalizeMarkers(raw.markers);
   const brand = normalizeBrand(raw.brand, assetIds);
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   const styled = raw.autoEdit;

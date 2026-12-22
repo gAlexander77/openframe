@@ -38,7 +38,9 @@ export function cleanMask(raw: unknown): Mask | undefined {
   const n = (key: string, fallback: number, lo: number, hi: number) => typeof m[key] === "number" && Number.isFinite(m[key]) ? Math.min(hi, Math.max(lo, m[key] as number)) : fallback;
   const points = m.shape === "path" ? cleanMaskPoints(m.points ?? []) : undefined;
   if (m.shape === "path" && !points) return undefined;
-  return { shape: m.shape as MaskShape, x: n("x", 0, -1, 1), y: n("y", 0, -1, 1), width: n("width", m.shape === "path" ? 1 : 0.6, 0.01, 2), height: n("height", m.shape === "path" ? 1 : 0.6, 0.01, 2), rotation: n("rotation", 0, -360, 360), feather: n("feather", 0.05, 0, 1), invert: m.invert === true,
+  // A callout's hole follows its target off the frame and past twice the
+  // picture (lib/anchors.ts), so the bounds only keep the shader's numbers sane.
+  return { shape: m.shape as MaskShape, x: n("x", 0, -1e4, 1e4), y: n("y", 0, -1e4, 1e4), width: n("width", m.shape === "path" ? 1 : 0.6, 1e-4, 1e4), height: n("height", m.shape === "path" ? 1 : 0.6, 1e-4, 1e4), rotation: n("rotation", 0, -360, 360), feather: n("feather", 0.05, 0, 1), invert: m.invert === true,
     ...(m.radius !== undefined ? { radius: n("radius", 0, 0, 1) } : {}),
     ...(points ? { points, ...(m.closed === false ? { closed: false } : {}) } : {}),
   };

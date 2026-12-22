@@ -80,9 +80,11 @@ export function syncClip(p: Project, clipId: Id, refId: Id, offset: number, mute
  * video clip and the audio clip of its group and file that played in sync
  * before and no longer does. A ripple that moved the picture while the
  * sound's new place was taken did this without a word (ADR-147).
+ * `retimed`: only one of the two changed speed, curve or direction, so no
+ * one offset lines them up again.
  */
-export function lostSync(before: Project, after: Project): { audio: Id; video: Id; seconds: number }[] {
-  const out: { audio: Id; video: Id; seconds: number }[] = [];
+export function lostSync(before: Project, after: Project): { audio: Id; video: Id; seconds: number; retimed?: true }[] {
+  const out: { audio: Id; video: Id; seconds: number; retimed?: true }[] = [];
   const half = (0.5 * before.fps.den) / before.fps.num;
   const plain = (c: Clip | undefined): c is Media => isMedia(c) && !c.speedCurve && !c.reverse && !c.freeze;
   const was = before.tracks.flatMap((t) => t.clips);
@@ -92,7 +94,11 @@ export function lostSync(before: Project, after: Project): { audio: Id; video: I
     for (const a of was) {
       if (a.type !== "audio" || a.group !== v.group || a.assetId !== v.assetId || !plain(a) || a.speed !== v.speed) continue;
       const nv = now.get(v.id), na = now.get(a.id);
-      if (!plain(nv) || !plain(na) || nv.speed !== na.speed || Math.abs(currentOffset(before, a.id, v.id)) >= half) continue;
+      if (!isMedia(nv) || !isMedia(na) || Math.abs(currentOffset(before, a.id, v.id)) >= half) continue;
+      if (!plain(nv) || !plain(na) || nv.speed !== na.speed) {
+        if (nv.speed !== na.speed || !nv.reverse !== !na.reverse || JSON.stringify(nv.speedCurve?.points) !== JSON.stringify(na.speedCurve?.points)) out.push({ audio: a.id, video: v.id, seconds: 0, retimed: true });
+        continue;
+      }
       const seconds = currentOffset(after, a.id, v.id);
       if (Math.abs(seconds) >= half) out.push({ audio: a.id, video: v.id, seconds });
     }

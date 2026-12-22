@@ -473,6 +473,19 @@ export function canvasLayer(p: Project, clip: VisualClip, layer: Layer): Layer |
   };
 }
 
+/** One side of a transition: the clip's picture, over its canvas fill when
+ * it has one. The two become a nested picture, so the transition moves the
+ * whole frame; the fill vanished for as long as one ran (ADR-152). */
+function transitionSide(p: Project, clip: VisualClip, layer: Layer, matted: Layer): Layer {
+  const fill = layer.opacity > 0 ? canvasLayer(p, clip, layer) : null;
+  if (!fill) return matted;
+  return {
+    clipId: layer.clipId, x: 0, y: 0, scale: 1, rotation: 0, flipX: false, flipY: false, opacity: 1, blend: "normal", blur: 0, time: layer.time,
+    crop: { left: 0, top: 0, right: 0, bottom: 0 }, adjust: { ...DEFAULT_ADJUST }, effects: [],
+    source: { kind: "compound", compoundId: "", frame: 0, items: [{ kind: "layer", layer: fill }, { kind: "layer", layer: matted }] },
+  };
+}
+
 /** Transition window around a cut: `half` frames before, the rest after. */
 export function transitionWindow(cut: number, duration: number) {
   const before = Math.floor(duration / 2);
@@ -524,6 +537,9 @@ function planTracks(p: Project, tracks: Track[], f: number, prefix: string, dept
       if (!tr) continue;
       const b = clips[i + 1] as VisualClip;
       const cut = a.start + a.duration;
+      // An adjustment layer has no picture to mix. setTransition refuses one
+      // now; a file saved with it crashed every frame of the window.
+      if ((a as Clip).type === "adjustment" || (b as Clip).type === "adjustment") continue;
       if (b.start !== cut || a.disabled || b.disabled || mattes.has(a.id) || mattes.has(b.id)) continue;
       const w = transitionWindow(cut, tr.duration);
       if (f < w.from || f >= w.to) continue;
@@ -535,7 +551,7 @@ function planTracks(p: Project, tracks: Track[], f: number, prefix: string, dept
         const mb = a.motionBlur ?? b.motionBlur;
         const spread = mb ? Math.min(720, Math.max(0, mb.shutter)) / 360 / tr.duration : 0;
         const samples = spread && MOVING_TRANSITIONS.has(tr.type) ? samplesFor(spread * Math.max(p.width, p.height), opts.motionSamples ?? MOTION_SAMPLES.full) : 1;
-        items.push({ kind: "transition", type: tr.type, progress: (f - w.from + 0.5) / tr.duration, from: withMatte(from, a, ti), to: withMatte(to, b, ti), ...(samples > 1 ? { motion: { spread, samples } } : {}) });
+        items.push({ kind: "transition", type: tr.type, progress: (f - w.from + 0.5) / tr.duration, from: transitionSide(p, a, from, withMatte(from, a, ti)), to: transitionSide(p, b, to, withMatte(to, b, ti)), ...(samples > 1 ? { motion: { spread, samples } } : {}) });
         handled = true;
       }
     }
@@ -550,7 +566,7 @@ function planTracks(p: Project, tracks: Track[], f: number, prefix: string, dept
         kind: "adjust",
         mask: resolveMask(a, r),
         clipId: prefix + a.id,
-        opacity: paramAt(a, "opacity", r),
+        opacity: Math.max(0, Math.min(1, paramAt(a, "opacity", r))),
         adjust,
         tone,
         grade: resolveGrade(p, a, r),

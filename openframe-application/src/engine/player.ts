@@ -559,6 +559,7 @@ export class Player {
    * `silent` leaves the sound off: preview() uses both. */
   async play(rate: number, opts: { until?: number; silent?: boolean; once?: boolean; returnTo?: number } = {}) {
     this.stopClock();
+    const turn = this.turn;
     this.until = opts.until ?? null;
     this.silent = !!opts.silent;
     const s = store.get();
@@ -585,7 +586,7 @@ export class Player {
     if (rate === 1 && !this.silent) {
       const ctx = audioContext();
       await ctx.resume();
-      if (this.rate !== rate) return; // paused while resuming
+      if (turn !== this.turn) return; // paused, or played again, while resuming
       this.ctxAt = ctx.currentTime + 0.12; // lead time for the first chunks
       this.schedule = scheduleAudio(ctx, masterBus().input, p, this.t0, framesToSeconds(end, p.fps), this.ctxAt);
     }
@@ -630,7 +631,11 @@ export class Player {
     return this.schedule ? { t0: this.t0, ctxAt: this.ctxAt } : null;
   }
 
+  /** Which play() is the one running: every play and pause ends the last. */
+  private turn = 0;
+
   private stopClock() {
+    this.turn++;
     cancelAnimationFrame(this.raf);
     this.schedule?.stop();
     this.schedule = null;

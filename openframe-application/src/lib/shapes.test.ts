@@ -120,7 +120,7 @@ describe("cleanShape", () => {
   it("drops what is not one and clamps the rest", () => {
     expect(cleanShape({ kind: "star", width: 1, height: 1 })).toBeUndefined();
     expect(cleanShape("rectangle")).toBeUndefined();
-    expect(cleanShape({ kind: "ellipse", width: -2, height: "x", radius: 3, draw: 1, stroke: { color: "#fff" } })).toEqual({ kind: "ellipse", width: 0.001, height: 0.1, radius: 1 });
+    expect(cleanShape({ kind: "ellipse", width: -2, height: "x", radius: 3, draw: 1, stroke: { color: "#fff" } })).toEqual({ kind: "ellipse", width: 0.0001, height: 0.1, radius: 1 });
   });
 });
 

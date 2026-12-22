@@ -260,7 +260,7 @@ nothing else moving: the Roll tool), `move_track` (up or down the stack, so a gr
 titles), `save_project_copy` (a variant to work by hand, the original
 kept), effect parameters by place, id or type in `set_param` and the
 keyframe tools (`effects.0.amount`, `effects.glow.threshold`), `batch` steps that name clips earlier steps added (`"$1"`,
-`"$2.2"`), `check_project` (the design rules measured on the edit: title safe, the
+`"$2.2"`, in arguments that take an id: a title's `"$49"` is text), `check_project` (the design rules measured on the edit: title safe, the
 vertical apps' buttons, text too small for a phone (named by its share of
 the frame's height; the floor is 4.5% of the short side, 5% on a tall
 frame or `kind: social_short`) and reading time, the WCAG contrast of
@@ -322,7 +322,14 @@ Keyframes go only where something moves ([[ADR-066 Keyframes are refused where n
 `add_keyframe` refuses a path the renderer or the mixer does not read on
 that clip, and the error lists the ones it does (`help` topic `params`
 has them all; `src/lib/animatable.ts` is the one table). `set_param` with
-`at` refuses to add a key to dead keys. `add_keyframe`,
+`at` refuses to add a key to dead keys. `set_param` also refuses a path
+nothing reads (naming the one most likely meant), a value out of its range
+or that opening the file would change, and `start`, `duration`, `in`,
+`speed` and the other fields that move clips, naming their commands. A
+command that would change a locked track's clips is refused, naming
+`update_track` with `locked: false`; a `batch` may unlock first
+([[ADR-152 One check guards locked tracks, and set_param writes only what reopens]]).
+`add_keyframe`,
 `set_keyframe_ease` and `set_audio_filter`'s sweep share one ease
 vocabulary, the easing menu's twelve presets, and the keyframe tools take
 a `bezier` `[x1, y1, x2, y2]` too: `fastIn` is the modern expo-out, so a
