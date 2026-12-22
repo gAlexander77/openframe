@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-Every tool the editor offers an AI model over MCP, 207 in all, in the order a video gets made. How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+Every tool the editor offers an AI model over MCP, 210 in all, in the order a video gets made. How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -41,13 +41,14 @@ For an ad: set_brand first (colors, two fonts, logo), then add_text with a role,
 
 ## The short list
 
-A client that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 58 tools and `call_tool`, which runs any other tool by name, in place of all 207: about a fifth of the tokens, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]). Either list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
+A client that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 58 tools and `call_tool`, which runs any other tool by name, in place of all 210: about a fifth of the tokens, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]). Either list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
 
 `help`, `describe_project`, `list_catalog`, `new_project`, `set_project`, `import_media`, `preview_media`, `add_media_clip`, `add_color_clip`, `add_adjustment_clip`, `split`, `trim_clip`, `move_clip`, `delete_clips`, `cut_ranges`, `close_gaps`, `jl_cut`, `batch`, `undo`, `add_voiceover`, `get_transcript`, `auto_captions`, `add_text`, `set_text`, `set_animation`, `add_ad_element`, `add_text_template`, `set_caption_look`, `transform_group`, `align_clips`, `set_brand`, `frame_region`, `add_callout`, `set_param`, `add_keyframe`, `set_speed`, `set_transition`, `set_filter`, `add_effect`, `generate_music`, `analyze_music`, `cut_to_beats`, `duck_under_speech`, `set_fades`, `set_crossfade`, `add_sound_effect`, `normalize_loudness`, `remove_silences`, `preview_frames`, `preview_motion`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `export_frame`, `export_status`, `job_status`, `cancel_job`
 
 ## Contents
 
 - **Start here**: `help`, `describe_project`, `find_clips`, `list_catalog`
+- **One call**: `make_short`, `build_video`, `apply_edit_style`
 - **Projects**: `list_projects`, `open_project`, `new_project`, `save_project_copy`, `open_project_file`, `collect_project`, `import_timeline`, `export_timeline`, `set_project`
 - **Shot log**: `analyze_footage`, `get_shot_log`, `find_shots`, `suggest_edit_points`, `describe_moment`
 - **Clips**: `find_highlights`, `add_highlight_markers`, `apply_stream_layout`, `create_clips`, `export_projects`
@@ -130,6 +131,149 @@ Example:
 
 ```json
 {"name":"list_catalog","arguments":{"section":"effects"}}
+```
+
+## One call
+
+A finished edit in one call; then fix single things with the tools below.
+
+### make_short
+
+A recording of someone talking, or a stretch of one, made into a finished vertical short in one call, in a new project: framed on the speaker, pauses and ums cut, punch-ins, captions, hook, cutaways on spoken phrases, color, sound effects, music under the voice, levels, then checked. Read get_transcript first and pass start and end for the best 20 to 60 s, a hook, highlight_words and cues. Every part is an ordinary clip afterwards, so fix single things with the other tools; undo takes the whole pass back. Answers what was cut and added, the check's findings and six frames.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `asset_id` | string |  | The recording: a video in the open project |
+| `file` | string |  | Or a file to import: an absolute path or a URL |
+| `start` | number |  | Source seconds it starts at; default 0 (0..) |
+| `end` | number |  | Source seconds it ends at; default the recording's end, within max_length (0..) |
+| `style` | "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "marker" \| "clean" |  | The look: boldPunch (Big capitals one to three words at a time, punch-ins on the key words, no pauses. Business, motivation, podcast clips.); pill (Sentence-case captions with a colored pill moving to the word being said, cutaways and cards. Tutorials, tech, explainers.); serifAccent (Quiet captions with the key word in an italic serif, a slow push on every shot, film grade. Stories, essays, interviews.); quiet (One small word at a time, no zooms, soft matte picture. Calm, reflective, premium brands.); stack (The speaker over a second video (gameplay, a process, a demo), huge captions on the seam, fast cuts. Needs second_asset_id.); marker (Handwritten captions on paper strips, vintage color, shutter clicks on cutaways. History, true stories, commentary.); clean (Readable captions, tight pauses, gentle punch-ins at the cuts, no effects. A safe default for any speaker.) Default boldPunch |
+| `hook` | string |  | The opening title, on for 3 s clear of the face: a promise or a question in 3 to 8 words |
+| `highlight_words` | string[] |  | The words that carry the point: colored in the captions, and punched in on where the look does. Default: numbers and strong words, picked here |
+| `cues` | { phrase, at, asset_id, in, text, sound, duration }[] |  | Things that arrive on spoken words: cutaways, titles, sounds. One every 3 to 6 s keeps a talking head alive |
+| `cues[].phrase` | string |  | Words someone says: it arrives just before them |
+| `cues[].at` | number |  | Or timeline seconds, in the finished cut (0..) |
+| `cues[].asset_id` | string |  | A cutaway: a video or picture shown full frame, silent |
+| `cues[].in` | number |  | Source seconds the cutaway starts at (0..) |
+| `cues[].text` | string |  | A title shown then |
+| `cues[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "none" |  | A sound effect with it; none for silence. Default the look's |
+| `cues[].duration` | number |  | Seconds it stays; default to the phrase's end, 2 to 4 (0.2..) |
+| `music` | boolean \| { asset_id, style } |  | false for none; {asset_id} for your own; {style} for one made here. Default: the music already there, else the look's own quiet bed |
+| `music.asset_id` | string |  | Your own song |
+| `music.style` | "launch" \| "cinematic" \| "corporate" \| "lofi" \| "ambient" |  | A bed made here in this style |
+| `second_asset_id` | string |  | The stack look's second video, under the speaker |
+| `captions` | boolean |  | false: no captions (default true) |
+| `sounds` | boolean |  | false: no sound effects (default true) |
+| `punch` | boolean |  | false: no punch-ins (default true) |
+| `loudness` | number |  | The voice's loudness, LUFS; default -14 (-30..-8) |
+| `ratio` | "9:16" \| "1:1" \| "4:5" \| "16:9" \| "original" |  | The canvas; default 9:16 |
+| `max_length` | number |  | Seconds at most, stopping at a sentence's end; default 60 (3..180) |
+| `keep_pauses` | boolean |  | true: leave pauses and fillers in |
+| `name` | string |  | The project's name; default the hook |
+| `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, poll job_status with job_id; cancel_job stops it (0..45) |
+
+Example:
+
+```json
+{"name":"make_short","arguments":{"asset_id":"a_1","start":42.5,"end":88,"style":"boldPunch","hook":"The ocean is running a fever","highlight_words":["two degrees","coral"],"cues":[{"phrase":"the reef","asset_id":"a_2","in":4}],"music":{"style":"ambient"}}}
+```
+
+### build_video
+
+A whole video from a plan, in one call, in a new project: shots in order, each with its picture, spoken line, title, move and sound. Lines are read by a voice made here and set the shots' lengths; music is made to fit; captions, color, levels and the check come with the look. The plan is checked whole first, and every bad shot is named before anything is made. dry_run only checks it. Look at the footage first (preview_media) to choose in and region. Answers each shot's clip id and times, the check's findings and six frames; fix single shots with the other tools.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `shots` | { asset_id, file, color, in, duration, beats, line, voice, region, to_region, fit, title, callout, transition, sound, volume }[] | yes | The shots in order. 2 to 4 s each keeps a short video moving |
+| `shots[].asset_id` | string |  | A video or picture in the project (import_media) |
+| `shots[].file` | string |  | Or a file to import: an absolute path or a URL |
+| `shots[].color` | string |  | Or a plain CSS color, for a title card |
+| `shots[].in` | number |  | Source seconds the shot starts at (0..) |
+| `shots[].duration` | number |  | Seconds; longer when its line needs it. Default the line's length, or 3 (0.1..) |
+| `shots[].beats` | integer |  | Or beats of the music, so the cut lands on one (1..) |
+| `shots[].line` | string |  | What the voice says over it: one sentence |
+| `shots[].voice` | string |  | This line's voice, when not the plan's |
+| `shots[].region` | { x, y, w, h } |  | The part of the picture shown (fractions of the source). Default: framed on its subject |
+| `shots[].region.x` | number | yes | Left edge, a fraction of the picture's width (0..1) |
+| `shots[].region.y` | number | yes | Top edge, a fraction of its height (0..1) |
+| `shots[].region.w` | number | yes | Width, a fraction of the picture's width (0.01..1) |
+| `shots[].region.h` | number | yes | Height, a fraction of its height (0.01..1) |
+| `shots[].to_region` | { x, y, w, h } |  | Where it moves to by the shot's end: a slow push or pan |
+| `shots[].to_region.x` | number | yes | Left edge, a fraction of the picture's width (0..1) |
+| `shots[].to_region.y` | number | yes | Top edge, a fraction of its height (0..1) |
+| `shots[].to_region.w` | number | yes | Width, a fraction of the picture's width (0.01..1) |
+| `shots[].to_region.h` | number | yes | Height, a fraction of its height (0.01..1) |
+| `shots[].fit` | "fill" \| "fit" \| "blur" |  | fill (default) covers the frame, fit shows all of it, blur fits it over a blurred copy |
+| `shots[].title` | string |  | Words on screen, 2 to 6 |
+| `shots[].callout` | { x, y, w, h } |  | A part to ring and point at (fractions of the source) |
+| `shots[].callout.x` | number | yes | Left edge, a fraction of the picture's width (0..1) |
+| `shots[].callout.y` | number | yes | Top edge, a fraction of its height (0..1) |
+| `shots[].callout.w` | number | yes | Width, a fraction of the picture's width (0.01..1) |
+| `shots[].callout.h` | number | yes | Height, a fraction of its height (0.01..1) |
+| `shots[].transition` | "dissolve" \| "dipBlack" \| "dipWhite" \| "wipeLeft" \| "wipeRight" \| "wipeUp" \| "wipeDown" \| "circleOpen" \| "clockWipe" \| "slideLeft" \| "slideRight" \| "pushLeft" \| "pushUp" \| "zoomIn" \| "zoomOut" \| "spin" \| "blur" \| "pixelate" \| "glitch" \| "flash" \| "whipLeft" \| "whipRight" \| "zoomPunch" \| "spinBlur" \| "none" |  | How the shot is entered; default a straight cut, which most should be |
+| `shots[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" |  | A sound effect as it starts |
+| `shots[].volume` | number |  | Its own sound's level; default 0 under a voice or music, else 1 (0..4) |
+| `name` | string |  | The project's name |
+| `ratio` | "9:16" \| "16:9" \| "1:1" \| "4:5" |  | The canvas; default 9:16 |
+| `fps` | number |  | Frames a second; default 30 (12..60) |
+| `style` | "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "marker" \| "clean" |  | The look: boldPunch (Big capitals one to three words at a time, punch-ins on the key words, no pauses. Business, motivation, podcast clips.); pill (Sentence-case captions with a colored pill moving to the word being said, cutaways and cards. Tutorials, tech, explainers.); serifAccent (Quiet captions with the key word in an italic serif, a slow push on every shot, film grade. Stories, essays, interviews.); quiet (One small word at a time, no zooms, soft matte picture. Calm, reflective, premium brands.); stack (The speaker over a second video (gameplay, a process, a demo), huge captions on the seam, fast cuts. Needs second_asset_id.); marker (Handwritten captions on paper strips, vintage color, shutter clicks on cutaways. History, true stories, commentary.); clean (Readable captions, tight pauses, gentle punch-ins at the cuts, no effects. A safe default for any speaker.) Default boldPunch |
+| `voice` | string |  | Who reads the lines (list_catalog section voices) |
+| `music` | boolean \| { asset_id, style, bpm, drop_at_shot } |  | false for none. Default: made here in the look's style, to the video's length |
+| `music.asset_id` | string |  | Your own song |
+| `music.style` | "launch" \| "cinematic" \| "corporate" \| "lofi" \| "ambient" |  | Made here in this style |
+| `music.bpm` | number |  | Tempo, for shots timed in beats (40..220) |
+| `music.drop_at_shot` | integer |  | Index of the shot the music opens up on (1..) |
+| `hook` | string |  | The opening title over the first shots, 3 to 8 words |
+| `highlight_words` | string[] |  | The words that carry the point: colored in the captions, and punched in on where the look does. Default: numbers and strong words, picked here |
+| `end_card` | { headline, subline, cta, url, duration } |  | A closing card after the last shot |
+| `end_card.headline` | string |  | The last words |
+| `end_card.subline` | string |  | A line under them |
+| `end_card.cta` | string |  | Button words |
+| `end_card.url` | string |  | Website |
+| `end_card.duration` | number |  | Seconds; default 3 (1..) |
+| `captions` | boolean |  | false: no captions (default true) |
+| `sounds` | boolean |  | false: no sound effects (default true) |
+| `loudness` | number |  | The voice's loudness, LUFS; default -14 (-30..-8) |
+| `dry_run` | boolean |  | true: only check the plan |
+| `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, poll job_status with job_id; cancel_job stops it (0..45) |
+
+Example:
+
+```json
+{"name":"build_video","arguments":{"name":"Tide pools","style":"pill","voice":"af_heart","shots":[{"asset_id":"a_1","in":3,"line":"Twice a day, this rock becomes a city."},{"asset_id":"a_2","line":"Every pool has its own weather.","to_region":{"x":0.3,"y":0.3,"w":0.4,"h":0.4},"region":{"x":0,"y":0,"w":1,"h":1}},{"asset_id":"a_3","duration":2.5,"title":"Look closer","sound":"pop"}],"end_card":{"headline":"Go at low tide"}}}
+```
+
+### apply_edit_style
+
+Put a named short-form look on the talking video already on the timeline, in one undo step: punch-ins on cuts and key words, cutaways and titles on spoken phrases, captions, hook, color, sound effects, music under the voice, levels, then the check. Applying another look takes the last one away first, so looks can be tried in turn. Cut the pauses first (remove_silences). make_short does all of it from a recording. Answers what was added, the check's findings and six frames.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `style` | "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "marker" \| "clean" |  | The look: boldPunch (Big capitals one to three words at a time, punch-ins on the key words, no pauses. Business, motivation, podcast clips.); pill (Sentence-case captions with a colored pill moving to the word being said, cutaways and cards. Tutorials, tech, explainers.); serifAccent (Quiet captions with the key word in an italic serif, a slow push on every shot, film grade. Stories, essays, interviews.); quiet (One small word at a time, no zooms, soft matte picture. Calm, reflective, premium brands.); stack (The speaker over a second video (gameplay, a process, a demo), huge captions on the seam, fast cuts. Needs second_asset_id.); marker (Handwritten captions on paper strips, vintage color, shutter clicks on cutaways. History, true stories, commentary.); clean (Readable captions, tight pauses, gentle punch-ins at the cuts, no effects. A safe default for any speaker.) Default boldPunch |
+| `hook` | string |  | The opening title, on for 3 s clear of the face: a promise or a question in 3 to 8 words |
+| `highlight_words` | string[] |  | The words that carry the point: colored in the captions, and punched in on where the look does. Default: numbers and strong words, picked here |
+| `cues` | { phrase, at, asset_id, in, text, sound, duration }[] |  | Things that arrive on spoken words: cutaways, titles, sounds. One every 3 to 6 s keeps a talking head alive |
+| `cues[].phrase` | string |  | Words someone says: it arrives just before them |
+| `cues[].at` | number |  | Or timeline seconds, in the finished cut (0..) |
+| `cues[].asset_id` | string |  | A cutaway: a video or picture shown full frame, silent |
+| `cues[].in` | number |  | Source seconds the cutaway starts at (0..) |
+| `cues[].text` | string |  | A title shown then |
+| `cues[].sound` | "whoosh" \| "swish" \| "pop" \| "click" \| "ding" \| "success" \| "rise" \| "impact" \| "subDrop" \| "braam" \| "reverseCymbal" \| "glitch" \| "shutter" \| "swooshUp" \| "boom" \| "none" |  | A sound effect with it; none for silence. Default the look's |
+| `cues[].duration` | number |  | Seconds it stays; default to the phrase's end, 2 to 4 (0.2..) |
+| `music` | boolean \| { asset_id, style } |  | false for none; {asset_id} for your own; {style} for one made here. Default: the music already there, else the look's own quiet bed |
+| `music.asset_id` | string |  | Your own song |
+| `music.style` | "launch" \| "cinematic" \| "corporate" \| "lofi" \| "ambient" |  | A bed made here in this style |
+| `second_asset_id` | string |  | The stack look's second video, under the speaker |
+| `captions` | boolean |  | false: no captions (default true) |
+| `sounds` | boolean |  | false: no sound effects (default true) |
+| `punch` | boolean |  | false: no punch-ins (default true) |
+| `loudness` | number |  | The voice's loudness, LUFS; default -14 (-30..-8) |
+| `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, poll job_status with job_id; cancel_job stops it (0..45) |
+
+Example:
+
+```json
+{"name":"apply_edit_style","arguments":{"style":"serifAccent","hook":"What the ice remembers","highlight_words":["800,000 years"]}}
 ```
 
 ## Projects
@@ -803,7 +947,7 @@ Example:
 
 ### punch_in_cuts
 
-Hide the jump cuts in a talking head by punching in: where two pieces of one shot meet with something cut out between them (after remove_silences, remove_filler_words or cut_ranges), every other piece is drawn a little larger, so each cut reads as a change of shot size instead of a jump. The standard fix for interviews, vlogs and shorts cut from one take; suggest_edit_points advises it cut by cut. scale is how much larger (default 1.15: 1.1 to 1.25 reads as meant, less reads as a mistake); focus is the point of the frame that stays where it is, fractions from its top left (default {x: 0.5, y: 0.4}, where a framed face sits: put it on the eyes when the speaker is off center, as preview_frame shows). Every video clip on the main track is considered unless clip_ids names them. Calling again starts from each piece's own framing, so it never compounds, and after more cuts it evens the pattern out; off: true removes the punch-ins. Framing that is keyed (auto_reframe, a frame_region move, tracking) is scaled key by key, so frame the take first and punch in after; a piece reframed since its punch-in keeps the new framing as its own. A cutaway over a cut hides it too: punch in where there is none.
+Hide the jump cuts in a talking head by punching in: where two pieces of one shot meet with something cut out between them (after remove_silences, remove_filler_words or cut_ranges), every other piece is drawn a little larger, so each cut reads as a change of shot size instead of a jump. The standard fix for interviews, vlogs and shorts cut from one take; suggest_edit_points advises it cut by cut. scale is how much larger (default 1.15: 1.1 to 1.25 reads as meant, less reads as a mistake); focus is the point of the frame that stays where it is, fractions from its top left (default {x: 0.5, y: 0.4}, where a framed face sits: put it on the eyes when the speaker is off center, as preview_frame shows). Every video clip on the main track is considered unless clip_ids names them. moments punches in on stretches you name instead (a key phrase, a reaction: the emphasis zoom of short-form edits), splitting the shot there: from the word itself to the end of its phrase, 1 to 3 s, every 4 s or more, at 1.3x unless scale says; do the cuts first, then the moments. Calling again starts from each piece's own framing, so it never compounds, and after more cuts it evens the pattern out; off: true removes the punch-ins. Framing that is keyed (auto_reframe, a frame_region move, tracking) is scaled key by key, so frame the take first and punch in after; a piece reframed since its punch-in keeps the new framing as its own. A cutaway over a cut hides it too: punch in where there is none.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -812,6 +956,9 @@ Hide the jump cuts in a talking head by punching in: where two pieces of one sho
 | `focus` | { x, y } |  | The point of the frame that stays where it is; default {x: 0.5, y: 0.4} |
 | `focus.x` | number | yes | Across the frame, 0 left to 1 right (0..1) |
 | `focus.y` | number | yes | Down the frame, 0 top to 1 bottom (0..1) |
+| `moments` | { start, end }[] |  | Punch in on these stretches of the main track instead of at its jump cuts |
+| `moments[].start` | number | yes | Timeline seconds it goes in, on the word (0..) |
+| `moments[].end` | number | yes | Timeline seconds it goes back out (0..) |
 | `off` | boolean |  | Remove the punch-ins instead |
 
 Example:
@@ -2457,7 +2604,10 @@ Hear a video or audio clip's speech on this machine (Whisper) and return what is
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
-| `clip_id` | string | yes | Video or audio clip id |
+| `clip_id` | string |  | Video or audio clip id |
+| `asset_id` | string |  | Instead of a clip: a file in the project, read before any of it is placed (to choose make_short's start and end) |
+| `start` | number |  | With asset_id: source seconds to read from; default 0 (0..) |
+| `end` | number |  | With asset_id: source seconds to read to; default the file's end (0..) |
 | `words` | boolean |  | false: the sentences alone (default true: every word too) |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, poll job_status with job_id; cancel_job stops it (0..45) |
 

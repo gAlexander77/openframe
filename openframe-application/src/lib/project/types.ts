@@ -47,6 +47,10 @@ export interface Project {
   /** The brand kit an ad keeps to (set_brand): colors by role, two fonts,
    * logos. Absent = none set; ad elements then use neutral defaults. */
   brand?: Brand;
+  /** The edit style last put on the timeline (apply_edit_style, make_short):
+   * the clips it added and the shots it pushes in on, which the next style
+   * takes away first. Absent = none. */
+  autoEdit?: { style: string; clips: Id[]; pushed?: Id[] };
   createdAt: number;
   updatedAt: number;
 }

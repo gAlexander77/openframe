@@ -8,6 +8,7 @@ import { STREAM_REGION_SCHEMA } from "./commands";
 // window API all hand messages to handleMcp, so agents see one surface
 // however they connect (ADR-008).
 
+import { autoEditTools } from "./autoEditTools";
 import { CAPTION_LOOKS } from "./captionLooks";
 import { SFX } from "./sfx";
 import { AMBIENCE, AMBIENCE_IDS, BED_MAX_SECONDS } from "./ambience";
@@ -30,24 +31,12 @@ import type { Project } from "./project/types";
 import { didYouMean } from "./didYouMean";
 import { expandVersions, VERSION_CAPTIONS, VERSION_FITS, VERSION_PUSHES, VERSION_RATIOS, type VersionCaptions, type VersionFit, type VersionOverride, type VersionPushes, type VersionRatio, type VersionSpec } from "./versions";
 import { REFRAMES, type Focus, type Reframe } from "./reframe";
-import { groupFindings, markerMoves, oneDuck, quietAnswer, reviewSummary, shareClips, shiftedTogether, wholeClips } from "./answerSize";
+import { appAnswer, groupFindings, markerMoves, oneDuck, quietAnswer, reviewSummary, shareClips, shiftedTogether, wholeClips } from "./answerSize";
 
 const BEFORE_SCHEMA = {
   before: { type: "boolean", description: "Bypass the look for an ungraded comparison, without editing the project (default false)" },
   before_clip_ids: { type: "array", items: { type: "string" }, description: "Clip IDs whose look to bypass when before is true; default all visible clips, including adjustment layers" },
 } as const;
-/** Internal app results stay intact for the UI. MCP uses one spelling and
- * precision; dynamic script/pronunciation keys are never renamed. */
-function appAnswer(value: unknown): unknown {
-  if (typeof value === "number") return Number.isFinite(value) ? +value.toFixed(3) : null;
-  if (Array.isArray(value)) return value.map(appAnswer);
-  if (!value || typeof value !== "object") return value;
-  const names: Record<string, string> = { clipId: "clip_id", assetId: "asset_id", videoId: "video_id", clipIds: "clip_ids", limitedBy: "limited_by", subjectClipId: "subject_clip_id", textClipIds: "text_clip_ids", trackId: "track_id", firstFrame: "first_frame", lastFrame: "last_frame", truePeak: "true_peak", maxReduction: "max_reduction", thresholdDb: "threshold_db", floorDb: "floor_db", fellBack: "fell_back" };
-  const obj = value as Record<string, unknown>;
-  const out = Object.fromEntries(Object.entries(obj).map(([k, v]) => [names[k] ?? k, k === "text" && typeof v === "string" ? v.trim() : appAnswer(v)]));
-  if (typeof obj.gain === "number") out.gain_db = +(20 * Math.log10(obj.gain)).toFixed(1);
-  return out;
-}
 const appJson = (value: unknown) => json(appAnswer(value));
 
 /** The middle of every shot on the main track, in seconds: at most `max`,
@@ -83,6 +72,9 @@ export interface McpHost {
   runJob?<T>(context: JobContext, work: () => Promise<T>): Promise<T>;
   shotLog?(name: string, args: Record<string, unknown>): Promise<unknown>;
   createClips?(request: CreateClipsRequest): Promise<unknown>;
+  /** make_short, build_video and apply_edit_style (ADR-158). opening: only
+   * check the request and open the new project it works in. */
+  autoEdit?(tool: "make_short" | "build_video" | "apply_edit_style", args: Record<string, unknown>, opening?: boolean): Promise<unknown>;
   exportProjects?(request: ExportProjectsRequest): Promise<unknown>;
   /** False where export_video and export_versions cannot write files (the
    * browser build), so the instructions say so before a model plans on it. */
@@ -441,10 +433,13 @@ const OVERRIDES_SCHEMA: JsonSchema = {
   },
 };
 
-interface AppTool {
+export interface AppTool {
   name: string;
   description: string;
   inputSchema: JsonSchema;
+  /** Opens the project the tool works in, before its job is bound to one:
+   * opening another project ends every job of the last (make_short). */
+  open?(host: McpHost, args: Record<string, unknown>): Promise<void>;
   call(host: McpHost, args: Record<string, unknown>): Promise<ToolResult> | ToolResult;
 }
 
@@ -962,9 +957,10 @@ APP_TOOLS.push(
   {
     name: "get_transcript",
     description: "Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds and model (default base.en). A last word's end can run on into the silence after it: trust starts, and a sentence's end is where its last word was said, not where the next begins.",
-    inputSchema: obj({ clip_id: clipId, words: { type: "boolean", description: "false: the sentences alone (default true: every word too)" } }, ["clip_id"]),
+    inputSchema: obj({ clip_id: clipId, asset_id: { type: "string", description: "Instead of a clip: a file in the project, read before any of it is placed (to choose make_short's start and end)" }, start: { type: "number", minimum: 0, description: "With asset_id: source seconds to read from; default 0" }, end: { type: "number", minimum: 0, description: "With asset_id: source seconds to read to; default the file's end" }, words: { type: "boolean", description: "false: the sentences alone (default true: every word too)" } }),
     call: async (h, a) => {
-      const r = (await h.ai("clipTranscript", String(a.clip_id), {})) as { words?: { text: string; start: number; end: number }[] };
+      if (!a.clip_id === !a.asset_id) throw new Error("give clip_id (a clip on the timeline) or asset_id (a file), one of them");
+      const r = (await h.ai("clipTranscript", String(a.clip_id ?? ""), given({ assetId: a.asset_id, from: a.start, to: a.end }))) as { words?: { text: string; start: number; end: number }[] };
       const { words = [], ...rest } = r;
       return appJson({ ...rest, sentences: sentencesOf(words), ...(a.words === false ? {} : { words }) });
     },
@@ -1417,7 +1413,10 @@ APP_TOOLS.push(
   },
 );
 
+APP_TOOLS.push(...autoEditTools);
+
 const LONG_TOOLS = new Set([
+  ...autoEditTools.map((t) => t.name),
   "find_highlights", "get_transcript", "auto_captions", "remove_filler_words", "remove_silences", "split_scenes", "mark_beats", "normalize_loudness", "duck_under_speech", "analyze_music", "review_voiceover", "add_voiceover", "text_to_speech", "retake_voiceover", "generate_music", "match_color", "auto_adjust", "create_clips", "remove_background", "text_behind_subject", "reduce_noise", "stabilize_clip", "track_motion", "auto_reframe", "sync_audio", "measure_loudness", "export_projects", "export_video", "export_versions", "add_sound_effect", "add_ambience", "import_media", "create_proxies", "delete_proxies", "preview_audio", "preview_media", "preview_frames", "preview_motion", "preview_frame", "check_project",
 ]);
 /**
@@ -1671,6 +1670,12 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
               return undefined;
             }
           };
+          // A retry of a call that opened its own project follows that call's
+          // job: opening another would end it.
+          const { wait: hold, ...same } = args;
+          const retried = app.open && jobsFor(host).all().find((j) => j.tool === name && j.state === "running" && jobArgs.get(j.job_id) === JSON.stringify(same));
+          if (retried) return ok(req.id, json(jobAnswer(await jobsFor(host).wait(retried.job_id, Number(hold ?? 45)))));
+          await app.open?.(host, args);
           const before = annotations(name).readOnlyHint ? undefined : look();
           const invoke = async () => {
             const r = await app.call(host, args);

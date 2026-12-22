@@ -15,7 +15,7 @@ import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input, VideoSampleSink, type 
 import { DECODE_PREROLL, mediaOrigin, soundOrigin } from "./media";
 import { LoudnessMeter } from "../lib/analysis/loudness";
 import { TruePeakMeter } from "../lib/analysis/truePeak";
-import { contentScore, DEFAULT_WEIGHTS, LUMA_WEIGHTS, rgbaToHsv } from "../lib/analysis/scenes";
+import { contentScore, DEFAULT_WEIGHTS, LUMA_WEIGHTS, rgbaToHsv, smallFromI420 } from "../lib/analysis/scenes";
 import type { Asset, Compressor } from "../lib/project/types";
 import { compressorNodes } from "./audio";
 import { platform } from "../platform";
@@ -311,11 +311,22 @@ export async function measureLoudness(asset: Asset, from: number, to: number, on
  * time against 11 ms here (decoding it is under 2), so a reel's shot list
  * took as long as the reel. The pixels are the canvas's own scaling either way.
  */
-async function* smallFrames(track: InputVideoTrack, width: number, height: number | undefined, from: number, to: number, signal?: AbortSignal): AsyncGenerator<{ timestamp: number; rgba: Uint8ClampedArray }> {
-  let ctx: OffscreenCanvasRenderingContext2D | undefined;
+async function* smallFrames(track: InputVideoTrack, width: number, height: number | undefined, from: number, to: number, signal?: AbortSignal, direct = false): AsyncGenerator<{ timestamp: number; rgba: Uint8ClampedArray }> {
+  let ctx: OffscreenCanvasRenderingContext2D | undefined, raw = new Uint8Array(0), small: Uint8ClampedArray | undefined;
   for await (const sample of new VideoSampleSink(track).samples(from, to)) {
     try {
       signal?.throwIfAborted();
+      // Decoded in memory and upright: read it there. A frame on the GPU, or one
+      // to be turned, goes through the canvas.
+      if (direct && sample.format === "I420" && !sample.rotation) {
+        const need = sample.allocationSize();
+        if (raw.length < need) raw = new Uint8Array(need);
+        const planes = await sample.copyTo(raw);
+        const h = height ?? Math.max(1, Math.round((width * sample.displayHeight) / sample.displayWidth));
+        small = smallFromI420(raw, planes, sample.visibleRect.width, sample.visibleRect.height, width, h, small);
+        yield { timestamp: sample.timestamp, rgba: small };
+        continue;
+      }
       ctx ??= new OffscreenCanvas(width, height ?? Math.max(1, Math.round((width * sample.displayHeight) / sample.displayWidth))).getContext("2d", { willReadFrequently: true })!;
       const { width: w, height: h } = ctx.canvas;
       sample.draw(ctx, 0, 0, w, h);
@@ -388,7 +399,7 @@ export async function frameScores(
     let prev: Uint8Array | null = null;
     let spare: Uint8Array | undefined;
     const report = throttle(onProgress);
-    for await (const { timestamp, rgba } of smallFrames(track, opts.width ?? 128, undefined, t0 + from, t0 + to, signal)) {
+    for await (const { timestamp, rgba } of smallFrames(track, opts.width ?? 128, undefined, t0 + from, t0 + to, signal, true)) {
       const hsv = rgbaToHsv(rgba, spare);
       scores.push(prev ? contentScore(prev, hsv, weights) : 0);
       times.push(timestamp - t0);
@@ -424,9 +435,11 @@ export async function sourceFrames(asset: Asset, times: number[], width: number,
     const t0 = await mediaOrigin(track, await input.getPrimaryAudioTrack());
     const sink = new CanvasSink(track, { width, fit: "contain" });
     const out: (CanvasImageSource | null)[] = [];
-    for (const t of times) {
+    // One pass over the file: asking for each time by itself decodes again
+    // from the keyframe before it.
+    for await (const got of sink.canvasesAtTimestamps(times.map((t) => t0 + Math.max(0, Math.min(t, asset.duration - 1e-3))))) {
       signal?.throwIfAborted();
-      out.push((await sink.getCanvas(t0 + Math.max(0, Math.min(t, asset.duration - 1e-3))))?.canvas ?? null);
+      out.push(got?.canvas ?? null);
     }
     return out;
   } finally {

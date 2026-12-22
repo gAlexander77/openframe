@@ -55,6 +55,21 @@ describe("punch_in_cuts", () => {
     expect(framing(fewer)).toEqual([[1, 0, 0], [1.15, 0, 0.015]]);
   });
 
+  it("punches in on the moments named: split there, larger, and back out after", () => {
+    const report: CommandReport = {};
+    const q = runCommand(shots(["v", 0, 6]), "punch_in_cuts", { moments: [{ start: 1, end: 2.5 }] }, report);
+    expect(main(q).map((c) => [c.start, clipEnd(c), +c.transform.scale.toFixed(2)])).toEqual([[0, 30, 1], [30, 75, 1.3], [75, 180, 1]]);
+    expect(report.notes?.[0]).toContain("Punched in on 1 moment at 1.3x");
+    // Over a cut's own punch-in it is the larger framing, not both, and off takes both away.
+    const both = runCommand(runCommand(talk(), "punch_in_cuts", {}), "punch_in_cuts", { moments: [{ start: 2, end: 4 }], scale: 1.4 });
+    expect(framing(both)[1][0]).toBe(1.4);
+    expect(framing(runCommand(both, "punch_in_cuts", { off: true })).map((c) => c[0])).toEqual([1, 1, 1]);
+    // No sliver is left at a clip's edge.
+    expect(main(runCommand(shots(["v", 0, 6]), "punch_in_cuts", { moments: [{ start: 0.1, end: 5.9 }] }))).toHaveLength(1);
+    expect(() => runCommand(talk(), "punch_in_cuts", { moments: [{ start: 2, end: 2 }] })).toThrow("moments[0]: end must be after start");
+    expect(() => runCommand(talk(), "punch_in_cuts", { moments: [{ start: 40, end: 42 }] })).toThrow("no video on the main track");
+  });
+
   it("knows a jump cut from a split and from a cutaway between two pieces", () => {
     // Split with nothing removed: the file goes on, nothing to hide.
     expect(() => runCommand(shots(["v", 0, 2], ["v", 2, 2]), "punch_in_cuts", {})).toThrow("no jump cuts on the main track");

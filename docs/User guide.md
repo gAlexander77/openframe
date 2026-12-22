@@ -691,6 +691,34 @@ External agents connect only after the user enables "Allow AI agents".
 Codex CLI and Claude Code setup), headless rendering, and the `openframe`
 command line. [[AI tools]] records the algorithms and limits.
 
+## Make a short in one step
+
+Open **Styles** in the library. Each card is a whole look: captions, zooms on
+the important words, color, music under the voice and sound effects.
+
+**From a recording.** Import a video of someone talking, choose a style,
+write an opening title if you want one, pick the recording and the longest it
+may be, and press **Make a short**. OpenFrame opens a new vertical project,
+frames the speaker, cuts the pauses and fillers and applies the style. Your
+open project stays as it was; both are on the home screen.
+
+**On an edit you have.** With the talking video on the main track, choose a
+style and press **Apply to timeline**. Try another style the same way: it
+takes the place of the last one. One undo takes a style away.
+
+Turn off **Captions**, **Punch-ins**, **Music** or **Sound effects** to leave
+that part alone. **Split stack** also asks for a second video to play under
+the speaker.
+
+Everything it adds is an ordinary clip or setting, so change or delete any of
+it. If something was left out (no speech, no clear room for the title), the
+tab says so, and **things to check** opens the Check tab. The first time, the
+speech model downloads; after that it works offline. A minute of recording
+takes about a minute or two, mostly listening.
+
+An agent can do the same with `make_short` and `apply_edit_style`, place
+cutaways on the words that name them, and make a whole video from a plan of
+shots with `build_video`. See [[Automation]].
 ## Generate music
 
 Open the library's **Audio** tab: under your audio files, the **Generate

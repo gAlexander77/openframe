@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, rgbaToHsv, sceneCuts } from "./scenes";
+import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
 
 const px = (...rgb: number[]) => rgbaToHsv([rgb[0], rgb[1], rgb[2], 255]);
 
@@ -120,5 +120,34 @@ describe("adaptive vs content on camera motion", () => {
   it("adaptive treats a spike after perfectly still frames as a cut", () => {
     const still = Array.from({ length: 40 }, (_, i) => (i === 20 ? 40 : 0));
     expect(adaptiveCuts(still)).toEqual([20]);
+  });
+});
+
+describe("smallFromI420", () => {
+  // 8 x 8: the left half red, the right half white, BT.709 limited range,
+  // rows padded past the picture as a decoder pads them.
+  const stride = 12, half = 6;
+  const data = new Uint8Array(stride * 8 + half * 4 * 2).fill(7);
+  const u = stride * 8, v = u + half * 4;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) data[y * stride + x] = x < 4 ? 63 : 235;
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    data[u + y * half + x] = x < 2 ? 102 : 128;
+    data[v + y * half + x] = x < 2 ? 240 : 128;
+  }
+  const planes = [{ offset: 0, stride }, { offset: u, stride: half }, { offset: v, stride: half }];
+
+  it("reads colors from the planes and skips the rows' padding", () => {
+    const px = smallFromI420(data, planes, 8, 8, 2, 1);
+    for (const [i, want] of [255, 0, 0, 255, 255, 255, 255, 255].entries()) expect(Math.abs(px[i] - want), `byte ${i}`).toBeLessThanOrEqual(3);
+  });
+  it("averages what falls into one pixel", () => {
+    const [r, g, b] = smallFromI420(data, planes, 8, 8, 1, 1);
+    expect(r).toBeGreaterThan(245);
+    expect(g).toBeGreaterThan(110);
+    expect(Math.abs(g - b)).toBeLessThanOrEqual(3);
+  });
+  it("writes into the picture it is given", () => {
+    const out = new Uint8ClampedArray(8);
+    expect(smallFromI420(data, planes, 8, 8, 2, 1, out)).toBe(out);
   });
 });

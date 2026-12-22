@@ -682,6 +682,38 @@ done.
 `describe_project` now names a clip's `name` and `group`, so an
 element's parts are easy to find.
 
+### A finished edit in one call
+
+Three tools make a whole edit and answer with what they added, what the
+check found and six frames ([[ADR-158 A finished short in one call]]). Fix
+single things afterwards with the other tools.
+
+**From a recording:** read it, choose the moment, make it.
+
+```json
+{ "name": "get_transcript", "arguments": { "asset_id": "a_1", "words": false } }
+{ "name": "make_short", "arguments": { "asset_id": "a_1", "start": 62.5, "end": 101,
+    "style": "boldPunch", "hook": "Nobody tells you this",
+    "highlight_words": ["ten percent", "never"],
+    "cues": [{ "phrase": "the old factory", "asset_id": "a_2", "in": 12 }] } }
+```
+
+`get_transcript` takes `asset_id` for a file that is not on the timeline yet,
+and what it heard is used again by `make_short`. Cues name the words they
+belong to, so they stay right wherever the cuts fall. The new project becomes
+the open one; the source project is saved.
+
+**From a plan:** `build_video` takes `shots`, each with one of `asset_id`,
+`file` or `color`, and any of `line`, `duration` or `beats`, `region` and
+`to_region`, `title`, `callout`, `transition`, `sound`. A shot lasts as long
+as its line. Send it with `dry_run: true` first: the answer lists everything
+wrong with the plan at once.
+
+**On the open timeline:** `apply_edit_style`. Call it again with another
+`style` to compare; the last one is taken away first.
+
+`notes` in an answer names what was left out and why (a phrase nobody says,
+no room for a title, no speech).
 ### Review a screen recording in each delivery shape
 
 1. Read the control's position using `preview_media` with one source time

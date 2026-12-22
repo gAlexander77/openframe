@@ -248,6 +248,17 @@
 .cap-look { display: grid; gap: 6px; justify-items: center; padding: 10px 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); color: var(--text-2); font-size: var(--fs-xs); }
 .cap-look:hover { border-color: var(--accent); }
 .cap-look-sample { font-size: 15px; line-height: 1.2; white-space: nowrap; }
+.cap-look[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-3); color: var(--text-1); }
+
+.styles-tab { display: grid; align-content: start; gap: 12px; }
+.styles-blurb { margin: 0; min-height: 2.7em; font-size: var(--fs-xs); line-height: 1.35; color: var(--text-2); }
+.styles-field { display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--text-2); }
+.styles-field .field { width: 100%; min-width: 0; }
+.styles-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 16px; }
+.styles-parts label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); }
+.styles-short { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.styles-short p, .styles-done p { margin: 0; font-size: var(--fs-xs); line-height: 1.35; color: var(--text-2); overflow-wrap: anywhere; }
+.styles-done { display: grid; gap: 6px; justify-items: start; }
 
 .media-card { position: relative; }
 .media-proxy-select { position: absolute; left: 4px; top: 4px; z-index: 3; line-height: 1; }

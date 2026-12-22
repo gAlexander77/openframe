@@ -4,6 +4,7 @@ import { memorySnapshot } from "./engine/memory";
 import { jobs, runJob } from "./state/jobs";
 import { findAssetHighlights, type HighlightRequest } from "./state/highlights";
 import { createClips } from "./state/clips";
+import { autoEditTool } from "./state/buildVideo";
 import { exportProjects } from "./state/export";
 import { createProxies, deleteProxies } from "./state/proxies";
 import { playbackProxyState } from "./engine/playbackProxies";
@@ -315,6 +316,7 @@ const mcpHost: McpHost = {
   jobs, runJob,
   jobScope: () => (needProject(), { project: store.document().id, signal: projectWork.signal() }),
   createClips: request => (needProject(), createClips(request)),
+  autoEdit: autoEditTool,
   exportProjects,
   name: APP_NAME,
   version: __APP_VERSION__,

@@ -7,12 +7,21 @@
 // tracked or pushed-in piece) is scaled key by key, which is the framing a
 // vertical short's pieces usually have.
 
-import { clipEnd, sourceTimeAt } from "./project/ops";
+import { clipEnd, sourceTimeAt, splitClip, updateClip } from "./project/ops";
 import type { Clip, Id, Keyframe, Project, Punch, VideoClip } from "./project/types";
 
 export const PUNCH_SCALE = 1.15;
 /** Where a framed face sits: the point kept in place by default. */
 export const PUNCH_FOCUS = { x: 0.5, y: 0.4 };
+/** A punch-in on a key word: more than a cut's, so it reads as emphasis. */
+export const MOMENT_SCALE = 1.3;
+/** Frames: a piece shorter than this is left with its neighbor. */
+const MIN_PIECE = 6;
+
+/** The point kept in place: one for all, or by where a piece plays (timeline
+ * frames), as speakers change seats from shot to shot. */
+export type Focus = { x: number; y: number } | ((from: number, to: number) => { x: number; y: number } | undefined);
+const focusAt = (f: Focus | undefined, from: number, to: number) => (typeof f === "function" ? f(from, to) : f) ?? PUNCH_FOCUS;
 
 export interface PunchResult {
   project: Project;
@@ -68,8 +77,8 @@ function jumps(p: Project, a: Clip, b: Clip): boolean {
  * main track's clips), by `scale` about `focus` (fractions of the frame
  * from its top left). `off` takes the punch-ins away instead.
  */
-export function punchInCuts(p: Project, o: { ids?: Id[]; scale?: number; focus?: { x: number; y: number }; off?: boolean } = {}): PunchResult {
-  const scale = o.scale ?? PUNCH_SCALE, focus = o.focus ?? PUNCH_FOCUS;
+export function punchInCuts(p: Project, o: { ids?: Id[]; scale?: number; focus?: Focus; off?: boolean } = {}): PunchResult {
+  const scale = o.scale ?? PUNCH_SCALE;
   const only = o.ids ? new Set(o.ids) : null;
   const next = new Map<Id, VideoClip>();
   const out: PunchResult = { project: p, cuts: 0, pieces: 0, punched: [] };
@@ -85,6 +94,7 @@ export function punchInCuts(p: Project, o: { ids?: Id[]; scale?: number; focus?:
       run.forEach((c, i) => {
         const base = unpunched(c);
         if (o.off || run.length < 2 || i % 2 === 0) return void (base !== c && next.set(c.id, base));
+        const focus = focusAt(o.focus, c.start, clipEnd(c));
         const big = scaled(base, scale, focus.x, focus.y);
         const punch: Punch = { scale, fx: focus.x, fy: focus.y, to: scaleOf(big) };
         next.set(c.id, { ...big, punch });
@@ -104,4 +114,37 @@ export function punchInCuts(p: Project, o: { ids?: Id[]; scale?: number; focus?:
   }
   if (next.size) out.project = { ...p, tracks: p.tracks.map((t) => (t.clips.some((c) => next.has(c.id)) ? { ...t, clips: t.clips.map((c) => next.get(c.id) ?? c) } : t)) };
   return out;
+}
+
+/**
+ * Punch in on moments that matter (a key phrase, a reaction): the video
+ * clip under each [from, to) of `spans` (timeline frames) on the main track
+ * is split there and that piece drawn `scale` times larger about `focus`,
+ * in at the word and back out after it. A piece already punched in at a
+ * jump cut takes the larger framing instead of both.
+ */
+export function punchMoments(p: Project, spans: { from: number; to: number }[], o: { scale?: number; focus?: Focus } = {}): { project: Project; punched: Id[] } {
+  const scale = o.scale ?? MOMENT_SCALE;
+  const punched: Id[] = [];
+  for (const s of spans) {
+    const under = p.tracks.find((t) => t.main && !t.locked)?.clips.filter((c) => c.type === "video" && !c.freeze && c.start < s.to && clipEnd(c) > s.from) ?? [];
+    for (const { id, start, duration } of under) {
+      const from = Math.max(start, s.from), to = Math.min(start + duration, s.to);
+      // A sliver on either side of a cut would only flicker.
+      if (to - from < MIN_PIECE) continue;
+      const focus = focusAt(o.focus, from, to);
+      let piece = id;
+      if (from - start >= MIN_PIECE) {
+        p = splitClip(p, id, from);
+        piece = p.tracks.flatMap((t) => (t.main ? t.clips : [])).find((c) => c.start === from)!.id;
+      }
+      if (start + duration - to >= MIN_PIECE) p = splitClip(p, piece, to);
+      p = updateClip(p, piece, (c) => {
+        const big = scaled(unpunched(c as VideoClip), scale, focus.x, focus.y);
+        return { ...big, punch: { scale, fx: focus.x, fy: focus.y, to: scaleOf(big) } };
+      });
+      punched.push(piece);
+    }
+  }
+  return { project: p, punched };
 }

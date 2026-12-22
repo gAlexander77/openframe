@@ -81,7 +81,7 @@ import { isFootage, placeOnTop, placeStack, underAdjustmentNote } from "./overla
 import { COUNTER_FORMATS, COUNTER_MAX_DECIMALS, COUNTER_TOKEN } from "./counter";
 import { creditsRoll, creditsStyle, CREDITS_BLOCK, CREDITS_LINE_SECONDS } from "./credits";
 import { cutNeighbors, soundMate, splitEdit } from "./project/splitEdit";
-import { punchInCuts, PUNCH_FOCUS, PUNCH_SCALE } from "./punchIn";
+import { MOMENT_SCALE, PUNCH_FOCUS, PUNCH_SCALE, punchInCuts, punchMoments } from "./punchIn";
 import { AngleError, switchAngles } from "./multicam";
 import { FEATHER_MAX, LINE_WIDTH, parseColor } from "./shapes";
 import { cleanShadow, SHADOW_BLUR_MAX, SHADOW_DEFAULT, SHADOW_OFFSET_MAX, SHADOW_PARAMS } from "./shadow";
@@ -465,7 +465,7 @@ const RADIAL_FIELDS: Record<string, JsonSchema> = {
   radius: S.num("Radial: where `to` is reached, a fraction of the box's half size (default 1, its sides)", { minimum: 0.001, maximum: 10 }),
 };
 
-const REGION_SCHEMA = S.obj(
+export const REGION_SCHEMA = S.obj(
   {
     x: S.num("Left edge, a fraction of the picture's width", { minimum: 0, maximum: 1 }),
     y: S.num("Top edge, a fraction of its height", { minimum: 0, maximum: 1 }),
@@ -1105,14 +1105,25 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "punch_in_cuts",
-    description: `Hide the jump cuts in a talking head by punching in: where two pieces of one shot meet with something cut out between them (after remove_silences, remove_filler_words or cut_ranges), every other piece is drawn a little larger, so each cut reads as a change of shot size instead of a jump. The standard fix for interviews, vlogs and shorts cut from one take; suggest_edit_points advises it cut by cut. scale is how much larger (default ${PUNCH_SCALE}: 1.1 to 1.25 reads as meant, less reads as a mistake); focus is the point of the frame that stays where it is, fractions from its top left (default {x: ${PUNCH_FOCUS.x}, y: ${PUNCH_FOCUS.y}}, where a framed face sits: put it on the eyes when the speaker is off center, as preview_frame shows). Every video clip on the main track is considered unless clip_ids names them. Calling again starts from each piece's own framing, so it never compounds, and after more cuts it evens the pattern out; off: true removes the punch-ins. Framing that is keyed (auto_reframe, a frame_region move, tracking) is scaled key by key, so frame the take first and punch in after; a piece reframed since its punch-in keeps the new framing as its own. A cutaway over a cut hides it too: punch in where there is none.`,
+    description: `Hide the jump cuts in a talking head by punching in: where two pieces of one shot meet with something cut out between them (after remove_silences, remove_filler_words or cut_ranges), every other piece is drawn a little larger, so each cut reads as a change of shot size instead of a jump. The standard fix for interviews, vlogs and shorts cut from one take; suggest_edit_points advises it cut by cut. scale is how much larger (default ${PUNCH_SCALE}: 1.1 to 1.25 reads as meant, less reads as a mistake); focus is the point of the frame that stays where it is, fractions from its top left (default {x: ${PUNCH_FOCUS.x}, y: ${PUNCH_FOCUS.y}}, where a framed face sits: put it on the eyes when the speaker is off center, as preview_frame shows). Every video clip on the main track is considered unless clip_ids names them. moments punches in on stretches you name instead (a key phrase, a reaction: the emphasis zoom of short-form edits), splitting the shot there: from the word itself to the end of its phrase, 1 to 3 s, every 4 s or more, at ${MOMENT_SCALE}x unless scale says; do the cuts first, then the moments. Calling again starts from each piece's own framing, so it never compounds, and after more cuts it evens the pattern out; off: true removes the punch-ins. Framing that is keyed (auto_reframe, a frame_region move, tracking) is scaled key by key, so frame the take first and punch in after; a piece reframed since its punch-in keeps the new framing as its own. A cutaway over a cut hides it too: punch in where there is none.`,
     input: S.obj({
       clip_ids: S.ids("Video clips to consider; default every video clip on the main track"),
       scale: S.num(`How much larger the punched-in pieces are; default ${PUNCH_SCALE}`, { minimum: 1.02, maximum: 2 }),
       focus: S.obj({ x: S.num("Across the frame, 0 left to 1 right", { minimum: 0, maximum: 1 }), y: S.num("Down the frame, 0 top to 1 bottom", { minimum: 0, maximum: 1 }) }, ["x", "y"], `The point of the frame that stays where it is; default {x: ${PUNCH_FOCUS.x}, y: ${PUNCH_FOCUS.y}}`),
+      moments: { type: "array", description: "Punch in on these stretches of the main track instead of at its jump cuts", items: S.obj({ start: S.num("Timeline seconds it goes in, on the word", { minimum: 0 }), end: S.num("Timeline seconds it goes back out", { minimum: 0 }) }, ["start", "end"]) },
       off: S.bool("Remove the punch-ins instead"),
     }),
     run: (p, a, report) => {
+      if (a.moments !== undefined) {
+        if (a.off === true || a.clip_ids) throw new CommandError("give moments alone (they are on the main track), or clip_ids or off for the jump cuts");
+        const list = a.moments as { start: number; end: number }[];
+        const bad = list.findIndex((m) => m.end <= m.start);
+        if (bad >= 0) throw new CommandError(`moments[${bad}]: end must be after start`);
+        const m = punchMoments(p, list.map((x) => ({ from: f(p, x.start), to: f(p, x.end) })), { ...(a.scale !== undefined ? { scale: Number(a.scale) } : {}), ...(a.focus ? { focus: a.focus as { x: number; y: number } } : {}) });
+        if (!m.punched.length) throw new CommandError("no video on the main track plays at those moments");
+        if (report) (report.notes ??= []).push(`Punched in on ${m.punched.length} moment${m.punched.length === 1 ? "" : "s"} at ${a.scale ?? MOMENT_SCALE}x: ${m.punched.join(", ")}.`);
+        return m.project;
+      }
       const ids = a.clip_ids ? (a.clip_ids as Id[]).map((id) => clipOrThrow(p, id).clip.id) : undefined;
       const r = punchInCuts(p, { ...(ids ? { ids } : {}), ...(a.scale !== undefined ? { scale: Number(a.scale) } : {}), ...(a.focus ? { focus: a.focus as { x: number; y: number } } : {}), off: a.off === true });
       if (!r.cuts && a.off !== true) throw new CommandError(`no jump cuts ${ids ? "among those clips" : "on the main track"}: a jump cut is two pieces of one file that meet with something cut out between them (remove_silences and cut_ranges make them)`);

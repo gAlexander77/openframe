@@ -31,6 +31,7 @@ import {
   Upload,
   Video,
   WandSparkles,
+  Zap,
   X,
 } from "../icons";
 import { EFFECTS, FILTERS, TRANSITIONS } from "../lib/catalog";
@@ -55,6 +56,7 @@ import { addAmbience, auditionAmbience } from "../state/ambience";
 import { AMBIENCE } from "../lib/ambience";
 import { store, useEditor, type LeftTab } from "../state/store";
 import { CaptionsTab } from "./CaptionsTab";
+import { StylesTab } from "./StylesTab";
 import { EnginePreview } from "./EnginePreview";
 import { StickersTab } from "./StickersTab";
 import "./library.css";
@@ -81,6 +83,7 @@ const TABS: { id: LeftTab; label: string; icon: typeof Film }[] = [
   { id: "captions", label: "Captions", icon: Captions },
   { id: "filters", label: "Filters", icon: Palette },
   { id: "adjustment", label: "Adjustment", icon: SlidersHorizontal },
+  { id: "styles", label: "Styles", icon: Zap },
   { id: "ai", label: "AI tools", icon: WandSparkles },
   { id: "markers", label: "Markers", icon: Bookmark },
   { id: "timeline", label: "Timeline", icon: ListVideo },
@@ -147,6 +150,7 @@ export function LibraryPanel() {
         {tab === "filters" && <FiltersTab />}
         {tab === "adjustment" && <AdjustmentTab />}
         {tab === "captions" && <CaptionsTab />}
+      {tab === "styles" && <StylesTab />}
         {tab === "ai" && <AiToolsTab />}
         {tab === "markers" && <MarkersTab />}
         {tab === "timeline" && <TimelineIndex />}

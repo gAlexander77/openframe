@@ -134,6 +134,7 @@ export {
   Volume2,
   VolumeX,
   WandSparkles,
+  Zap,
   X,
   ZoomIn,
   ZoomOut,

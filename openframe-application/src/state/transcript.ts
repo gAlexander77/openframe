@@ -79,6 +79,21 @@ let hearing: Promise<void> = Promise.resolve();
 memoryOwners.register("transcript_words", () => ({ bytes: retainedBytes([heard, models, languages]), count: heard.size, estimated: true }), () => {
   heard.clear(); models.clear(); languages.clear(); busy?.abort(); hearing = Promise.resolve(); changed();
 });
+/** What these files were heard to say, to give back after the project
+ * changes (which forgets it): make_short opens a new project with a
+ * recording an agent has just read, and hearing it again takes minutes. */
+export function keepHeard(ids: Id[]): () => void {
+  const kept = ids.flatMap((id) => (heard.has(id) ? [[id, heard.get(id)!, models.get(id), languages.get(id)] as const] : []));
+  return () => {
+    for (const [id, words, model, language] of kept) {
+      heard.set(id, words);
+      if (model) models.set(id, model);
+      languages.set(id, language ?? null);
+    }
+    changed();
+  };
+}
+
 export interface Hearing { audio_seconds: number; elapsed_seconds: number; model: string; cached: boolean }
 
 /** Highlight refinement and clip tools share the same window cache and ASR
@@ -163,10 +178,16 @@ export const cancelTranscript = () => busy?.abort();
 
 /** For agents: hear the clip's track if needed and return the clip's words
  * in source seconds, ready for cut_ranges. */
-export async function clipTranscript(clipId: Id, opts: { model?: string } = {}) {
+export async function clipTranscript(clipId: Id, opts: { model?: string; assetId?: Id; from?: number; to?: number } = {}) {
   const signal = projectWork.capture();
   const notice = toast("Listening to clip\u2026", "progress");
   try {
+    // A file read before any of it is on the timeline (make_short).
+    if (opts.assetId) {
+      const { assetId, from = 0, to = Infinity, ...rest } = opts;
+      const hearing = await hearAsset(store.get().project, assetId, { ...rest, from, to }, signal, s => updateToast(notice, { progress: s.progress, text: `${s.stage} speech\u2026` }));
+      return { assetId, ...hearing, words: wordsIn(heard.get(assetId)?.words ?? [], from, to) };
+    }
     const loc = ops.findClip(store.get().project, clipId);
     if (!loc || (loc.clip.type !== "video" && loc.clip.type !== "audio")) throw new Error("Select a video or audio clip with speech");
     const hearing = await hearClip(store.get().project, loc.clip, opts, signal, s => updateToast(notice, { progress: s.progress, text: `${s.stage} speech\u2026` }));

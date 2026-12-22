@@ -36,6 +36,7 @@ export interface ToolInfo {
 
 export const TOOL_GROUPS: { name: string; blurb: string; tools: string[] }[] = [
   { name: "Start here", blurb: "Read before editing: the guide, the timeline and the names the tools accept.", tools: ["help", "describe_project", "find_clips", "list_catalog"] },
+  { name: "One call", blurb: "A finished edit in one call; then fix single things with the tools below.", tools: ["make_short", "build_video", "apply_edit_style"] },
   { name: "Projects", blurb: "Work in a new project so the user's own stay untouched.", tools: ["list_projects", "open_project", "new_project", "save_project_copy", "open_project_file", "collect_project", "import_timeline", "export_timeline", "set_project"] },
   { name: "Shot log", blurb: "Read what the picture and sound do, search moments, and choose cuts. Everything runs on this computer in the desktop app.", tools: ["analyze_footage", "get_shot_log", "find_shots", "suggest_edit_points", "describe_moment"] },
   { name: "Clips", blurb: "Find the best moments in a long stream, then turn them into finished clip projects and export the batch.", tools: ["find_highlights", "add_highlight_markers", "apply_stream_layout", "create_clips", "export_projects"] },
@@ -102,7 +103,7 @@ const READ_ONLY = new Set(["analyze_footage", "get_shot_log", "find_shots", "sug
 /** Tools that remove things (all are still undoable, but say so). */
 const DESTRUCTIVE = new Set(["delete_proxies", "delete_clips", "delete_track", "delete_markers", "remove_media", "cut_ranges", "cut_music", "lift_range", "remove_silences", "remove_filler_words", "close_gaps"]);
 /** Tools that reach outside the project: files on disk, downloads. */
-const OPEN_WORLD = new Set(["analyze_footage", "describe_moment","find_highlights", "create_clips", "export_projects", "create_proxies", "delete_proxies", "import_timeline", "export_timeline", "import_media", "export_video", "export_versions", "export_frame", "text_behind_subject", "remove_background", "text_to_speech", "add_voiceover", "retake_voiceover", "review_voiceover", "remove_filler_words", "get_transcript"]);
+const OPEN_WORLD = new Set(["make_short", "build_video", "apply_edit_style", "analyze_footage", "describe_moment","find_highlights", "create_clips", "export_projects", "create_proxies", "delete_proxies", "import_timeline", "export_timeline", "import_media", "export_video", "export_versions", "export_frame", "text_behind_subject", "remove_background", "text_to_speech", "add_voiceover", "retake_voiceover", "review_voiceover", "remove_filler_words", "get_transcript"]);
 
 const title = (name: string) => name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
@@ -124,6 +125,9 @@ export function annotations(name: string): { title: string; readOnlyHint?: true;
 /** One realistic call per tool that is easy to get wrong; tests check each
  * against its schema. Ids are placeholders an agent replaces. */
 export const EXAMPLES: Record<string, Record<string, unknown>> = {
+  make_short: { asset_id: "a_1", start: 42.5, end: 88, style: "boldPunch", hook: "The ocean is running a fever", highlight_words: ["two degrees", "coral"], cues: [{ phrase: "the reef", asset_id: "a_2", in: 4 }], music: { style: "ambient" } },
+  build_video: { name: "Tide pools", style: "pill", voice: "af_heart", shots: [{ asset_id: "a_1", in: 3, line: "Twice a day, this rock becomes a city." }, { asset_id: "a_2", line: "Every pool has its own weather.", to_region: { x: 0.3, y: 0.3, w: 0.4, h: 0.4 }, region: { x: 0, y: 0, w: 1, h: 1 } }, { asset_id: "a_3", duration: 2.5, title: "Look closer", sound: "pop" }], end_card: { headline: "Go at low tide" } },
+  apply_edit_style: { style: "serifAccent", hook: "What the ice remembers", highlight_words: ["800,000 years"] },
   analyze_footage: { asset_id: "a_vod", interval: 8, wait: 0 },
   get_shot_log: { asset_id: "a_vod", from: 30, to: 60 },
   find_shots: { query: '"MISSION CONTROL"', limit: 5 },

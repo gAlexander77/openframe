@@ -479,6 +479,9 @@ export function normalizeProject(raw: unknown): Project {
   for (const k of compounds) if (cyclic(k.id, [])) throw new ProjectError(`compounds: ${k.id} contains itself`);
   const markers = normalizeMarkers(raw.markers);
   const brand = normalizeBrand(raw.brand, assetIds);
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const styled = raw.autoEdit;
+  const autoEdit = isObj(styled) && typeof styled.style === "string" ? { style: styled.style, clips: strings(styled.clips), ...(strings(styled.pushed).length ? { pushed: strings(styled.pushed) } : {}) } : undefined;
   return {
     schema: 1,
     id: typeof raw.id === "string" ? raw.id : base.id,
@@ -497,6 +500,7 @@ export function normalizeProject(raw: unknown): Project {
     ...(luts.length ? { luts } : {}),
     ...(compounds.length ? { compounds } : {}),
     ...(brand ? { brand } : {}),
+    ...(autoEdit ? { autoEdit } : {}),
     createdAt: num(raw.createdAt, base.createdAt),
     updatedAt: num(raw.updatedAt, base.updatedAt),
   };

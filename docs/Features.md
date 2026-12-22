@@ -1772,6 +1772,39 @@ In the text inspector, expand **Style range**, choose a word, and set its color 
 
 Select two to four overlapping pictures and open **Layouts** in the inspector. A picture on the main track stays there (in picture in picture it must be the full-frame one), so the timeline never ripples; the others stack above it on Layout tracks. Tiles offer side-by-side, stacked, grid, triptych (three pictures), and picture-in-picture arrangements. **Fill** (the default) crops each picture to its cell; **Fit** shows the whole picture centered in it, for screen recordings (`fit: "contain"`, with `background` filling the cell behind it as an editable shape). The Layout tracks go directly above the highest of the chosen clips' tracks, so labels already above them stay on top. `apply_layout` also accepts gap and margin (fractions of the shorter canvas side), rounded mask radius, editable border shapes, and a slide or scale entrance. Clips are placed in input order, with the first PIP picture full frame. Layout replaces position, scale, rotation, crop, mask and their keys, plus clip animations, canvas fill, edge repetition and wiggle. Other effects remain. The whole layout is one undo step. Borders are separate shapes grouped with their pictures; remove an old border before applying another bordered layout.
 
+## Edit styles and one-step shorts
+
+A named short-form look over a whole edit ([[ADR-158 A finished short in one call]]).
+The Styles tab in the library does it by hand; `make_short`,
+`apply_edit_style` and `build_video` do it for an agent. The numbers and
+where they come from: [[Short-form edit styles]].
+
+- **Seven styles**: Bold punch, Moving pill, Serif accent, Quiet word, Split
+  stack, Paper and marker, Clean. Each sets the caption look and how many
+  words show, the shortest pause cut, punch-ins at the cuts and on key
+  words, a slow push, a grade, a music bed and how far it sits under the
+  voice, the title's type, a progress bar and sound effects.
+- **Apply to timeline** (`apply_edit_style`): the talking video already
+  there gets the style in one undo step. Another style takes the last one's
+  clips, pushes and punch-ins away first.
+- **Make a short** (`make_short`): a recording, or a stretch of one, in a new
+  vertical project. Framed on the speaker shot by shot, pauses and fillers
+  cut, stopped at a sentence's end within the length asked for, then the
+  style. What was already heard in the recording is not heard again.
+- **Build a video** (`build_video`, agents only): shots in order from a plan,
+  each with its picture, spoken line, region, move, title, callout,
+  transition and sound. The lines' voices set the shots' lengths and the
+  music is made to fit. The whole plan is checked first, and `dry_run` only
+  checks it.
+- **Cues on words**: a cutaway, title or sound names the phrase it belongs to
+  and arrives a tenth of a second before it is said, wherever the cuts moved
+  it. A phrase nobody says is reported.
+- **Key words**: the ones given, else numbers and strong words, colored in
+  the captions and punched in on (1.3 times in Bold punch) until the phrase
+  ends. `punch_in_cuts` takes the same `moments` by itself.
+- **Limits**: the speaker is found by what stands out, not by a face
+  detector, so two people or a busy background can be framed wrong; the
+  answer's `framing` says when a frame cuts its subject.
 ## Stream clips
 
 - **Stream clips:** Library > Layouts > **Stream: facecam over gameplay**

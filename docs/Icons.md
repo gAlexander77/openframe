@@ -14,6 +14,7 @@ not icons. Keep their SVG geometry with the feature that owns it.
 | AI assistant, an AI agent's notices | Bot |
 | Automatic tools, captions, adjustment | WandSparkles |
 | Effects | Sparkles |
+| Edit styles (one look over a whole edit) | Zap |
 | Main track magnet / snapping | Magnet / SeparatorVertical |
 | Linkage / unlink (clips; a marker and the clip it follows) | Link2 / Unlink2 |
 | Sync audio | Merge |

@@ -328,3 +328,16 @@ export function shiftedTogether(moved: Moved[], was: Map<string, Moved>): { list
   }
   return { listed: moved.filter((c) => listed.includes(c)), shifted };
 }
+
+/** Internal app results stay intact for the UI. MCP uses one spelling and
+ * precision; dynamic script/pronunciation keys are never renamed. */
+export function appAnswer(value: unknown): unknown {
+  if (typeof value === "number") return Number.isFinite(value) ? +value.toFixed(3) : null;
+  if (Array.isArray(value)) return value.map(appAnswer);
+  if (!value || typeof value !== "object") return value;
+  const names: Record<string, string> = { clipId: "clip_id", assetId: "asset_id", videoId: "video_id", clipIds: "clip_ids", limitedBy: "limited_by", subjectClipId: "subject_clip_id", textClipIds: "text_clip_ids", trackId: "track_id", firstFrame: "first_frame", lastFrame: "last_frame", truePeak: "true_peak", maxReduction: "max_reduction", thresholdDb: "threshold_db", floorDb: "floor_db", fellBack: "fell_back" };
+  const obj = value as Record<string, unknown>;
+  const out = Object.fromEntries(Object.entries(obj).map(([k, v]) => [names[k] ?? k, k === "text" && typeof v === "string" ? v.trim() : appAnswer(v)]));
+  if (typeof obj.gain === "number") out.gain_db = +(20 * Math.log10(obj.gain)).toFixed(1);
+  return out;
+}

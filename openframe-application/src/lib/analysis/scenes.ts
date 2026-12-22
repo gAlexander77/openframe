@@ -46,6 +46,41 @@ export function rgbaToHsv(rgba: ArrayLike<number>, out?: Uint8Array): Uint8Array
   return hsv;
 }
 
+/** Where each plane of an I420 picture starts, and its row length. */
+export interface PlaneAt { offset: number; stride: number }
+
+/**
+ * A decoded I420 picture as `w` x `h` RGBA, for frame scores: each pixel is
+ * the mean of a 4 x 4 grid of samples over its part of the picture. Read
+ * straight from the decoder's memory this costs a copy; drawn into a canvas
+ * and read back a 1080p frame cost 14 ms, four times its decoding. Colors
+ * are limited-range BT.709: scores compare frames of one file, so a file in
+ * another matrix shifts both frames alike.
+ */
+export function smallFromI420(data: Uint8Array, planes: PlaneAt[], width: number, height: number, w: number, h: number, out: Uint8ClampedArray = new Uint8ClampedArray(w * h * 4)): Uint8ClampedArray {
+  const [Y, U, V] = planes;
+  for (let j = 0, o = 0; j < h; j++) {
+    for (let i = 0; i < w; i++, o += 4) {
+      let y = 0, u = 0, v = 0;
+      for (let b = 0; b < 4; b++) {
+        const sy = Math.min(height - 1, Math.floor(((j + (b + 0.5) / 4) * height) / h));
+        const row = Y.offset + sy * Y.stride, cu = U.offset + (sy >> 1) * U.stride, cv = V.offset + (sy >> 1) * V.stride;
+        for (let a = 0; a < 4; a++) {
+          const sx = Math.min(width - 1, Math.floor(((i + (a + 0.5) / 4) * width) / w));
+          y += data[row + sx];
+          u += data[cu + (sx >> 1)];
+          v += data[cv + (sx >> 1)];
+        }
+      }
+      const l = 1.1644 * (y / 16 - 16), cb = u / 16 - 128, cr = v / 16 - 128;
+      out[o] = l + 1.7927 * cr;
+      out[o + 1] = l - 0.2132 * cb - 0.5329 * cr;
+      out[o + 2] = l + 2.1124 * cb;
+      out[o + 3] = 255;
+    }
+  }
+  return out;
+}
 /** ContentDetector's frame score: the weighted mean, over H, S and V, of
  * the mean absolute per-pixel difference from the previous frame. */
 export function contentScore(prev: Uint8Array, cur: Uint8Array, weights: Weights = DEFAULT_WEIGHTS): number {

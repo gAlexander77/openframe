@@ -385,6 +385,9 @@ export async function assetShots(assetId: Id): Promise<{ start: number; end: num
   }
 }
 
+/** Where a file's shots change, if its shots have been listed (assetShots). */
+export const knownCuts = (src: string): number[] | undefined => shotLists.get(src)?.slice(1).map((s) => s.start);
+
 export interface BeatAnalysis {
   /** Source seconds. */
   beats: number[];
