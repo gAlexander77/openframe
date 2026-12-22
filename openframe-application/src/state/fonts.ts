@@ -6,6 +6,8 @@
 // back to the system font, as in CapCut.
 
 import { useSyncExternalStore } from "react";
+import { player } from "../engine/player";
+import { fontsArrived } from "../engine/text";
 import { sourceName } from "../lib/mediaKind";
 import { platform } from "../platform";
 import { toast } from "./toast";
@@ -32,10 +34,20 @@ async function fontsDir() {
   return (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true });
 }
 
+/** Load every face of styles/fonts.css. Exports wait for them as well:
+ * document.fonts.ready holds while one loads. One that will not load leaves
+ * its family to the fallback, which check_project names. */
+export async function loadBundledFonts() {
+  await Promise.allSettled([...document.fonts].map((face) => face.load()));
+}
+
 async function register(family: string, data: ArrayBuffer) {
   const face = new FontFace(family, data);
   await face.load();
   document.fonts.add(face);
+  // A title already on screen in this font's stead is drawn again.
+  fontsArrived();
+  player.request();
   if (!imported.includes(family)) imported = [...imported, family].sort((a, b) => a.localeCompare(b));
 }
 

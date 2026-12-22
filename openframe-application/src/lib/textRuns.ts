@@ -15,6 +15,7 @@ export function cleanRuns(raw: unknown, length: number): TextRun[] {
     if (weight !== undefined) r.weight = weight;
     for (const k of ["italic", "underline"] as const) if (typeof v[k] === "boolean") r[k] = v[k];
     if (typeof v.scale === "number" && Number.isFinite(v.scale)) r.scale = Math.min(4, Math.max(0.25, v.scale));
+    if (typeof v.font === "string" && v.font.trim()) r.font = v.font;
     if (Object.keys(r).length > 2) runs.push(r);
   }
   const points = [...new Set(runs.flatMap(r => [r.start, r.end]))].sort((a, b) => a - b);
@@ -78,6 +79,9 @@ export function runStyle(base: TextStyle, offset: number): TextStyle {
   if (!r) return base;
   return { ...base, ...r, size: base.size * (r.scale ?? 1), ...(r.color && !r.gradient ? { gradient: undefined } : {}) };
 }
+
+/** The families a title draws in: its own, and its runs'. */
+export const fontsOf = (s: TextStyle): string[] => [s.font, ...(s.runs ?? []).flatMap((r) => r.font ?? [])];
 
 export function runSegments(text: string, start: number, style: TextStyle) {
   const ends = [...new Set([start, start + text.length, ...(style.runs ?? []).flatMap(r => [r.start, r.end]).filter(n => n > start && n < start + text.length)])].sort((a,b) => a-b);

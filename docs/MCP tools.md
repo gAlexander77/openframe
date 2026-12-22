@@ -119,7 +119,7 @@ Example:
 
 ### list_catalog
 
-Every name the edit tools accept. With no section: an index of all sections (effects, transitions, animations, filters, text_templates, caption_looks, speed_presets, sound_effects, voice_presets, ambience, voices, blend_modes, mask_shapes, fonts, canvas_ratios, export_presets, sticker_motions, stickers, param_paths). With a section: its details, such as each effect's parameters with ranges and defaults, or each voice's accent, gender, grade, character and what to cast it for. section stickers with a query searches the sticker library.
+Every name the edit tools accept. With no section: an index of all sections (effects, transitions, animations, filters, text_templates, caption_looks, highlight_styles, speed_presets, sound_effects, voice_presets, ambience, voices, blend_modes, mask_shapes, fonts, canvas_ratios, export_presets, sticker_motions, stickers, param_paths). With a section: its details, such as each effect's parameters with ranges and defaults, or each voice's accent, gender, grade, character and what to cast it for. section stickers with a query searches the sticker library.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -439,7 +439,7 @@ Make and save one edited project per source moment, sharing the VOD and its play
 | `template.split` | number |  | Facecam share of height; default 0.35 (0.1..0.9) |
 | `template.captions` | false \| { words, look, y } |  | Default two words at a time in pop look; false disables captions |
 | `template.captions.words` | integer |  | Words per caption; default 2 (1..3) |
-| `template.captions.look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "minimal" |  | Caption look; default pop |
+| `template.captions.look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | Caption look; default pop |
 | `template.captions.y` | number |  | Caption vertical offset from canvas center; default the look's safe position (-0.5..0.5) |
 | `template.hook` | boolean |  | Default true: title as a brand headline for the opening 2.5 seconds |
 | `template.credit` | { name, handle, platform } |  | When given, a small opening credit for 3 seconds and an appended 2-second Follow end card |
@@ -2132,7 +2132,7 @@ Add a text (title) clip. Position x/y are offsets from the canvas center as frac
 | `duration` | number | yes | Seconds (0.001..) |
 | `x` | number |  | Horizontal offset, -0.5..0.5 |
 | `y` | number |  | Vertical offset, -0.5..0.5 |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text) |
 | `style.font` | string |  | Font family |
 | `style.size` | number |  | Pixels at 1080p canvas height (4..) |
 | `style.color` | string |  | CSS color |
@@ -2141,6 +2141,11 @@ Add a text (title) clip. Position x/y are offsets from the canvas center as frac
 | `style.italic` | boolean |  | Italic |
 | `style.align` | "left" \| "center" \| "right" |  | Alignment |
 | `style.highlight` | string |  | Captions: color of the word being spoken; an empty string turns it off |
+| `style.highlightStyle` | "color" \| "pop" \| "pill" \| "dim" |  | Captions: what the spoken word does besides: color (nothing more, the default), pop (grows and settles as it is said), pill (a rounded box of the highlight color glides from word to word) or dim (words still to come are faint) |
+| `style.pill` | { padding, radius, color } |  | The pill's shape and its word's color; left out, they follow the type size and the highlight color |
+| `style.pill.padding` | number |  | Pixels at each side of the word (0..) |
+| `style.pill.radius` | number |  | Corner radius, pixels (0..) |
+| `style.pill.color` | string |  | CSS color of the word on the pill; an empty string returns to black or white, whichever reads on it |
 | `style.case` | "none" \| "upper" \| "lower" \| "title" |  | Letter case as shown (the text is kept): none, upper, lower or title |
 | `style.background` | { color, padding, radius } |  | A box behind the text, so it reads over busy footage; an empty color removes it |
 | `style.background.color` | string | yes | CSS color, e.g. rgba(0,0,0,0.6) |
@@ -2191,7 +2196,7 @@ Change text clips' style with clip_ids (or clip_id). New text requires exactly o
 | `clip_id` | string |  | Text clip id; alternatively use clip_ids |
 | `clip_ids` | string[] |  | Text clips receiving the same style; text requires one clip |
 | `text` | string |  | New words; one clip only |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 
 Example:
 
@@ -2220,7 +2225,8 @@ Style characters within a title. UTF-16 offsets are end-exclusive. Alternatively
 | `italic` | boolean |  | Italic letters |
 | `underline` | boolean |  | Underline letters |
 | `scale` | number |  | Size multiplier relative to the base size (0.25..4) |
-| `style` | { color, gradient, weight, italic, underline, scale } |  | The same fields as one object, as set_text takes its style; the flat ones win |
+| `font` | string |  | Font family, when it differs from the title's (an italic Instrument Serif word in an Inter line); it keeps the line's baseline |
+| `style` | { color, gradient, weight, italic, underline, scale, font } |  | The same fields as one object, as set_text takes its style; the flat ones win |
 | `style.color` | string |  | CSS fill color; replaces the range gradient |
 | `style.gradient` | { from, to, angle } |  | Linear fill gradient |
 | `style.gradient.from` | string | yes | Start CSS color |
@@ -2230,6 +2236,7 @@ Style characters within a title. UTF-16 offsets are end-exclusive. Alternatively
 | `style.italic` | boolean |  | Italic letters |
 | `style.underline` | boolean |  | Underline letters |
 | `style.scale` | number |  | Size multiplier relative to the base size (0.25..4) |
+| `style.font` | string |  | Font family, when it differs from the title's (an italic Instrument Serif word in an Inter line); it keeps the line's baseline |
 | `clear` | boolean |  | Remove styles from the range, or the entire title without a range |
 
 ### animate_text_style
@@ -2269,7 +2276,7 @@ Add a title that counts: a number running from one value to another, for a stati
 | `duration` | number | yes | Seconds the title is on screen (0.001..) |
 | `x` | number |  | Horizontal offset, -0.5..0.5 |
 | `y` | number |  | Vertical offset, -0.5..0.5 |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 | `role` | "headline" \| "subhead" \| "body" \| "label" \| "cta" \| "badge" |  | Style it from the brand kit first, as add_text does |
 | `track_id` | string |  | Track id; default above everything at that time |
 
@@ -2305,7 +2312,7 @@ Roll credits: lines of text travel up the frame at one steady speed, from below 
 | `duration` | number |  | Seconds the whole roll takes, first line in to last line out; default as long as line_seconds needs (0.5..) |
 | `line_seconds` | number |  | Seconds a line takes to cross the frame when duration is not given; default 6 (1..60) |
 | `x` | number |  | Horizontal offset from the center, -0.5..0.5; default 0 |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 
 Example:
 
@@ -2363,8 +2370,9 @@ Add captions (subtitles) as caption text clips on a Captions track. Times are ti
 | `captions[].end` | number | yes | Seconds (0..) |
 | `captions[].text` | string | yes | Words shown |
 | `captions[].words` | number[] |  | Seconds each word of text starts, for the spoken-word highlight |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
-| `y` | number |  | Vertical offset from center as a canvas fraction; default 0.36 near the bottom, or 0.05 on a tall canvas, above the apps' captions and buttons |
+| `look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | Caption look, as set_caption_look takes it; style and y override it |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `y` | number |  | Vertical offset from center as a canvas fraction; default the look's, else 0.36 near the bottom, or 0.05 on a tall canvas, above the apps' captions and buttons |
 | `replace` | boolean |  | Remove existing captions first |
 
 ### auto_captions
@@ -2374,12 +2382,12 @@ Caption what the people on the timeline say, using local Whisper and the shared 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `replace` | boolean |  | Remove existing captions first (default true) |
-| `words_per_caption` | integer |  | Words per caption, with spoken-word times for highlight; omitted makes whole readable lines (1..3) |
+| `words_per_caption` | integer |  | Words per caption, with spoken-word times for highlight; omitted makes whole readable lines (or what the look is made for: quiet one word, stack three) (1..3) |
 | `start` | number |  | Start of the timeline stretch in seconds (default 0) (0..) |
 | `end` | number |  | End of the timeline stretch in seconds (default timeline end) (0..) |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 | `y` | number |  | Vertical offset from canvas center, as add_captions takes it |
-| `look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "minimal" |  | Caption look, as set_caption_look takes it; style and y override it |
+| `look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | Caption look, as set_caption_look takes it; style and y override it |
 | `language` | string |  | Speech language (default en, English); choose a multilingual model for other languages |
 | `model` | "onnx-community/whisper-tiny.en_timestamped" \| "onnx-community/whisper-base.en_timestamped" \| "onnx-community/whisper-small.en_timestamped" \| "onnx-community/whisper-base_timestamped" \| "onnx-community/whisper-small_timestamped" |  | Whisper model offered by the Captions panel; default balanced English (base.en). Accurate English (small.en) is available for consequential word errors; review names and technical vocabulary |
 | `track_ids` | string[] |  | Only speech on these tracks; default audible tracks except music and effects roles |
@@ -2388,16 +2396,16 @@ Caption what the people on the timeline say, using local Whisper and the shared 
 
 ### set_caption_look
 
-Restyle every caption at once (CapCut's caption templates, and its caption panel's position and size). look gives them one of the built-in looks: classic, yellow (bold yellow capitals), boxed, pop (capitals with the spoken word highlighted), neon or minimal, which sets the whole caption style and its height. y and x move every caption, size and maxWidth size and narrow them, and style sets any other field of their style (add_text's: color, highlight, font, stroke...), over the look when both are given. Words and timings stay. Example: {y: -0.2, size: 52, maxWidth: 0.6} puts a tall video's captions in its upper band, smaller and narrower.
+Restyle every caption at once (CapCut's caption templates, and its caption panel's position and size). look gives them one of the built-in looks, which sets the whole caption style and its height: boldPunch (heavy condensed capitals, the spoken word pops yellow), pill (a blue pill glides from word to word), serifAccent (words light up as they are said; highlight_words sets a large italic serif), quiet (small, made for one word at a time), stack (heavy capitals about a word a line, yellow pop, made for three words), clean (black on a white box), marker (handwriting on paper), classic, yellow (bold yellow capitals), boxed, pop (capitals, the spoken word in color), neon or minimal. y and x move every caption, size and maxWidth size and narrow them, and style sets any other field of their style (add_text's: color, highlight, font, stroke...), over the look when both are given. Words and timings stay. Example: {y: -0.2, size: 52, maxWidth: 0.6} puts a tall video's captions in its upper band, smaller and narrower.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
-| `look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "minimal" |  | Look |
+| `look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | Look |
 | `y` | number |  | Every caption's vertical offset from the center, a canvas fraction (y down; 0.05 on a tall canvas sits above the apps' own captions and buttons) (-0.5..0.5) |
 | `x` | number |  | Every caption's horizontal offset from the center, a canvas fraction (-0.04 centers them between a tall canvas's app rails) (-0.5..0.5) |
 | `size` | number |  | Every caption's type size, pixels at 1080p (1..) |
 | `maxWidth` | number |  | The width every caption wraps within, a fraction of the canvas width (0.05..1) |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 
 Example:
 
@@ -2407,7 +2415,7 @@ Example:
 
 ### highlight_words
 
-Make chosen words stand out in every caption at once (CapCut's keyword highlight): each whole-word match of words, in any case, takes the style given, as style_text_range styles a stretch of one title (color, weight, scale, italic, underline or gradient; with none given, the color #ffd84d). Pick the few words that carry the point (the number, the product, the verb), one or two a sentence. clip_ids styles titles instead of the captions; clear removes the styling from those words. The answer counts the matches of each word and names any word nothing says. A caption look's spoken-word highlight (style.highlight) still lights the word being said. Example: {words: ['free', 'today'], color: '#ffd84d', scale: 1.15}.
+Make chosen words stand out in every caption at once (CapCut's keyword highlight): each whole-word match of words, in any case, takes the style given, as style_text_range styles a stretch of one title (color, font, weight, scale, italic, underline or gradient; fields left out come from the caption look, whose keywords may have a style of their own, as serifAccent's larger italic serif; else the color #ffd84d). Pick the few words that carry the point (the number, the product, the verb), one or two a sentence. clip_ids styles titles instead of the captions; clear removes the styling from those words. The answer counts the matches of each word and names any word nothing says. A caption look's spoken-word highlight (style.highlight) still lights the word being said. Example: {words: ['free', 'today'], color: '#ffd84d', scale: 1.15}.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -2423,12 +2431,13 @@ Make chosen words stand out in every caption at once (CapCut's keyword highlight
 | `italic` | boolean |  | Italic letters |
 | `underline` | boolean |  | Underline letters |
 | `scale` | number |  | Size multiplier relative to the base size (0.25..4) |
+| `font` | string |  | Font family, when it differs from the title's (an italic Instrument Serif word in an Inter line); it keeps the line's baseline |
 | `clear` | boolean |  | Remove the styling from these words instead |
 
 Example:
 
 ```json
-{"name":"highlight_words","arguments":{"words":["free","today"],"color":"#ffd84d","scale":1.15}}
+{"name":"highlight_words","arguments":{"words":["free","today"],"font":"Instrument Serif","italic":true,"scale":1.35,"color":"#ffd84d"}}
 ```
 
 ### replace_caption_text
@@ -2764,7 +2773,8 @@ Narrate a script, directed: every line is read on this computer (Kokoro), whole,
 | `captions` | boolean |  | A caption per line (default true) |
 | `caption_words` | integer |  | Caption each line this many words at a time (1-3; 2 or 3 for a short's pop captions) instead of one caption a line: each word timed to the voice (heard by Whisper, its start fitted to the voice's own start and pauses), its times kept for the spoken-word highlight (caption_style.highlight); a retake captions its line the same way (1..3) |
 | `enhance` | boolean |  | Even out each voice with the Enhance voice compressor (default true; finish raw has none) |
-| `caption_style` | { font, size, color, bold, weight, italic, align, highlight, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The captions' look, as a title's style takes it; its fields are add_text's style (help add_text) |
+| `caption_look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | The captions' look, as set_caption_look takes it; caption_style and caption_y go over it |
+| `caption_style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The captions' style, as a title's style takes it; its fields are add_text's style (help add_text) |
 | `caption_y` | number |  | Captions' vertical offset from center, canvas fraction (default 0.36, or 0.05 on a tall canvas, above the apps' captions and buttons) |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, poll job_status with job_id; cancel_job stops it (0..45) |
 

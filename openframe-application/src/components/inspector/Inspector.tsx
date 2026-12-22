@@ -1,5 +1,6 @@
 import { MatchColorSection } from "./MatchColorSection";
 import { LayoutsSection } from "./LayoutsSection";
+import { HIGHLIGHT_STYLES, highlightOf } from "../../lib/spoken";
 import { runStyle } from "../../lib/textRuns";
 import { EmptyState } from "../EmptyState";
 import { useEffect, useState } from "react";
@@ -19,7 +20,7 @@ import type { EffectAction } from "../../lib/effectStack";
 import { compoundView } from "../../lib/project/compound";
 import { DEFAULT_ADJUST, DEFAULT_TRANSFORM } from "../../lib/project/defaults";
 import * as ops from "../../lib/project/ops";
-import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, Id, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
+import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, HighlightStyle, Id, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
 import { frameClips, pictureAspect } from "../../lib/align";
 import { footageUnder, underPoint } from "../../lib/anchors";
 import { layerAt } from "../../lib/render/plan";
@@ -1282,8 +1283,9 @@ function EffectsSection({ clip }: { clip: Clip }) {
 // ---- text --------------------------------------------------------------------------
 
 /** The font list: built in, imported (CapCut's font upload) and, once
- * asked for, the computer's installed families. */
-function FontPicker({ value, onChange }: { value: string; onChange: (font: string) => void }) {
+ * asked for, the computer's installed families. `word`: for one word of a
+ * title, with the buttons that add fonts left to the title's own list. */
+function FontPicker({ value, onChange, word }: { value: string; onChange: (font: string) => void; word?: boolean }) {
   const { imported, system } = useFonts();
   const known = new Set([...FONTS, ...imported, ...system]);
   const option = (f: string) => (
@@ -1293,28 +1295,30 @@ function FontPicker({ value, onChange }: { value: string; onChange: (font: strin
   );
   return (
     <div className="font-picker">
-      <select className="field" value={value} aria-label="Font" data-tip={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="field" value={value} aria-label={word ? "Word font" : "Font"} data-tip={value} onChange={(e) => onChange(e.target.value)}>
         {!known.has(value) && <option value={value}>{value} (not on this computer)</option>}
         <optgroup label="Built in">{FONTS.map(option)}</optgroup>
         {imported.length > 0 && <optgroup label="Imported">{imported.map(option)}</optgroup>}
         {system.length > 0 && <optgroup label="On this computer">{system.filter((f) => !FONTS.includes(f) && !imported.includes(f)).map(option)}</optgroup>}
       </select>
-      <div className="font-picker-actions">
-        <button
-          className="btn ghost"
-          onClick={async () => {
-            const [first] = await importFonts(await pickFontFiles());
-            if (first) onChange(first);
-          }}
-        >
-          Import font…
-        </button>
-        {canListSystemFonts() && !system.length && (
-          <button className="btn ghost" onClick={() => void loadSystemFonts()}>
-            Installed fonts
+      {!word && (
+        <div className="font-picker-actions">
+          <button
+            className="btn ghost"
+            onClick={async () => {
+              const [first] = await importFonts(await pickFontFiles());
+              if (first) onChange(first);
+            }}
+          >
+            Import font…
           </button>
-        )}
-      </div>
+          {canListSystemFonts() && !system.length && (
+            <button className="btn ghost" onClick={() => void loadSystemFonts()}>
+              Installed fonts
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1447,7 +1451,9 @@ function WordStyle({ clip }: { clip: TextClip }) {
       {words.map((w, i) => <option key={i} value={i}>{i + 1}. {w[0]}</option>)}
     </select></Row>
     <Row label="Color"><ColorInput label="Word color" value={current.color} onChange={color => apply({ color })} /></Row>
+    <Row label="Font"><FontPicker word value={current.font} onChange={font => apply({ font })} /></Row>
     <WeightRow style={current} onChange={weight => apply({ weight })} />
+    <Row label="Italic"><Toggle label="Italic word" on={current.italic} onChange={italic => apply({ italic })} /></Row>
     <button className="btn" onClick={() => apply({ clear: true })}>Clear word style</button>
   </Section>;
 }
@@ -1455,6 +1461,7 @@ function WordStyle({ clip }: { clip: TextClip }) {
 function TextTab({ clip }: { clip: TextClip }) {
   const s = clip.style;
   const heavy = fontWeight(s) >= 600;
+  const spoken = highlightOf(s);
   const style = (patch: Partial<TextStyle>, label: string) => patchClip(clip.id, label, (c) => ({ ...c, style: { ...(c as TextClip).style, ...patch } }) as Clip);
   return (
     <>
@@ -1512,9 +1519,19 @@ function TextTab({ clip }: { clip: TextClip }) {
         {clip.caption && (
           <Row label="Spoken word">
             <div className="spoken-word">
-              <Toggle on={!!s.highlight} label="Highlight the spoken word" onChange={(on) => style({ highlight: on ? (s.highlight ?? "#ffe14d") : undefined }, on ? "Highlight spoken word" : "No spoken-word highlight")} />
+              <Toggle on={!!spoken} label="Highlight the spoken word" onChange={(on) => style({ highlight: on ? "#ffe14d" : undefined, highlightStyle: undefined }, on ? "Highlight spoken word" : "No spoken-word highlight")} />
               {s.highlight && <ColorInput label="Spoken word color" value={s.highlight} onChange={(v) => style({ highlight: v }, "Spoken word color")} />}
             </div>
+          </Row>
+        )}
+        {clip.caption && spoken && (
+          <Row label="Shown as">
+            <Segmented
+              value={spoken}
+              // Dimming the words still to come needs no color; the rest do.
+              onChange={(v) => style({ highlightStyle: v === "color" ? undefined : v, highlight: v === "dim" ? undefined : (s.highlight ?? "#ffe14d") }, "Spoken word style")}
+              options={(Object.entries(HIGHLIGHT_STYLES) as [HighlightStyle, string][]).map(([value, label]) => ({ value, label }))}
+            />
           </Row>
         )}
         <SliderRow clip={clip} path="style.letterSpacing" label="Spacing" min={-20} max={100} reset={0} />

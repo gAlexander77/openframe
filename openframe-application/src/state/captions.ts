@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { ASR_MODELS, transcribeTimeline, type TranscribeProgress } from "../engine/transcribe";
 import { captionReading, currentCaptions, type Caption, DEFAULT_LINES, growToRead, parseSubtitles, toSrt, toVtt, readableCaptions, wordsToCaptions } from "../lib/captions";
+import { lookWords } from "../lib/captionLooks";
 import { checkProject } from "../lib/designCheck";
 import { runCommand } from "../lib/commands";
 import { trackRole, assetsOf } from "../lib/audioRoles";
@@ -145,6 +146,7 @@ export function styleAllCaptions(style: TextStyle, y: number) {
  * map each piece separately: no caption spans a removed source window. */
 export async function autoCaptions(_target: string, opts: { replace?: boolean; words_per_caption?: number; start?: number; end?: number; style?: Partial<TextStyle>; y?: number; look?: string; model?: string; language?: string; track_ids?: string[]; detail?: string } = {}) {
   const p = store.get().project, signal = projectWork.capture();
+  const perCaption = lookWords(opts.look, opts.words_per_caption);
   const notice = toast("Listening for captions\u2026", "progress");
   try {
     const end = opts.end ?? framesToSeconds(ops.projectDuration(p), p.fps), start = opts.start ?? 0;
@@ -167,14 +169,14 @@ export async function autoCaptions(_target: string, opts: { replace?: boolean; w
       const words = timelineWords(p, c, hearing.words, start, end);
       heard += words.length;
       const limit = Math.min(end, framesToSeconds(c.start + c.duration, p.fps));
-      caps.push(...(opts.words_per_caption ? wordsToCaptions(words, { ...DEFAULT_LINES, maxWords: opts.words_per_caption, minDuration: 0.25 }).map(x => ({ ...x, end: Math.min(x.end, limit) })) : readableCaptions(words, DEFAULT_LINES, limit)));
+      caps.push(...(perCaption ? wordsToCaptions(words, { ...DEFAULT_LINES, maxWords: perCaption, minDuration: 0.25 }).map(x => ({ ...x, end: Math.min(x.end, limit) })) : readableCaptions(words, DEFAULT_LINES, limit)));
     }
     signal.throwIfAborted();
     if (store.get().project !== p) throw new Error("The project changed while listening; run auto_captions again");
     if (!caps.length) throw new Error("No speech found on the selected timeline tracks");
     caps.sort((a, b) => a.start - b.start);
     // Whole-line cues take the reading time the next piece's first breath leaves them.
-    if (!opts.words_per_caption) caps.splice(0, caps.length, ...growToRead(caps, end));
+    if (!perCaption) caps.splice(0, caps.length, ...growToRead(caps, end));
     const old =new Set(p.tracks.flatMap((t) => t.clips.map((c) => c.id)));
     store.edit("Auto captions", (q) => {
       let next = runCommand(q, "add_captions", { captions: caps, replace: opts.replace !== false });
@@ -190,7 +192,7 @@ export async function autoCaptions(_target: string, opts: { replace?: boolean; w
     const made = store.get().project.tracks.flatMap((t) => t.clips.filter((c) => !old.has(c.id) && c.type === "text" && c.caption).map((c) => ({ id: c.id, track_id: t.id, text: c.type === "text" ? c.text : "", start: framesToSeconds(c.start, p.fps), end: framesToSeconds(c.start + c.duration, p.fps) }))).sort((a, b) => a.start - b.start);
     const brief = ({ text, start, end }: typeof made[number]) => ({ text, start: +start.toFixed(3), end: +end.toFixed(3) });
     const unreadable = made.filter(c => !captionReading(c).met).map(c => ({ ...brief(c), characters_per_second: +captionReading(c).cps.toFixed(1) }));
-    const readability = opts.words_per_caption ? undefined : { met: !unreadable.length, ...(unreadable.length ? { findings: unreadable, note: "Some cues still miss the reading-time rule; review these cues and shorten the text or extend the available time." } : {}) };
+    const readability = perCaption ? undefined : { met: !unreadable.length, ...(unreadable.length ? { findings: unreadable, note: "Some cues still miss the reading-time rule; review these cues and shorten the text or extend the available time." } : {}) };
     // A title already where the captions go (a lower third added before
     // them) is said now, with the move that clears it: the blind
     // documentary test only saw it in a contact sheet (ADR-148).

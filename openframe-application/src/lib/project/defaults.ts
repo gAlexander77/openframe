@@ -381,6 +381,7 @@ function normalizeClip(raw: unknown, where: string, lutIds: Set<string>): Clip {
     optional(style, "weight", cleanWeight(style.weight));
     const runs = cleanRuns(style.runs, (c.text as string).length);
     optional(style, "runs", runs.length ? runs : undefined);
+    optional(style, "highlightStyle", ["pop", "pill", "dim"].includes(style.highlightStyle as string) ? style.highlightStyle : undefined);
     // A color set as a key's number (0xRRGGBB, ADR-071) is stored as CSS.
     if (typeof style.color === "number") style.color = keyColor(style.color);
     else if (typeof style.color !== "string") style.color = DEFAULT_TEXT_STYLE.color;

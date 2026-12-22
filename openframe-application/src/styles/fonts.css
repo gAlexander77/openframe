@@ -1,0 +1,14 @@
+/* The fonts shipped with the app (ADR-153): Latin and Latin Extended
+   subsets under public/fonts, their licenses in public/fonts/LICENSES.txt
+   and docs/Third-party licenses.md. state/fonts.ts loads every face here
+   before the app draws, since a canvas draws the fallback face in silence.
+   A family with one weight claims them all, so a bold title in Anton is
+   Anton and not Anton smeared bolder by the browser. */
+@font-face { font-family: "Inter"; src: url("/fonts/Inter.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }
+@font-face { font-family: "TikTok Sans"; src: url("/fonts/TikTokSans.woff2") format("woff2"); font-weight: 300 900; font-style: normal; }
+@font-face { font-family: "Montserrat"; src: url("/fonts/Montserrat.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }
+@font-face { font-family: "Anton"; src: url("/fonts/Anton.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }
+@font-face { font-family: "Bebas Neue"; src: url("/fonts/BebasNeue.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }
+@font-face { font-family: "Instrument Serif"; src: url("/fonts/InstrumentSerif.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }
+@font-face { font-family: "Instrument Serif"; src: url("/fonts/InstrumentSerif-Italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; }
+@font-face { font-family: "Permanent Marker"; src: url("/fonts/PermanentMarker.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }

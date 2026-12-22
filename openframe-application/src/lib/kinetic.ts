@@ -255,7 +255,7 @@ export function unitProgress(t: number, rank: number, max: number, stagger: numb
 }
 
 /** Overshooting ease for pop (as the whole-layer pop). */
-const easeOutBack = (x: number) => 1 + 2.70158 * (x - 1) ** 3 + 1.70158 * (x - 1) ** 2;
+export const easeOutBack = (x: number) => 1 + 2.70158 * (x - 1) ** 3 + 1.70158 * (x - 1) ** 2;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 

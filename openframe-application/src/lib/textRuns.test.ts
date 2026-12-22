@@ -11,6 +11,7 @@ describe("inline runs", () => {
     ]);
     const p = normalizeProject({ tracks: [{ kind: "video", clips: [{ type: "text", start: 0, duration: 30, text: "hello", style: { runs: [{ start: 1, end: 99, color: "red", scale: 99 }] } }] }] });
     expect(p.tracks[0].clips[0]).toMatchObject({ style: { runs: [{ start: 1, end: 5, color: "red", scale: 4 }] } });
+    expect(cleanRuns([{ start: 0, end: 2, font: "Anton" }, { start: 3, end: 4, font: 7 }], 6)[0]).toEqual({ start: 0, end: 2, font: "Anton" });
   });
   it("shifts insertion before, inherits within, excludes boundaries and trims deletion", () => {
     const runs = [{ start: 3, end: 8, color: "red" }];

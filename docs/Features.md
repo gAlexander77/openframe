@@ -838,9 +838,21 @@ element rows stay private, and captions stay on top.
   timings, typing goes on in the second, and it is one undo step.
 - **Caption looks** (CapCut's caption templates, Resolve 20's subtitle
   styles): the Captions tab offers Classic, Bold yellow, Boxed, Word pop
-  (capitals with the spoken word highlighted), Neon and Minimal, each
+  (capitals with the spoken word highlighted), Neon and Minimal, and the
+  looks of current shorts
+  ([[ADR-153 The app brings its caption fonts, and the spoken word pops, sits on a pill or lights up]]):
+  **Bold punch** (Anton capitals, a thick outline, the spoken word popping
+  yellow), **Pill** (Montserrat, a blue pill gliding from word to word),
+  **Serif accent** (Inter, words lighting up as they are said, keywords in a
+  larger italic serif), **Quiet** (small, one word at a time), **Stack**
+  (heavy capitals about a word a line), **Clean** (TikTok Sans, black on a
+  white box) and **Marker** (handwriting on paper). Each is
   previewed on its card; one click restyles and places every caption,
-  words and timings kept (`set_caption_look`). On a tall canvas a look,
+  words and timings kept (`set_caption_look`; `look` on `auto_captions`,
+  `add_captions` and `create_clips`, `caption_look` on `add_voiceover`).
+  Quiet and Stack bring a word count (one, three) when none is asked for.
+  A look made for a phone is drawn no larger than Word pop on a wide or
+  square canvas. On a tall canvas a look,
   and `add_captions`' default style, is sized by the short side: a caption
   has the same pixels on 1080x1920 as on 1920x1080, instead of growing
   with the height to a dozen letters a line (a size asked for is kept).
@@ -856,7 +868,11 @@ element rows stay private, and captions stay on top.
   original playhead. Reduced motion skips the preview. Pausing the preview
   cancels it without a later jump back
   ([[ADR-047 A new title shows by playing its In animation]]).
-- **Fonts**: the built-in list, **Import font…** (TTF, OTF, WOFF; kept
+- **Fonts**: seven families come with the app and draw the same on every
+  computer, offline: Inter, TikTok Sans, Montserrat, Anton, Bebas Neue,
+  Instrument Serif (with its italic) and Permanent Marker, in Latin and
+  Latin Extended. The app draws nothing before they are loaded. Beside them
+  the common system fonts, **Import font…** (TTF, OTF, WOFF; kept
   per viewer and loaded at startup, so preview, export and headless
   renders draw it) and **Installed fonts** (the computer's families through
   Local Font Access, asked once). A project whose font is missing here
@@ -898,7 +914,15 @@ element rows stay private, and captions stay on top.
   captions keep each word's start time (`wordTimes`), trims and splits
   carry them, and an edited caption whose word count changed simply
   stops highlighting. `add_captions` takes `words`; `set_text` takes
-  `highlight`.
+  `highlight`. **Shown as** (`highlightStyle`) says what else the word does:
+  *Pop* grows it to 112% within 4 frames (at 30 fps) while its neighbors
+  stay put, *Pill* glides a rounded box of the color behind it, setting off
+  2 frames early (`pill` has its padding, radius and the word's color, black
+  or white by itself), *Dim* shows the words still to come at 40%. Preview,
+  scrubbing, stills, export and compound clips draw the same frame.
+- **One word in another font** (Text tab > Style range > Font and Italic;
+  `font` in `style_text_range` and `highlight_words`): the word keeps the
+  line's baseline.
 - **Text to speech on this machine** (Text tab > Text to speech, as in
   CapCut): thirteen English voices from Kokoro-82M (Apache-2.0), Slow/
   Normal/Fast and Best or Draft quality; the voice lands on an audio track
@@ -970,7 +994,8 @@ element rows stay private, and captions stay on top.
   says its script too ([[ADR-092 A voice's known script decides its words, a second hearing decides who misheard]]).
   Agents use **auto_captions** after cutting an interview or vlog: whole
   readable lines, or `words_per_caption` 1-3 with each word's highlight
-  time kept, `look`, `style` and `y` applied in the same undo step.
+  time kept (one word at a time stays up through gaps under 0.3 s, so it
+  does not blink), `look`, `style` and `y` applied in the same undo step.
   `start`/`end` limit the timeline stretch and `track_ids` the speech;
   music and effects roles are excluded by default. It shares the source
   transcript, so words after a cut shift with their clip and a voiceover
@@ -1007,8 +1032,10 @@ element rows stay private, and captions stay on top.
   Check does not judge a roll by its time on screen. Agents and the
   assistant only.
 - **Caption keywords** (`highlight_words`; CapCut's keyword highlight):
-  chosen words take a color, weight or size in every caption at once,
-  whole words in any case; `clear` takes it off. Agents and the assistant
+  chosen words take a color, font, weight, italics or size in every caption
+  at once, whole words in any case; what is left out comes from the caption
+  look (Serif accent's keywords are Instrument Serif italic at 135%);
+  `clear` takes it off. Agents and the assistant
   only.
 
 ## Generated music

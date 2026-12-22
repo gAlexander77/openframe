@@ -1,4 +1,4 @@
-import { minTextSize } from "./brandKit";
+import { contrast, minTextSize } from "./brandKit";
 import { secondsToFrames } from "./time";
 import { safeArea } from "./ads";
 import { subjectBox, type Rect01 } from "./analysis/subject";
@@ -12,14 +12,15 @@ import { streamBands } from "./streamLayout";
 import type { ClipPlan, ClipTemplate } from "./clipProjects";
 
 /** Keep small chunks when readable. Borrow silence first, then join words
- * rather than flashing them or discarding the last words of a moment. */
+ * rather than flashing them or discarding the last words of a moment. One
+ * word at a time is a choice: each stays until the next, however short. */
 export function clipCaptions(words: Word[], seconds: number, maxWords = 2, fps = 30) {
   const caps = wordsToCaptions(words, { ...DEFAULT_LINES, maxWords, minDuration: 5 / 6 });
   for (let i = 0; i < caps.length; i++) {
     const c = caps[i], next = caps[i + 1];
     const need = Math.max(5 / 6, c.text.replace(/\s+/g, " ").trim().length / 19) + 1 / fps;
     c.end = Math.min(seconds, next?.start ?? seconds, Math.max(c.end, c.start + need));
-    if (captionReading(c).met) continue;
+    if (maxWords === 1 || captionReading(c).met) continue;
     if (next) {
       caps.splice(i, 2, { start: c.start, end: next.end, text: `${c.text} ${next.text}`, words: [...(c.words ?? []), ...(next.words ?? [])] });
       i--;
@@ -53,8 +54,11 @@ export function clipSubjects(p: Project, c: VideoClip, look?: ShotLook): Rect01[
 const intersects = (a: Rect01, b: Rect01, gap = 0) => a.left < b.right + gap && a.right > b.left - gap && a.top < b.bottom + gap && a.bottom > b.top - gap;
 
 /** A solid box gives the measured contrast a floor independent of footage,
- * brands and caption looks. Keep word highlighting if it reads on black. */
+ * brands and caption looks. Keep word highlighting if it reads on black, and
+ * a look's own box if it is as solid (Clean, Marker). */
 export function boxedText(c: TextClip): TextClip {
+  const box = c.style.background?.color;
+  if (c.caption && box && /^#[0-9a-f]{6}$/i.test(box) && contrast(c.style.color, box) >= 4.5) return c;
   return { ...c, style: { ...c.style, color: "#ffffff", gradient: undefined, runs: undefined, stroke: undefined, stroke2: undefined, shadow: undefined, glow: undefined, background: { color: "#000000", padding: 10, radius: 6 } } };
 }
 

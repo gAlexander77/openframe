@@ -640,7 +640,7 @@ export const APP_TOOLS: AppTool[] = [
   {
     name: "list_catalog",
     description:
-      "Every name the edit tools accept. With no section: an index of all sections (effects, transitions, animations, filters, text_templates, caption_looks, speed_presets, sound_effects, voice_presets, ambience, voices, blend_modes, mask_shapes, fonts, canvas_ratios, export_presets, sticker_motions, stickers, param_paths). With a section: its details, such as each effect's parameters with ranges and defaults, or each voice's accent, gender, grade, character and what to cast it for. section stickers with a query searches the sticker library.",
+      "Every name the edit tools accept. With no section: an index of all sections (effects, transitions, animations, filters, text_templates, caption_looks, highlight_styles, speed_presets, sound_effects, voice_presets, ambience, voices, blend_modes, mask_shapes, fonts, canvas_ratios, export_presets, sticker_motions, stickers, param_paths). With a section: its details, such as each effect's parameters with ranges and defaults, or each voice's accent, gender, grade, character and what to cast it for. section stickers with a query searches the sticker library.",
     inputSchema: obj({ section: { type: "string", description: "A section name from the index" }, query: { type: "string", description: "Search words, for section stickers" } }),
     call: (_h, a) => json(fullCatalog(a.section === undefined ? undefined : String(a.section), a.query === undefined ? undefined : String(a.query))),
   },
@@ -946,7 +946,7 @@ APP_TOOLS.push(
     description: "Caption what the people on the timeline say, using local Whisper and the shared source transcript. Cut clips map their words onto the cut timeline. Spoken voiceovers keep their script spelling. One undo step; refuses when no project or no speech is present. Hears only played source windows plus 3 s context per edge. Answers count, track_id, first and last captions, seconds covered, words heard, audio_seconds actually heard, hearing elapsed_seconds and model (default base.en); detail full includes every caption. Reversed and speed-curved speech is currently excluded; flatten it first.",
     inputSchema: obj({
       replace: { type: "boolean", description: "Remove existing captions first (default true)" },
-      words_per_caption: { type: "integer", minimum: 1, maximum: 3, description: "Words per caption, with spoken-word times for highlight; omitted makes whole readable lines" },
+      words_per_caption: { type: "integer", minimum: 1, maximum: 3, description: "Words per caption, with spoken-word times for highlight; omitted makes whole readable lines (or what the look is made for: quiet one word, stack three)" },
       start: { type: "number", minimum: 0, description: "Start of the timeline stretch in seconds (default 0)" },
       end: { type: "number", minimum: 0, description: "End of the timeline stretch in seconds (default timeline end)" },
       style: TEXT_STYLE_SCHEMA,
@@ -1249,7 +1249,8 @@ APP_TOOLS.push(
         captions: { type: "boolean", description: "A caption per line (default true)" },
         caption_words: { type: "integer", minimum: 1, maximum: 3, description: "Caption each line this many words at a time (1-3; 2 or 3 for a short's pop captions) instead of one caption a line: each word timed to the voice (heard by Whisper, its start fitted to the voice's own start and pauses), its times kept for the spoken-word highlight (caption_style.highlight); a retake captions its line the same way" },
         enhance: { type: "boolean", description: "Even out each voice with the Enhance voice compressor (default true; finish raw has none)" },
-        caption_style: { ...TEXT_STYLE_SCHEMA, description: "The captions' look, as a title's style takes it" },
+        caption_look: { type: "string", enum: Object.keys(CAPTION_LOOKS), description: "The captions' look, as set_caption_look takes it; caption_style and caption_y go over it" },
+        caption_style: { ...TEXT_STYLE_SCHEMA, description: "The captions' style, as a title's style takes it" },
         caption_y: { type: "number", description: "Captions' vertical offset from center, canvas fraction (default 0.36, or 0.05 on a tall canvas, above the apps' captions and buttons)" },
       },
       ["lines"],
@@ -1262,7 +1263,7 @@ APP_TOOLS.push(
           throw new Error(`lines[${i}]: ${(e as Error).message}`);
         }
       });
-      return appJson(await h.voiceover(lines, given({ voice: a.voice, readAs: a.read_as, wps: readBand(a.words_per_second), speed: a.speed, pronounce: a.pronounce, start: a.start, gap: a.gap, quality: a.quality, finish: a.finish, captions: a.captions, captionWords: a.caption_words, captionStyle: a.caption_style, captionY: a.caption_y, enhance: a.enhance })));
+      return appJson(await h.voiceover(lines, given({ voice: a.voice, readAs: a.read_as, wps: readBand(a.words_per_second), speed: a.speed, pronounce: a.pronounce, start: a.start, gap: a.gap, quality: a.quality, finish: a.finish, captions: a.captions, captionWords: a.caption_words, captionLook: a.caption_look, captionStyle: a.caption_style, captionY: a.caption_y, enhance: a.enhance })));
     },
   },
   {

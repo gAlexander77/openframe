@@ -33,6 +33,32 @@ would be flagged too. No compatibility conclusion is implied.
 - **Cargo: winapi-util 0.1.11** — Unlicense OR MIT
 - **Cargo: wit-bindgen 0.57.1** — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 
+## Bundled fonts
+
+Shipped in `openframe-application/public/fonts` since 2026-12-22 (ADR-153),
+with every copyright line and both license texts in `LICENSES.txt` beside
+them, and named in Help > About. Taken from `github.com/google/fonts` at
+commit `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9`; each family's license file
+there was read, and none of the OFL ones declares a Reserved Font Name.
+
+| Family | Files | License | Copyright |
+|---|---|---|---|
+| Inter | `Inter.woff2` | SIL OFL 1.1 | 2020 The Inter Project Authors (https://github.com/rsms/inter) |
+| TikTok Sans | `TikTokSans.woff2` | SIL OFL 1.1 | 2024 TikTok Inc. (https://github.com/tiktok/TikTokSans) |
+| Montserrat | `Montserrat.woff2` | SIL OFL 1.1 | 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git) |
+| Anton | `Anton.woff2` | SIL OFL 1.1 | 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git) |
+| Bebas Neue | `BebasNeue.woff2` | SIL OFL 1.1 | 2010 by Dharma Type |
+| Instrument Serif | `InstrumentSerif.woff2`, `InstrumentSerif-Italic.woff2` | SIL OFL 1.1 | 2022 The Instrument Serif Project Authors (https://github.com/Instrument/instrument-serif) |
+| Permanent Marker | `PermanentMarker.woff2` | Apache-2.0 | 2010 by Font Diner, Inc. |
+
+They are modified: cut to Latin and Latin Extended and saved as WOFF2, 316 KB
+in all. With fontTools, `varLib.instancer` first keeps only the weight axis of
+Inter (`opsz=32`) and TikTok Sans (`opsz=36 wdth=100 slnt=0`), then
+`fontTools.subset --flavor=woff2 --no-hinting
+--layout-features=kern,liga,calt,ccmp,locl,mark,mkmk,rlig,clig
+--name-IDs=0,1,2,3,4,5,6,7,8,9,11,13,14
+--unicodes=U+0000-024F,U+0259,U+02BB-02BC,U+02C6-02C7,U+02D8-02DD,U+0300-0308,U+030A-030C,U+0326-0328,U+1E00-1EFF,U+2000-206F,U+2070-2079,U+2080-2089,U+20A0-20BF,U+2113,U+2116,U+2122,U+2190-2193,U+2212,U+2215,U+221E,U+2248,U+2260,U+2264-2265,U+FEFF,U+FFFD`.
+
 ## Downloaded model weights
 
 Fetched from Hugging Face by the user's machine on first use and cached by
@@ -70,8 +96,8 @@ Vaidhyanathan, CC0, Wikimedia Commons.
 - Names, versions and license fields are reproduced without replacing
   compound expressions. Repeated names at different versions remain separate.
 - This inventory does not cover the full notices inside worker/WASM payloads,
-  FFmpeg builds, downloaded speech/model weights, fonts, icons, stickers, or
-  test media. Those remain in [[Release preparation]]; downloaded artifacts
+  FFmpeg builds, downloaded speech/model weights, icons, stickers, or
+  test media (the bundled fonts are listed above). Those remain in [[Release preparation]]; downloaded artifacts
   need their own provenance and terms.
 - Regenerate against the lockfiles and installed production dependencies of
   the release revision; inspect bundled artifacts and retain required notices.

@@ -116,7 +116,8 @@ const MIN_CHUNK = 0.3;
  * the next can take it, and a chunk stays up until the next one shows
  * across a pause up to 0.7 s (a comma, a sentence), else 0.3 s past its
  * last word; the last stays to `end` (the take's end). A chunk that would
- * flash by (under 0.3 s) joins its neighbor.
+ * flash by (under 0.3 s) joins its neighbor, but not one word at a time:
+ * that was asked for, and the next word is already there (ADR-153).
  */
 export function chunkCaptions(words: Word[], max: number, end: number): Caption[] {
   if (!words.length) return [];
@@ -159,7 +160,7 @@ export function chunkCaptions(words: Word[], max: number, end: number): Caption[
     });
   let chunks = timed(groups);
   const long = (c: { start: number; end: number }) => c.end - c.start >= MIN_CHUNK;
-  for (let i = 0; i < chunks.length && chunks.length > 1; ) {
+  for (let i = 0; size > 1 && i < chunks.length && chunks.length > 1; ) {
     if (long(chunks[i])) {
       i++;
       continue;

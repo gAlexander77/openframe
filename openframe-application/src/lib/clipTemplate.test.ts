@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipCaptions, clipSubjects, placeClipText, prepareClipText } from "./clipTemplate";
+import { boxedText, clipCaptions, clipSubjects, placeClipText, prepareClipText } from "./clipTemplate";
 import { captionReading } from "./captions";
 import { checkProject, seenLetters, seenTexts } from "./designCheck";
 import { planClips } from "./clipProjects";
@@ -85,6 +85,19 @@ describe("clip template checks", () => {
       for (const px of [[1, 1, 1], [0, 0, 0], [0.5, 0.8, 0.2]] as [number, number, number][]) expect(measureLook(titleLook(s.c.style), [px])!.ratio).toBeGreaterThanOrEqual(4.5);
     }
     expect(checkProject(p, "social_short").findings.filter(f => ["text_under_app_buttons", "text_too_short", "text_too_small"].includes(f.rule))).toEqual([]);
+  });
+
+  it("keeps one word a caption when that is asked for, and a look's own solid box (ADR-153)", () => {
+    const words = ["Welcome", "to", "the", "video", "editor", "today"].map((text, i) => ({ text, start: i * 0.18, end: i * 0.18 + 0.15 }));
+    const caps = clipCaptions(words, 4, 1);
+    expect(caps.map(c => c.text)).toEqual(words.map(w => w.text));
+    // Each is up until the next, so nothing blinks between them.
+    for (const [i, c] of caps.slice(0, -1).entries()) expect(c.end).toBeCloseTo(caps[i + 1].start);
+    const p = runCommand(createProject(), "add_captions", { captions: caps, look: "clean" });
+    expect(checkProject(p, "social_short").findings.filter(f => f.rule === "caption_too_fast")).toEqual([]);
+    const c = seenTexts(p)[0].c;
+    expect(boxedText(c)).toBe(c);
+    expect(boxedText({ ...c, style: { ...c.style, background: { ...c.style.background!, color: "#ffffff80" } } }).style.color).toBe("#ffffff");
   });
 
   it("keeps two-word chunks when possible and joins rapid or isolated short chunks without losing words", () => {

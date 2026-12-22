@@ -4,6 +4,7 @@ import { Captions, Download, Search, Upload, WandSparkles } from "../icons";
 import { replaceText } from "../lib/captions";
 import { CAPTION_LOOKS, lookStyle } from "../lib/captionLooks";
 import type { TextStyle } from "../lib/project/types";
+import { pillInk } from "../lib/spoken";
 import { fontWeight } from "../lib/textLook";
 import { runCommand } from "../lib/commands";
 import { cancelCaptions, captionClips, exportCaptions, generateCaptions, importCaptions, setCaptionsUi, useCaptionsUi } from "../state/captions";
@@ -52,6 +53,15 @@ function lookCss(s: TextStyle): React.CSSProperties {
   };
 }
 
+/** The sample's second word: the one being said, else one still to come,
+ * else (a look that marks no spoken word) a keyword. */
+function wordCss(s: TextStyle): React.CSSProperties {
+  if (s.highlight && s.highlightStyle === "pill") return { background: s.highlight, color: pillInk(s), padding: "0 5px", borderRadius: 4 };
+  if (s.highlight) return { color: s.highlight, ...(s.highlightStyle === "pop" ? { display: "inline-block", margin: "0 0.08em", transform: "scale(1.12)" } : {}) };
+  const k = s.keyword;
+  return { ...(k ? { color: k.color, fontFamily: k.font, fontStyle: k.italic ? "italic" : undefined, fontWeight: k.weight, fontSize: k.scale ? `${k.scale}em` : undefined } : {}) };
+}
+
 /** CapCut's caption templates: every caption takes a look in one click. */
 function CaptionLooks() {
   return (
@@ -65,7 +75,7 @@ function CaptionLooks() {
           return (
             <button key={id} className="cap-look" aria-label={`${look.label} captions`} data-tip={`Give every caption the ${look.label} look`} onClick={() => store.edit(`Caption look ${look.label}`, (p) => runCommand(p, "set_caption_look", { look: id }))}>
               <span className="cap-look-sample" aria-hidden="true" style={lookCss(s)}>
-                Say {s.highlight ? <span style={{ color: s.highlight }}>this</span> : "this"}
+                Say {look.words !== 1 && <span style={wordCss(s)}>this</span>}
               </span>
               <span className="cap-look-name">{look.label}</span>
             </button>

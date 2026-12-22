@@ -87,7 +87,13 @@ Clip    = video | audio | image | text | color | adjustment | compound   (see ty
           video and audio clips may carry highpass?, lowpass?, echo?, reverb?,
             tapeStop? (sound design; see Sound design below)
           text clips may carry wordTimes?: number[] (frames from the clip's start
-            each word is spoken) and style.highlight?: color of the spoken word
+            each word is spoken) and style.highlight?: color of the spoken word,
+            style.highlightStyle?: pop | pill | dim (what else that word does;
+            absent: the color alone), style.pill?: { padding?, radius?, color? }
+            (pixels at 1080p; the word's color on the pill) and style.keyword?:
+            the run fields highlight_words gives a word by default (set by a
+            caption look). A run in style.runs may carry font?. ADR-153; a
+            reader that predates them draws the color and the title's font
           video clips may carry punch?: { scale, fx, fy, to }: the punch-in
             punch_in_cuts applied (already in transform and its keys):
             times the scale, about the point (fx, fy) of the frame, and the

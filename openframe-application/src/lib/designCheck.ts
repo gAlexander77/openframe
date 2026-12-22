@@ -19,6 +19,7 @@ import { contrastFixes, endsByItself, hex, titleLook, type Backdrop, type PixelB
 import { ANIMATIONS } from "./catalog";
 import { paramAt } from "./keyframes";
 import { textPad } from "./render/size";
+import { fontsOf } from "./textRuns";
 import { lookReach } from "./textLook";
 import { frameAt, framesToSeconds, secondsToFrames } from "./time";
 import { clipEnd, findCompound, getAsset, mainTrack, projectDuration, sourceTimeAt } from "./project/ops";
@@ -585,6 +586,11 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   // Captions shown a few words at a time are read as the line they make.
   const runs = captionRuns(texts.filter((s) => s.c.caption).map((s) => ({ id: s.c.id, track: s.track.id, start: framesToSeconds(s.start, p.fps), end: framesToSeconds(s.start + s.duration, p.fps), text: s.c.text })));
   const inRun = new Set(runs.flatMap((r) => r.map((c) => c.id)));
+  // Tracks captioned one word at a time (the Quiet look, words_per_caption
+  // 1): most of their captions are a single word (ADR-153).
+  const lengths = new Map<Id, number[]>();
+  for (const s of texts) if (s.c.caption) lengths.set(s.track.id, [...(lengths.get(s.track.id) ?? []), words(s.c.text)]);
+  const wordByWord = new Set([...lengths].filter(([, n]) => n.filter((x) => x === 1).length > n.length / 2).map(([id]) => id));
   // Where the caption after each one starts, on its track.
   const nextCaption = new Map<string, number>();
   const captions = texts.filter((s) => s.c.caption).sort((a, b) => a.start - b.start);
@@ -648,7 +654,9 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
       else add({ rule: "text_too_small", level: "warning", ...where0, at: sec(s.start), message: `${name} is ${pct(size)}% of the frame's height (size ${Math.round(size)}${outer ? " as its compound clip draws it" : ""}); ${why}`, fix: outer ? `transform.scale on the compound clip ${outer.id} up by ${+(minSize / size).toFixed(2)} times, or ${inside(`set_text style.size ${need} or more`)}` : whole ? `${whole} scale ${(Math.ceil((minSize / size) * 100) / 100).toFixed(2)} grows its whole design to a readable size; set_text on this part alone would outgrow its box. For a name and role, add_ad_element lower_third is built readable` : `set_text style.size ${need} or more (wrap it with style.maxWidth if it grows too wide)` });
     }
     const seconds = framesToSeconds(s.duration, p.fps);
-    if (c.caption && inRun.has(c.id)) {
+    if (c.caption && c.wordTimes?.length === 1 && wordByWord.has(track.id)) {
+      // Up for as long as it is said; its run is judged below as the line it makes.
+    } else if (c.caption && inRun.has(c.id)) {
       if (seconds < CHUNK_MIN) add({ rule: "caption_too_fast", level: "warning", ...where0, at: sec(s.start), message: `A caption of a line shown a few words at a time flashes by: "${c.text}" for ${seconds.toFixed(2)} s (each chunk at least ${CHUNK_MIN} s)`, fix: "join it to the chunk before or after (fewer, longer chunks), or trim_clip it longer" });
     } else if (c.caption) {
       const { cps, met } = captionReading({ start: 0, end: seconds, text: c.text });
@@ -743,7 +751,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   // A family nobody installed or imported draws as the fallback face, and
   // a branded ad then looks like any other (ADR-150).
   for (const font of measured.fontsMissing ?? []) {
-    const using = texts.filter(({ c }) => c.style.font === font);
+    const using = texts.filter(({ c }) => fontsOf(c.style).includes(font));
     if (!using.length) continue;
     add({ rule: "font_missing", level: "warning", clip_id: using[0].c.id, clip_ids: [...new Set(using.map(({ c }) => c.id))], message: `The font "${font}" is not on this computer: ${using.length === 1 ? "its title draws" : `its ${using.length} titles draw`} in the fallback face`, fix: "import_media the font's file (TTF, OTF, WOFF or WOFF2, its name the family), or name a font from list_catalog section fonts (set_text style.font, set_brand heading_font or body_font, set_caption_look style.font)" });
   }

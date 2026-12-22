@@ -21,7 +21,7 @@ import { textLines } from "./render/size";
 // they snap to the nearest project frame. The project JSON itself stores
 // frames (ADR-004) — describeProject reports both.
 
-import { applyCaptionLook, CAPTION_LOOKS, captionFit, captionSized, captionY } from "./captionLooks";
+import { applyCaptionLook, CAPTION_LOOKS, captionFit, captionSized, captionY, lookOn } from "./captionLooks";
 import { FPS_PRESETS, frameAt, framesToSeconds, secondsToFrames } from "./time";
 import {
   clipForAsset,
@@ -39,6 +39,7 @@ import { TRACK_ROLES } from "./project/defaults";
 import type { Adjust, Anchor, Clip, ClipLabel, Counter, Crop, Ease, EdgeMode, Effect, Grade, HslBand, Id, Keyframe, Mask, MatteMode, Project, Shape, Sound, TextClip, TextRun, TextStyle, Track, TrackMatte, Transform, WheelName, Wiggle, WiggleTarget } from "./project/types";
 import { anchorOf, anchorProblem, anchorSummary, followAnchors } from "./anchors";
 import { placeSounds } from "./sfx";
+import { HIGHLIGHT_STYLES } from "./spoken";
 import { addCallout, CALLOUT_SHAPES, CALLOUT_STROKE, CalloutError, type CalloutShape } from "./callouts";
 import { textOverCallouts } from "./versionCallouts";
 import { ANIMATIONS, BLEND_MODES, CLIP_LABELS, EFFECTS, FILTERS, TRANSITIONS, effectDefaults } from "./catalog";
@@ -365,6 +366,7 @@ const RUN_STYLE = {
   italic: S.bool("Italic letters"),
   underline: S.bool("Underline letters"),
   scale: S.num("Size multiplier relative to the base size", { minimum: 0.25, maximum: 4 }),
+  font: S.str("Font family, when it differs from the title's (an italic Instrument Serif word in an Inter line); it keeps the line's baseline"),
 };
 
 /** A slideshow's moves, in turn: push in, drift right, pull out, drift left
@@ -437,6 +439,8 @@ export const TEXT_STYLE_SCHEMA = S.obj({
   italic: S.bool("Italic"),
   align: S.str("Alignment", { enum: ["left", "center", "right"] }),
   highlight: S.str("Captions: color of the word being spoken; an empty string turns it off"),
+  highlightStyle: S.str("Captions: what the spoken word does besides: color (nothing more, the default), pop (grows and settles as it is said), pill (a rounded box of the highlight color glides from word to word) or dim (words still to come are faint)", { enum: Object.keys(HIGHLIGHT_STYLES) }),
+  pill: S.obj({ padding: S.num("Pixels at each side of the word", { minimum: 0 }), radius: S.num("Corner radius, pixels", { minimum: 0 }), color: S.str("CSS color of the word on the pill; an empty string returns to black or white, whichever reads on it") }, [], "The pill's shape and its word's color; left out, they follow the type size and the highlight color"),
   case: S.str("Letter case as shown (the text is kept): none, upper, lower or title", { enum: ["none", "upper", "lower", "title"] }),
   // Readable over busy footage: a box behind, an outline, a drop shadow.
   // Sizes are pixels at 1080p; an empty color removes the part.
@@ -522,13 +526,21 @@ function styleFrom(base: Partial<TextStyle>, given: Partial<TextStyle>): Partial
   if (g.background) s.background = { padding: 16, radius: 8, ...base.background, ...g.background } as TextStyle["background"];
   if (g.stroke) s.stroke = { width: 4, ...base.stroke, ...g.stroke } as TextStyle["stroke"];
   if (g.shadow) s.shadow = { blur: 8, x: 0, y: 3, ...base.shadow, ...g.shadow } as TextStyle["shadow"];
-  const g2 = given as { stroke2?: object; glow?: object; gradient?: object };
+  const g2 = given as { stroke2?: object; glow?: object; gradient?: object; pill?: object };
   if (g2.stroke2) s.stroke2 = { width: 6, ...base.stroke2, ...g2.stroke2 } as TextStyle["stroke2"];
   if (g2.glow) s.glow = { blur: 24, ...base.glow, ...g2.glow } as TextStyle["glow"];
   if (g2.gradient) s.gradient = { angle: 0, ...base.gradient, ...g2.gradient } as TextStyle["gradient"];
   for (const k of ["background", "stroke", "stroke2", "shadow", "glow"] as const) if (s[k]?.color === "") delete s[k];
   if (s.gradient && (s.gradient.from === "" || s.gradient.to === "")) delete s.gradient;
-  if (s.highlight === "") delete s.highlight;
+  if (g2.pill) s.pill = { ...base.pill, ...g2.pill };
+  if (s.pill?.color === "") delete s.pill.color;
+  if (s.highlight === "") {
+    delete s.highlight;
+    // Off is off, unless the call asks for a way that needs no color.
+    if (!given.highlightStyle) delete s.highlightStyle;
+  }
+  if ((given.highlightStyle === "pill" || given.highlightStyle === "color") && !s.highlight) s.highlight = HIGHLIGHT_COLOR;
+  if (s.highlightStyle === "color") delete s.highlightStyle;
   if (s.accent === "") delete s.accent;
   if ((s.case as string) === "none") delete s.case;
   // Bold is weight 700: setting bold alone clears a weight; a weight sets
@@ -2681,7 +2693,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "highlight_words",
-    description: `Make chosen words stand out in every caption at once (CapCut's keyword highlight): each whole-word match of words, in any case, takes the style given, as style_text_range styles a stretch of one title (color, weight, scale, italic, underline or gradient; with none given, the color ${HIGHLIGHT_COLOR}). Pick the few words that carry the point (the number, the product, the verb), one or two a sentence. clip_ids styles titles instead of the captions; clear removes the styling from those words. The answer counts the matches of each word and names any word nothing says. A caption look's spoken-word highlight (style.highlight) still lights the word being said. Example: {words: ['free', 'today'], color: '#ffd84d', scale: 1.15}.`,
+    description: `Make chosen words stand out in every caption at once (CapCut's keyword highlight): each whole-word match of words, in any case, takes the style given, as style_text_range styles a stretch of one title (color, font, weight, scale, italic, underline or gradient; fields left out come from the caption look, whose keywords may have a style of their own, as serifAccent's larger italic serif; else the color ${HIGHLIGHT_COLOR}). Pick the few words that carry the point (the number, the product, the verb), one or two a sentence. clip_ids styles titles instead of the captions; clear removes the styling from those words. The answer counts the matches of each word and names any word nothing says. A caption look's spoken-word highlight (style.highlight) still lights the word being said. Example: {words: ['free', 'today'], color: '#ffd84d', scale: 1.15}.`,
     input: S.obj({
       words: { type: "array", items: { type: "string" }, description: "Words or short phrases to style wherever they are said, whole words only" },
       clip_ids: S.ids("Text clips to style instead of every caption"),
@@ -2698,7 +2710,7 @@ export const COMMANDS: Command[] = [
         return c.id;
       })) : null;
       const given = Object.fromEntries(Object.keys(RUN_STYLE).filter((k) => a[k] !== undefined).map((k) => [k, a[k]])) as Partial<TextRun>;
-      const look = Object.keys(given).length || a.clear ? given : { color: HIGHLIGHT_COLOR };
+      const styled = a.clear || Object.keys(given).length > 0;
       const found = new Map(words.map((w) => [w, 0]));
       let targets = 0;
       const q = {
@@ -2709,6 +2721,7 @@ export const COMMANDS: Command[] = [
             if (c.type !== "text" || (ids ? !ids.has(c.id) : !c.caption)) return c;
             targets++;
             let runs = c.style.runs ?? [], hit = false;
+            const look = c.style.keyword ? { ...c.style.keyword, ...given } : styled ? given : { color: HIGHLIGHT_COLOR };
             for (const w of words) {
               // Whole words: no letter or digit on either side.
               const re = new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, a.match_case === true ? "gu" : "giu");
@@ -2797,7 +2810,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_caption_look",
     description:
-      "Restyle every caption at once (CapCut's caption templates, and its caption panel's position and size). look gives them one of the built-in looks: classic, yellow (bold yellow capitals), boxed, pop (capitals with the spoken word highlighted), neon or minimal, which sets the whole caption style and its height. y and x move every caption, size and maxWidth size and narrow them, and style sets any other field of their style (add_text's: color, highlight, font, stroke...), over the look when both are given. Words and timings stay. Example: {y: -0.2, size: 52, maxWidth: 0.6} puts a tall video's captions in its upper band, smaller and narrower.",
+      "Restyle every caption at once (CapCut's caption templates, and its caption panel's position and size). look gives them one of the built-in looks, which sets the whole caption style and its height: boldPunch (heavy condensed capitals, the spoken word pops yellow), pill (a blue pill glides from word to word), serifAccent (words light up as they are said; highlight_words sets a large italic serif), quiet (small, made for one word at a time), stack (heavy capitals about a word a line, yellow pop, made for three words), clean (black on a white box), marker (handwriting on paper), classic, yellow (bold yellow capitals), boxed, pop (capitals, the spoken word in color), neon or minimal. y and x move every caption, size and maxWidth size and narrow them, and style sets any other field of their style (add_text's: color, highlight, font, stroke...), over the look when both are given. Words and timings stay. Example: {y: -0.2, size: 52, maxWidth: 0.6} puts a tall video's captions in its upper band, smaller and narrower.",
     input: S.obj({
       look: S.str("Look", { enum: Object.keys(CAPTION_LOOKS) }),
       y: S.num("Every caption's vertical offset from the center, a canvas fraction (y down; 0.05 on a tall canvas sits above the apps' own captions and buttons)", { minimum: -0.5, maximum: 0.5 }),
@@ -2835,13 +2848,18 @@ export const COMMANDS: Command[] = [
           description: "The captions, in order",
           items: S.obj({ start: S.num("Seconds", { minimum: 0 }), end: S.num("Seconds", { minimum: 0 }), text: S.str("Words shown"), words: { type: "array", items: { type: "number" }, description: "Seconds each word of text starts, for the spoken-word highlight" } }, ["start", "end", "text"]),
         },
+        look: S.str("Caption look, as set_caption_look takes it; style and y override it", { enum: Object.keys(CAPTION_LOOKS) }),
         style: TEXT_STYLE_SCHEMA,
-        y: S.num("Vertical offset from center as a canvas fraction; default 0.36 near the bottom, or 0.05 on a tall canvas, above the apps' captions and buttons"),
+        y: S.num("Vertical offset from center as a canvas fraction; default the look's, else 0.36 near the bottom, or 0.05 on a tall canvas, above the apps' captions and buttons"),
         replace: S.bool("Remove existing captions first"),
       },
       ["captions"],
     ),
-    run: (p, a) => addCaptions(p, a.captions as Caption[], styleFrom({}, (a.style ?? {}) as Partial<TextStyle>), a.y === undefined ? undefined : Number(a.y), a.replace === true),
+    run: (p, a) => {
+      const look = a.look === undefined ? undefined : lookOn(p, String(a.look));
+      // A look with no outline has none, not the default style's.
+      return addCaptions(p, a.captions as Caption[], styleFrom(look ? { stroke: undefined, ...look.style } : {}, (a.style ?? {}) as Partial<TextStyle>), a.y === undefined ? look?.y : Number(a.y), a.replace === true);
+    },
   },
   {
     name: "cut_ranges",
@@ -3936,6 +3954,8 @@ function typeSummary(st: TextStyle): { style?: Record<string, unknown> } {
     ...(st.glow ? { glow: st.glow } : {}),
     ...(st.accent ? { accent: st.accent } : {}),
     ...(st.highlight ? { highlight: st.highlight } : {}),
+    ...(st.highlightStyle ? { highlightStyle: st.highlightStyle } : {}),
+    ...(st.pill ? { pill: st.pill } : {}),
   };
   return Object.keys(out).length ? { style: out } : {};
 }

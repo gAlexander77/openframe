@@ -929,7 +929,12 @@ export interface TextRun {
   italic?: boolean;
   underline?: boolean;
   scale?: number;
+  /** Font family, when it differs from the title's (ADR-153). */
+  font?: string;
 }
+
+/** How a caption's spoken word is shown besides its color (ADR-153). */
+export type HighlightStyle = "color" | "pop" | "pill" | "dim";
 
 export interface TextStyle {
   runs?: TextRun[];
@@ -971,6 +976,17 @@ export interface TextStyle {
   /** Karaoke: the word being spoken (wordTimes) drawn in this color, as
    * CapCut's caption highlight does. Absent: no highlight. */
   highlight?: string;
+  /** What else the spoken word does (lib/spoken.ts, ADR-153): pop grows it,
+   * pill puts a box of `highlight` behind it that glides from word to word,
+   * dim shows the words still to come faintly (with or without
+   * `highlight`). Absent: color, the color alone. */
+  highlightStyle?: HighlightStyle;
+  /** The pill's shape, pixels at 1080p, and its word's color. Absent parts:
+   * in proportion to the size, and black or white, whichever reads on it. */
+  pill?: { padding?: number; radius?: number; color?: string };
+  /** What highlight_words gives a word of this caption unless told
+   * otherwise; caption looks set it. */
+  keyword?: Omit<TextRun, "start" | "end">;
   /** CapCut's Aa / AA / aa: shown in this case, the typed text kept as is.
    * Absent: as typed. Title capitalizes each word's first letter. */
   case?: "upper" | "lower" | "title";

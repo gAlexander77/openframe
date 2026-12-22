@@ -281,6 +281,10 @@ export const BLEND_MODES: [BlendMode, string][] = [
   ["difference", "Difference"], ["exclusion", "Exclusion"],
 ];
 
-/** Fonts every computer running the app can draw; installed and imported
- * fonts come on top of these. */
-export const FONTS = ["Inter", "Segoe UI", "Arial", "Arial Black", "Helvetica", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana", "Tahoma", "Impact", "Courier New", "Comic Sans MS"];
+/** The families shipped with the app (public/fonts, styles/fonts.css): they
+ * draw the same on every computer (ADR-153). */
+export const BUNDLED_FONTS = ["Inter", "TikTok Sans", "Montserrat", "Anton", "Bebas Neue", "Instrument Serif", "Permanent Marker"];
+/** Families most computers have; a computer without one draws its fallback. */
+export const SYSTEM_FONTS = ["Segoe UI", "Arial", "Arial Black", "Helvetica", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana", "Tahoma", "Impact", "Courier New", "Comic Sans MS"];
+/** The font list's built-in part; imported and installed fonts come on top. */
+export const FONTS = [...BUNDLED_FONTS, ...SYSTEM_FONTS];

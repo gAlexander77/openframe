@@ -34,6 +34,7 @@ import { minTextSize } from "./brandKit";
 import { canvasSize } from "./canvas";
 import { EFFECTS } from "./catalog";
 import { CAPTION_WRAP, captionFit, captionMax, captionY } from "./captionLooks";
+import { scaledPill } from "./spoken";
 import { DEFAULT_LINES, readableCaptions, withoutCaptions } from "./captions";
 import { seenLetters, seenTexts, seenShots, textOverlaps, upscaledShots, type Finding, type Measured as CheckMeasured } from "./designCheck";
 import { paramAt } from "./keyframes";
@@ -335,6 +336,7 @@ function scaleStyle(s: TextStyle, k: number, maxWidth: number): TextStyle {
     ...(s.shadow ? { shadow: { ...s.shadow, blur: r(s.shadow.blur), x: r(s.shadow.x), y: r(s.shadow.y) } } : {}),
     ...(s.glow ? { glow: { ...s.glow, blur: r(s.glow.blur) } } : {}),
     ...(s.background ? { background: { ...s.background, padding: r(s.background.padding), radius: r(s.background.radius) } } : {}),
+    ...(s.pill ? { pill: scaledPill(s.pill, r) } : {}),
   };
 }
 

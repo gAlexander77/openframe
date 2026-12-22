@@ -11,13 +11,14 @@ import { useSyncExternalStore } from "react";
 import { exportStills } from "../engine/export";
 import { decodeMono } from "../engine/analyze";
 import { hiddenNote } from "../lib/behind";
-import { FONTS } from "../lib/catalog";
+import { SYSTEM_FONTS } from "../lib/catalog";
 import { boxPixels, measureLook, tailLevels, unevenFade } from "../lib/contrast";
 import { checkProject, contrastTargets, joinTargets, seenTexts, tailTargets, withoutTitles, type CheckKind, type Measured } from "../lib/designCheck";
 import { getAsset } from "../lib/project/ops";
 import { mediaUsage } from "../lib/mediaLibrary";
 import type { Id, Project } from "../lib/project/types";
 import { joinEdge } from "./audition";
+import { fontsOf } from "../lib/textRuns";
 import { fontDraws } from "./fonts";
 import { measureBehind } from "./behind";
 import { findMissing } from "./missing";
@@ -51,11 +52,11 @@ export const MAX_JOINS = 24;
  */
 export async function measureForCheck(p: Project, opts: { progress?: (p: MeasureProgress) => void; signal?: AbortSignal; sound?: boolean } = {}): Promise<Measured> {
   const out: Measured = {};
-  // The families the titles name that do not draw here. The built-in list
-  // falls back by design (Inter is the system's sans where it is not
-  // installed): only a family somebody chose is judged.
+  // The families the titles and their styled words name that do not draw
+  // here. The common system fonts fall back by design (Helvetica is Arial
+  // on Windows): only the app's own and those somebody chose are judged.
   const missing: string[] = [];
-  for (const font of new Set(seenTexts(p).map((t) => t.c.style.font))) if (!FONTS.includes(font) && !(await fontDraws(font))) missing.push(font);
+  for (const font of new Set(seenTexts(p).flatMap((t) => fontsOf(t.c.style)))) if (!SYSTEM_FONTS.includes(font) && !(await fontDraws(font))) missing.push(font);
   if (missing.length) out.fontsMissing = missing;
   const uses = mediaUsage(p.tracks, p.compounds);
   const lost = await findMissing(p.assets.filter((a) => uses.has(a.id)));

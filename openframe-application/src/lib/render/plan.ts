@@ -11,7 +11,7 @@ import { ease, paramAt } from "../keyframes";
 import { findCompound, getAsset, sourceTimeAt, timelineEnd } from "../project/ops";
 import { correctionAt } from "../analysis/stabilize";
 import { fittedSize, sourceSize } from "./size";
-import { spokenWord } from "../captions";
+import { spokenAt, type SpokenMove } from "../spoken";
 import { countedClip } from "../counter";
 import { isKinetic, kineticAt, unitOf, type KineticFrame } from "../kinetic";
 import { frameAt, framesToSeconds } from "../time";
@@ -62,8 +62,10 @@ export type LayerSource =
       next?: { time: number; w: number };
     }
   | { kind: "image"; assetId: Id; time?: number }
-  /** `kinetic`: the animations its letters, words or lines play now. */
-  | { kind: "text"; clip: TextClip; word?: number; kinetic?: KineticFrame }
+  /** `kinetic`: the animations its letters, words or lines play now;
+   * `word`: the caption's spoken word, and `move` its pop or pill while on
+   * the way there. */
+  | { kind: "text"; clip: TextClip; word?: number; move?: SpokenMove; kinetic?: KineticFrame }
   | { kind: "color"; color: string }
   /** A shape layer (ADR-057): a color clip's shape at this frame, its
    * fill `color` unless the shape has a gradient. */
@@ -293,12 +295,12 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
     source = { kind: "video", assetId: clip.assetId, time: Math.min(Math.max(t, 0), max), ...(clip.reverse && !clip.freeze ? { reverse: true as const } : {}), ...(next ? { next } : {}) };
   } else if (clip.type === "image") source = { kind: "image", assetId: clip.assetId, time: (clip.imageIn ?? 0) + framesToSeconds(f - clip.start, p.fps) };
   else if (clip.type === "text") {
-    const word = clip.style.highlight ? spokenWord(clip.text, clip.wordTimes, r) : undefined;
+    const spoken = spokenAt(clip, r, p.fps.num / p.fps.den);
     const kinetic = kineticAt(clip, r, ANIMATIONS);
     // Keyed size, spacing and color (ADR-071): the title as it is now.
     const style = textStyleAt(clip, r);
     // A counter reads as its number now (ADR-147).
-    source = { kind: "text", clip: countedClip(style === clip.style ? clip : { ...clip, style }, r, p.fps), ...(word !== undefined ? { word } : {}), ...(kinetic ? { kinetic } : {}) };
+    source = { kind: "text", clip: countedClip(style === clip.style ? clip : { ...clip, style }, r, p.fps), ...spoken, ...(kinetic ? { kinetic } : {}) };
   }
   else if (clip.type === "color") {
     const shape = resolveShape(clip, r);

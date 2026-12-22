@@ -80,9 +80,9 @@ export interface Caption {
  * (it was edited) or there are none, and for a caption of one word: the
  * highlight says which word of a caption is being spoken, so a lone word
  * keeps the caption's color (ADR-115; it used to show the highlight color
- * the whole time it was up). */
-export function spokenWord(text: string, times: number[] | undefined, r: number): number | undefined {
-  if (!times || times.length < 2 || text.trim().split(/\s+/).length !== times.length) return undefined;
+ * the whole time it was up). `lone` counts it all the same, for a pill. */
+export function spokenWord(text: string, times: number[] | undefined, r: number, lone = false): number | undefined {
+  if (!times || times.length < (lone ? 1 : 2) || text.trim().split(/\s+/).length !== times.length) return undefined;
   let i = -1;
   while (i + 1 < times.length && times[i + 1] <= r) i++;
   return i;
@@ -152,11 +152,10 @@ export function wordsToCaptions(words: Word[], o: LineOptions = DEFAULT_LINES): 
   }
   flush();
   for (let i = 0; i < out.length; i++) {
-    const c = out[i];
-    if (c.end - c.start < o.minDuration) {
-      const limit = out[i + 1]?.start ?? Infinity;
-      c.end = Math.min(c.start + o.minDuration, limit);
-    }
+    const c = out[i], next = out[i + 1]?.start ?? Infinity;
+    if (c.end - c.start < o.minDuration) c.end = Math.min(c.start + o.minDuration, next);
+    // One word at a time, a few empty frames between two words are a blink.
+    if ((o.maxWords === 1 || o.maxChars === 1) && next - c.end < 0.3) c.end = next;
   }
   return out;
 }

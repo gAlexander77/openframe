@@ -41,7 +41,7 @@ come mainly from CapCut's existing UI and from Premiere 26.0–26.3.
 | Sync a separate recording to camera audio | CapCut (Sync video and audio), Resolve (Auto Sync Audio) | Yes: by waveform, `sync_audio` |
 | Eyedropper on color fields | CapCut chroma key picker, Premiere | Yes: EyeDropper API pipette on every color field |
 | Fade and volume handles on a video's own sound | Premiere 26 audio handles | Yes: on the video's waveform strip |
-| Caption templates / looks | CapCut, Resolve 20 subtitle styles | Yes: six looks; per-word motion not yet |
+| Caption templates / looks | CapCut, Resolve 20 subtitle styles | Yes: thirteen looks, the spoken word popping, on a pill or lighting up (ADR-153) |
 | Rename and duplicate projects on Home | CapCut | Yes; a project trash is still open |
 | Backup versions of a project | Premiere Auto Save keeps 20 | No: desktop only (Rust), needs a desktop check |
 | Export audio and captions with the video; MP3 | CapCut export dialog | No: a second file needs a second save dialog on the web |

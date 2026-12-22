@@ -73,9 +73,12 @@ it("lets a chunk go after its last word across a long pause, and never flashes o
   const caps = chunkCaptions(timed([["Day", 0, 0.3], ["one.", 0.3, 0.8], ["Later", 2, 2.4], ["on.", 2.4, 2.9]]), 3, 3);
   expect(caps.map((c) => [c.start, c.end])).toEqual([[0, 1.1], [2, 3]]);
   // "go." up 0.2 s before "Now" shows would flash: it joins the chunk before.
-  const quick = chunkCaptions(timed([["Ready,", 0, 0.4], ["go.", 0.5, 0.62], ["Now", 0.7, 1.2]]), 1, 1.5);
-  expect(quick.map((c) => c.text)).toEqual(["Ready, go.", "Now"]);
-  expect(quick.every((c) => c.end - c.start >= 0.3)).toBe(true);
+  const quick = timed([["Ready,", 0, 0.4], ["go.", 0.5, 0.62], ["Now", 0.7, 1.2]]);
+  const two = chunkCaptions(quick, 2, 1.5);
+  expect(two.every((c) => c.end - c.start >= 0.3 && c.words!.length <= 2)).toBe(true);
+  expect(two).toHaveLength(2);
+  // One word at a time was asked for: each word alone, up until the next (ADR-153).
+  expect(chunkCaptions(quick, 1, 1.5).map((c) => [c.text, c.start, c.end])).toEqual([["Ready,", 0, 0.5], ["go.", 0.5, 0.7], ["Now", 0.7, 1.5]]);
 });
 
 // The third film test's line 2, timed as get_transcript heard it: three
@@ -90,8 +93,8 @@ it("holds the word limit when a chunk would flash by, and says when it cannot", 
   expect(caps.map((c) => c.text).join(" ")).toBe(line.map((w) => w.text).join(" "));
   expect(caps.map((c) => c.text)).not.toContain("and it runs on");
   expect(overLimit(caps, 3)).toEqual([]);
-  // One word at a time, two words spoken in 0.12 s cannot both stay up:
-  // they join, and overLimit names the chunk for the answer's note.
-  const quick = chunkCaptions(timed([["Ready,", 0, 0.4], ["go.", 0.5, 0.62], ["Now", 0.7, 1.2]]), 1, 1.5);
-  expect(overLimit(quick, 1).map((c) => c.text)).toEqual(["Ready, go."]);
+  // Four words in 0.3 s cannot stay up two at a time: they join, and
+  // overLimit names the chunk for the answer's note.
+  const quick = chunkCaptions(timed([["One", 0, 0.1], ["two,", 0.1, 0.2], ["three", 0.2, 0.25], ["four,", 0.25, 0.3], ["five", 0.3, 0.9]]), 2, 1);
+  expect(overLimit(quick, 2).map((c) => c.text)).toEqual(["One two, three four,"]);
 });

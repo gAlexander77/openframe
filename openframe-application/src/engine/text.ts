@@ -15,6 +15,7 @@ import { casedText } from "../lib/captions";
 import { caretAfter, finestUnit, hasSweep, isMoving, KINETIC_PAD, kineticKey, layoutAtoms, lineSweeps, SWEEP_PAD, sweepAt, unitStates, type KineticFrame, type UnitState } from "../lib/kinetic";
 import type { TextClip, TextStyle } from "../lib/project/types";
 import { letterWidth, lineStart, type TextLayout } from "../lib/textBox";
+import { dimAt, highlightOf, pillAt, pillInk, pillShape, popAt, type SpokenMove, type WordBox } from "../lib/spoken";
 import { styleKeyed } from "../lib/textAnim";
 import { fontWeight, gradientLine, lookReach, stroke2Width } from "../lib/textLook";
 import type { SourceImage } from "./compositor";
@@ -54,6 +55,11 @@ export type TextRaster = SourceImage & { layout: TextLayout };
 const cache = new ByteLru<string, TextRaster>(32 * MiB);
 trackCache("text_rasters", cache);
 
+/** How many times fonts arrived since the start: part of every raster's
+ * key, so a title drawn before its font was here is drawn again in it. */
+let arrivals = 0;
+export const fontsArrived = () => void arrivals++;
+
 /** The marker sweep's warm yellow when the style names no accent. */
 const MARKER = "#ffd84d";
 
@@ -74,6 +80,8 @@ interface Piece {
   width: number;
   state?: UnitState;
   spoken?: boolean;
+  /** Pieces no longer than a word: which word of the text, and which line. */
+  at?: { word: number; line: number };
   /** Whole lines: where the karaoke word sits in it, to redraw it on top. */
   word?: { text: string; x: number };
 }
@@ -81,9 +89,10 @@ interface Piece {
 /**
  * Rasterize a text clip for a canvas `width` x `height` render target.
  * Sizes in the style are pixels at a 1080-pixel-tall canvas. `word` is the
- * spoken word (karaoke), `kinetic` the per-unit animations playing now.
+ * spoken word (karaoke), `kinetic` the per-unit animations playing now and
+ * `move` the spoken word's pop, pill or brightening while it lasts.
  */
-export function rasterizeText(clip: TextClip, width: number, height: number, word?: number, kinetic?: KineticFrame): TextRaster {
+export function rasterizeText(clip: TextClip, width: number, height: number, word?: number, kinetic?: KineticFrame, move?: SpokenMove): TextRaster {
   // Casing can expand a character (for example sharp s to SS). Saved ranges
   // address original text; map their boundaries into the displayed text.
   const s: TextStyle = clip.style.case && clip.style.runs?.length ? { ...clip.style, runs: clip.style.runs.map(r => ({ ...r,
@@ -91,14 +100,15 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
     end: casedText(clip.text.slice(0, r.end), clip.style.case).length,
   })) } : clip.style;
   const kin = kinetic && (kinetic.in || kinetic.out || kinetic.loop) ? kinetic : undefined;
-  const key = `text:${height}:${width}:${clip.text}:${JSON.stringify(s)}${word !== undefined && s.highlight ? `:w${word}` : ""}${kin ? `:k${kineticKey(kin)}` : ""}`;
+  const how = word === undefined ? undefined : highlightOf(s);
+  const key = `text:${arrivals}:${height}:${width}:${clip.text}:${JSON.stringify(s)}${how ? `:w${word}${move ? `:${move.from ?? ""}/${move.t}` : ""}` : ""}${kin ? `:k${kineticKey(kin)}` : ""}`;
   const hit = cache.get(key);
   if (hit) return hit;
 
   const k = height / 1080;
   const size = s.size * k;
   const canvas = new OffscreenCanvas(2, 2);
-  const ctx = canvas.getContext("2d")!;
+  let ctx = canvas.getContext("2d")!;
   const font = textFont(s, size);
   ctx.font = font;
   ctx.letterSpacing = `${s.letterSpacing * k}px`;
@@ -130,7 +140,11 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
   // a settled title keeps the tight raster the editor and snapping measure.
   // A sweep's marker reaches a little past the letters, at rest too.
   const moving = !!kin && isMoving(kin);
-  const pad = Math.ceil(reach.total + 2) + (moving && finestUnit(kin!) ? Math.ceil(size * KINETIC_PAD) : 0) + (hasSweep(clip, ANIMATIONS) ? Math.ceil(size * SWEEP_PAD) : 0);
+  // A popped word and a pill reach past the letters too, all the while the
+  // caption is up, so the raster's size holds from word to word.
+  const pill = pillShape(s);
+  const lit = how === "pop" ? textW * 0.07 + (size + reach.total) * 0.14 : how === "pill" ? pill.padding * k + size * 0.1 : 0;
+  const pad = Math.ceil(reach.total + 2) + Math.ceil(lit) + (moving && finestUnit(kin!) ? Math.ceil(size * KINETIC_PAD) : 0) + (hasSweep(clip, ANIMATIONS) ? Math.ceil(size * SWEEP_PAD) : 0);
   const w = Math.ceil(textW + pad * 2);
   const h = Math.ceil(blockH + pad * 2);
   // "middle" puts the em box's center on the line's center; CSS puts the
@@ -142,9 +156,13 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
   canvas.width = w;
   canvas.height = h;
   // Resizing a canvas resets its state.
-  ctx.font = font;
-  ctx.letterSpacing = `${s.letterSpacing * k}px`;
-  ctx.textBaseline = "middle";
+  const ready = () => {
+    ctx.font = font;
+    ctx.letterSpacing = `${s.letterSpacing * k}px`;
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+  };
+  ready();
 
   // Each line's left edge and width, whichever way it is aligned; lines
   // are drawn from their left edge, so the canvas never aligns the
@@ -154,7 +172,9 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
     return { line, y: pad + tops[i] + lineHs[i] / 2, h: lineHs[i], lw, left: lineStart(s.align, lw, w, pad) };
   });
 
-  const fine = (kin && finestUnit(kin)) || (s.runs?.length && word !== undefined && s.highlight ? "word" : undefined);
+  const unit = kin && finestUnit(kin);
+  // A word that pops, dims or has a pill is a piece of its own.
+  const fine = how && how !== "color" && unit !== "letter" ? "word" : unit || (s.runs?.length && how ? "word" : undefined);
   let pieces: Piece[];
   let caretAt: { x: number; y: number } | undefined;
   if (fine) {
@@ -164,7 +184,7 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
       const g = geo[a.line];
       const ax = g.left + measure(g.line.slice(0, a.start), starts[a.line]);
       const aw = letters(g.line.slice(a.start, a.end), starts[a.line] + a.start);
-      return { start: starts[a.line] + a.start, text: g.line.slice(a.start, a.end), x: ax, y: g.y, h: g.h, align: "left", cx: ax + aw / 2, width: aw, state: states[i], spoken: word !== undefined && !!s.highlight && a.word === word };
+      return { start: starts[a.line] + a.start, text: g.line.slice(a.start, a.end), x: ax, y: g.y, h: g.h, align: "left", cx: ax + aw / 2, width: aw, state: states[i], spoken: !!how && how !== "pill" && !!s.highlight && a.word === word, at: a };
     });
     const shown = kin && caretAfter(kin, laid.letters, ANIMATIONS);
     if (shown !== undefined) {
@@ -176,7 +196,7 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
     let firstWord = 0; // index of each line's first word in the whole text
     pieces = geo.map((g, i) => {
       const lineWords = [...g.line.matchAll(/\S+/g)];
-      const j = word !== undefined && s.highlight ? word - firstWord : -1;
+      const j = how ? word! - firstWord : -1;
       firstWord += lineWords.length;
       const m = j >= 0 && j < lineWords.length ? lineWords[j] : undefined;
       return { start: starts[i], text: g.line, x: g.left, y: g.y, h: g.h, align: "left", width: g.lw, ...(m ? { word: { text: m[0], x: g.left + measure(g.line.slice(0, m.index), starts[i]) } } : {}) };
@@ -206,16 +226,25 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
     const dy = baselineShifts(pieces.map((p) => ({ y: p.y, above: above(p.style ?? s) })));
     pieces = pieces.map((p, i) => (dy[i] ? { ...p, y: p.y + dy[i] } : p));
   }
+  const boxed = new Map<number, WordBox>();
+  if (how === "pop" || how === "pill")
+    for (const p of pieces) {
+      if (!p.at) continue;
+      const half = ((p.style ?? s).size * k) / 2, b = boxed.get(p.at.word);
+      const right = p.x + letters(p.text, p.start ?? 0);
+      boxed.set(p.at.word, { left: Math.min(p.x, b?.left ?? Infinity), right: Math.max(right, b?.right ?? 0), top: Math.min(p.y - half, b?.top ?? Infinity), bottom: Math.max(p.y + half, b?.bottom ?? 0), line: p.at.line });
+    }
   ctx.font = font;
 
   // The box arrives and leaves with the units: its opacity follows the
   // most visible one, so a boxed title whose letters fade in does not
   // show an empty box first (the ad drive's first frame did).
   const bgPad = reach.box;
+  const shown = pieces.some((p) => p.state) ? Math.min(1, Math.max(0, ...pieces.map((p) => p.state?.opacity ?? 1))) : 1;
   if (s.background) {
     const r = s.background.radius * k;
     ctx.save();
-    ctx.globalAlpha = pieces.some((p) => p.state) ? Math.min(1, Math.max(0, ...pieces.map((p) => p.state?.opacity ?? 1))) : 1;
+    ctx.globalAlpha = shown;
     ctx.fillStyle = s.background.color;
     ctx.beginPath();
     ctx.roundRect(pad - bgPad, pad - bgPad, textW + bgPad * 2, blockH + bgPad * 2, r);
@@ -238,12 +267,26 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
     });
   }
 
+  const pilled = how === "pill" && pillAt(boxed, pill.padding * k, word!, move);
+  const pillPath = pilled ? new Path2D() : undefined;
+  if (pilled) {
+    pillPath!.roundRect(pilled.left, pilled.top, pilled.right - pilled.left, pilled.bottom - pilled.top, pill.radius * k);
+    ctx.save();
+    ctx.globalAlpha = shown;
+    ctx.fillStyle = s.highlight!;
+    ctx.fill(pillPath!);
+    ctx.restore();
+  }
+
   // The gradient runs across the whole text block, in raster pixels; a unit
   // drawn moved maps its ends into its own coordinates, so the colors stay
   // put while the letters travel through them.
   // A run's own gradient runs across its own letters (ADR-099).
   const boxes = s.runs?.length ? runBoxes(s.runs, pieces, lineH, ls) : undefined;
+  /** The letters' color on the pill, while drawing those. */
+  let ink: string | undefined;
   const fillStyle = (p: Piece): string | CanvasGradient => {
+    if (ink) return ink;
     const style = p.style ?? s;
     if (p.spoken && !s.runs?.some(r => r.start <= (p.start ?? 0) && r.end > (p.start ?? 0) && (r.color || r.gradient))) return s.highlight!;
     const gradient = style.gradient;
@@ -259,18 +302,32 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
     return g;
   };
 
-  /** Draw every piece once, in the given pass, each with its own move. */
+  let some = pieces;
+  /** Draw every piece of `some` once, in the given pass, each with its own move. */
   const each = (draw: (p: Piece) => void) => {
-    for (const p of pieces) {
+    for (const p of some) {
       ctx.font = textFont(p.style ?? s, (p.style?.size ?? s.size) * k);
       const st = p.state;
       if (st && st.opacity <= 0.002) continue;
-      if (!st) {
+      const pop = how === "pop" && p.at ? popAt(boxed, p.at.word, word!, move) : 1;
+      if (!st && pop === 1) {
         ctx.textAlign = p.align;
         draw(p);
         continue;
       }
       ctx.save();
+      if (pop !== 1) {
+        const b = boxed.get(p.at!.word)!, x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+        ctx.translate(x, y);
+        ctx.scale(pop, pop);
+        ctx.translate(-x, -y);
+      }
+      if (!st) {
+        ctx.textAlign = p.align;
+        draw(p);
+        ctx.restore();
+        continue;
+      }
       ctx.globalAlpha = Math.min(1, st.opacity);
       if (st.blur > 0.05) ctx.filter = `blur(${(st.blur * k).toFixed(2)}px)`;
       ctx.translate(p.cx! + st.x * size, p.y + st.y * size);
@@ -296,59 +353,103 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
   // The drop shadow goes under the outermost part drawn: the second
   // outline, else the outline, else the fill.
   const outer = reach.stroke2 ? "stroke2" : reach.stroke ? "stroke" : "fill";
-  ctx.lineJoin = "round";
 
-  if (s.glow && reach.glow) {
-    const n = Math.max(1, Math.min(3, Math.round(s.glow.strength ?? 1)));
+  /** The outlines and glow of `some`, bottom up. */
+  const under = () => {
+    if (s.glow && reach.glow) {
+      const n = Math.max(1, Math.min(3, Math.round(s.glow.strength ?? 1)));
+      each((p) => {
+        ctx.shadowColor = s.glow!.color;
+        ctx.shadowBlur = reach.glow;
+        ctx.fillStyle = s.glow!.color;
+        ctx.strokeStyle = s.glow!.color;
+        // The glow surrounds the outlines too.
+        const outline = (reach.stroke + reach.stroke2) * 2;
+        ctx.lineWidth = outline;
+        for (let i = 0; i < n; i++) {
+          ctx.fillText(p.text, p.x, p.y);
+          if (outline > 0) ctx.strokeText(p.text, p.x, p.y);
+        }
+        shadowOff();
+      });
+    }
+    if (reach.stroke2) {
+      each((p) => {
+        if (s.shadow && outer === "stroke2") shadowOn();
+        ctx.lineWidth = stroke2Width(reach.stroke, reach.stroke2);
+        ctx.strokeStyle = s.stroke2!.color;
+        ctx.strokeText(p.text, p.x, p.y);
+        shadowOff();
+      });
+    }
+    if (reach.stroke) {
+      each((p) => {
+        if (s.shadow && outer === "stroke") shadowOn();
+        ctx.lineWidth = reach.stroke * 2;
+        ctx.strokeStyle = s.stroke!.color;
+        ctx.strokeText(p.text, p.x, p.y);
+        shadowOff();
+      });
+    }
+  };
+  const fill = () =>
     each((p) => {
-      ctx.shadowColor = s.glow!.color;
-      ctx.shadowBlur = reach.glow;
-      ctx.fillStyle = s.glow!.color;
-      ctx.strokeStyle = s.glow!.color;
-      // The glow surrounds the outlines too.
-      const outline = (reach.stroke + reach.stroke2) * 2;
-      ctx.lineWidth = outline;
-      for (let i = 0; i < n; i++) {
-        ctx.fillText(p.text, p.x, p.y);
-        if (outline > 0) ctx.strokeText(p.text, p.x, p.y);
+      if (s.shadow && outer === "fill") shadowOn();
+      ctx.fillStyle = fillStyle(p);
+      ctx.fillText(p.text, p.x, p.y);
+      shadowOff();
+      if ((p.style ?? s).underline) {
+        const left = p.state ? p.x : p.align === "left" ? p.x : p.align === "right" ? p.x - p.width : p.x - p.width / 2;
+        ctx.fillRect(left, p.y + size * 0.42, p.width, Math.max(1, size * 0.06));
       }
-      shadowOff();
+      // The spoken word, over the line in the highlight color.
+      if (p.word) {
+        ctx.textAlign = "left";
+        ctx.fillStyle = s.highlight!;
+        ctx.fillText(p.word.text, p.word.x, p.y);
+      }
     });
-  }
-  if (reach.stroke2) {
-    each((p) => {
-      if (s.shadow && outer === "stroke2") shadowOn();
-      ctx.lineWidth = stroke2Width(reach.stroke, reach.stroke2);
-      ctx.strokeStyle = s.stroke2!.color;
-      ctx.strokeText(p.text, p.x, p.y);
-      shadowOff();
-    });
-  }
-  if (reach.stroke) {
-    each((p) => {
-      if (s.shadow && outer === "stroke") shadowOn();
-      ctx.lineWidth = reach.stroke * 2;
-      ctx.strokeStyle = s.stroke!.color;
-      ctx.strokeText(p.text, p.x, p.y);
-      shadowOff();
-    });
-  }
-  each((p) => {
-    if (s.shadow && outer === "fill") shadowOn();
-    ctx.fillStyle = fillStyle(p);
-    ctx.fillText(p.text, p.x, p.y);
-    shadowOff();
-    if ((p.style ?? s).underline) {
-      const left = p.state ? p.x : p.align === "left" ? p.x : p.align === "right" ? p.x - p.width : p.x - p.width / 2;
-      ctx.fillRect(left, p.y + size * 0.42, p.width, Math.max(1, size * 0.06));
+  if (how === "dim") {
+    // Each opacity's words are drawn whole and then laid down see-through,
+    // so an outline or shadow never shows through its letters.
+    const faint = new Map<number, Piece[]>();
+    for (const p of pieces) {
+      const a = p.at ? dimAt(p.at.word, word!, move) : 1;
+      faint.set(a, [...(faint.get(a) ?? []), p]);
     }
-    // The spoken word, over the line in the highlight color.
-    if (p.word) {
-      ctx.textAlign = "left";
-      ctx.fillStyle = s.highlight!;
-      ctx.fillText(p.word.text, p.word.x, p.y);
+    const main = ctx;
+    for (const [alpha, group] of faint) {
+      const layer = new OffscreenCanvas(w, h);
+      ctx = layer.getContext("2d")!;
+      ready();
+      some = group;
+      under();
+      fill();
+      main.save();
+      main.globalAlpha = alpha;
+      main.drawImage(layer, 0, 0);
+      main.restore();
     }
-  });
+    ctx = main;
+  } else {
+    under();
+    if (pillPath) {
+      // Letters under the pill take its ink, the rest keep their color, so
+      // a word it is still crossing reads on both sides of its edge.
+      const beside = new Path2D();
+      beside.rect(0, 0, w, h);
+      beside.addPath(pillPath);
+      ctx.save();
+      ctx.clip(beside, "evenodd");
+      fill();
+      ctx.restore();
+      ctx.save();
+      ctx.clip(pillPath);
+      ink = pillInk(s);
+      fill();
+      ctx.restore();
+    } else fill();
+  }
 
   if (sweep?.underline) {
     const fractions = shares(sweep.underline);
@@ -367,10 +468,11 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
   }
 
   const layout = { width: w, height: h, pad, textWidth: textW, wrapWidth, size, lineHeight: lineH, letterSpacing: s.letterSpacing * k, baselineShift, lines };
-  // A kinetic frame, or a title whose size, spacing or color is keyed
+  // A kinetic frame, a spoken word on its way, or a title whose size,
+  // spacing or color is keyed
   // (ADR-071), is drawn once: unkeyed, the compositor uploads it into a
   // scratch texture instead of keeping one per frame of the animation.
-  const out: TextRaster = { image: canvas, width: w, height: h, rotation: 0, native: true, ...(moving || styleKeyed(clip) ? {} : { key }), layout };
+  const out: TextRaster = { image: canvas, width: w, height: h, rotation: 0, native: true, ...(moving || move || styleKeyed(clip) ? {} : { key }), layout };
   cache.set(key, out, w * h * 4);
   return out;
 }

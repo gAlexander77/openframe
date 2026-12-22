@@ -252,7 +252,8 @@ the first time, never in a gap on the voiceover or the music, or on
 `track_id`), `add_ambience` (a natural sound bed under the pictures, see
 Sound by role below), `preview_audio` (hear the mix or one stem: an MP3
 and its measurements, below),
-`set_caption_look` (one of six caption looks, and a place, size and wrap width, for every caption),
+`set_caption_look` (one of thirteen caption looks, and a place, size and wrap width, for every caption;
+`style.highlightStyle` pop, pill or dim says what the spoken word does, ADR-153),
 `slip_clip` (a later or earlier part of a shot's source, same place and
 length), `roll_edit` (a cut between two touching clips moved in one call,
 nothing else moving: the Roll tool), `move_track` (up or down the stack, so a grade sits under the
@@ -310,7 +311,8 @@ first, last, range}`), so an edit to a key shows in its answer. A title
 shows the type that departs from the default look under `style`, named as
 `add_text` takes it (`"style": {"font": "Georgia", "maxWidth": 0.5,
 "letterSpacing": 12, "lineHeight": 0.95}`; also `align`, `italic`,
-`underline`, `stroke2`, `gradient`, `glow`, `accent`, `highlight`), beside
+`underline`, `stroke2`, `gradient`, `glow`, `accent`, `highlight`,
+`highlightStyle`, `pill`), beside
 its `size`, `color` and `weight` (shown whenever it is not 700). A speed
 curve shows its name and its points: `"speed_curve": "custom",
 "speed_points": [[0, 2], [0.5, 0.5], [1, 2]]`, each `[t, speed]` with `t`

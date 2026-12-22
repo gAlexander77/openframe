@@ -1,5 +1,6 @@
 import { measureMix } from "../engine/mixdown";
 import { normalizeGain } from "../lib/analysis/loudness";
+import { lookWords } from "../lib/captionLooks";
 import { clipCaptions, clipSubjects, boxedText, placeClipText, prepareClipText } from "../lib/clipTemplate";
 import { checkProject, seenTexts, type Finding } from "../lib/designCheck";
 import { lookAtShots } from "./subjects";
@@ -42,7 +43,7 @@ export async function makeClipProject(source: Project, asset: Asset, plan: ClipP
       signal.throwIfAborted();
       const words = timelineWords(p, video, clipWords(p, video) ?? []);
       const opts = template.captions || {};
-      const caps = clipCaptions(words, plan.seconds, opts.words ?? 2, p.fps.num / p.fps.den);
+      const caps = clipCaptions(words, plan.seconds, lookWords(opts.look, opts.words) ?? 2, p.fps.num / p.fps.den);
       captions = caps.length;
       if (captions) {
         p = runCommand(p, "add_captions", { captions: caps });
@@ -89,7 +90,7 @@ export async function makeClipProject(source: Project, asset: Asset, plan: ClipP
   let measured = await measureForCheck(p, { signal });
   const low = new Set(Object.entries(measured.contrast ?? {}).filter(([, m]) => m.ratio < 4.5).map(([id]) => id));
   if (low.size) {
-    p = { ...p, tracks: p.tracks.map(t => ({ ...t, clips: t.clips.map(c => c.type === "text" && low.has(c.id) ? { ...boxedText(c), opacity: 1, animIn: undefined, animOut: undefined, animLoop: undefined, style: { ...boxedText(c).style, highlight: undefined } } : c) })) };
+    p = { ...p, tracks: p.tracks.map(t => ({ ...t, clips: t.clips.map(c => c.type === "text" && low.has(c.id) ? { ...boxedText(c), opacity: 1, animIn: undefined, animOut: undefined, animLoop: undefined, style: { ...boxedText(c).style, highlight: undefined, highlightStyle: undefined } } : c) })) };
     measured = await measureForCheck(p, { signal });
   }
   const findings = [...layoutFindings, ...checkProject(p, "social_short", measured).findings];

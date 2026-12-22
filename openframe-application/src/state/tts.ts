@@ -22,6 +22,7 @@ import { bandSource, CHOSEN_MAX_SPS, landSpeed, readWps, speedBounds, syllableBa
 import { finishTake, FINISHES, joinTakes, NATURAL_REVERB, resizePauses, type Finish, type FinishId } from "../lib/voiceTake";
 import { encodeWav } from "../lib/wav";
 import { duckArgs, staleDuckNote, staleDucks, type StaleDuck } from "../lib/analysis/duck";
+import { lookWords } from "../lib/captionLooks";
 import type { Caption } from "../lib/captions";
 import { edit } from "./actions";
 import { duckUnderSpeech, type DuckRequest } from "./ai";
@@ -328,6 +329,8 @@ export interface VoiceoverOptions extends ReadOptions {
   /** Captions this many words at a time (1-3), each word timed to the
    * voice, instead of one a line (ADR-115). */
   captionWords?: number;
+  /** The captions' look (lib/captionLooks.ts); captionStyle and captionY go over it. */
+  captionLook?: string;
   captionStyle?: Partial<TextStyle>;
   captionY?: number;
   /** The Enhance voice compressor on each voice (default true): synthetic
@@ -361,7 +364,7 @@ export async function voiceover(lines: VoiceLine[], opts: VoiceoverOptions = {})
       updateToast(tid, { progress: (i + 1) / (lines.length + 1) });
     }
     // Captions a few words at a time: kept with each take, so a retake does the same.
-    const chunked = opts.captions !== false && opts.captionWords ? opts.captionWords : 0;
+    const chunked = opts.captions !== false ? (lookWords(opts.captionLook, opts.captionWords) ?? 0) : 0;
     if (chunked) for (const t of takes) t.info.captionWords = chunked;
     const assets = await takeAssets(takes, signal);
     const chunks: { chunks: Caption[]; heard: boolean }[] = [];
@@ -411,6 +414,7 @@ export async function voiceover(lines: VoiceLine[], opts: VoiceoverOptions = {})
           captions: chunked
             ? lines.flatMap((_, i) => chunks[i].chunks.map((c) => ({ text: c.text, start: at(i, c.start), end: at(i, c.end), ...(c.words ? { words: c.words.map((s) => at(i, s)) } : {}) })))
             : lines.map((l, i) => ({ text: l.caption ?? takes[i].written, start: times[i].start, end: times[i].end })),
+          ...(opts.captionLook ? { look: opts.captionLook } : {}),
           ...(opts.captionStyle ? { style: opts.captionStyle } : {}),
           ...(opts.captionY !== undefined ? { y: opts.captionY } : {}),
         });
