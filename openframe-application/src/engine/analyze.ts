@@ -11,7 +11,7 @@ import { borrowImage } from "./media";
 // packets, and the per-frame work is a 128 px HSV diff, so the UI stays
 // responsive. A worker is the upgrade if long files show jank.
 
-import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input } from "mediabunny";
+import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input, VideoSampleSink, type InputVideoTrack } from "mediabunny";
 import { DECODE_PREROLL, mediaOrigin, soundOrigin } from "./media";
 import { LoudnessMeter } from "../lib/analysis/loudness";
 import { TruePeakMeter } from "../lib/analysis/truePeak";
@@ -304,6 +304,27 @@ export async function measureLoudness(asset: Asset, from: number, to: number, on
   }
 }
 
+/**
+ * Source seconds [from, to) as small RGBA frames, for the per-frame readers
+ * below. Drawn into one canvas kept in memory: CanvasSink's own lives on the
+ * GPU, and reading each frame back from there took 31 ms of a 720p frame's
+ * time against 11 ms here (decoding it is under 2), so a reel's shot list
+ * took as long as the reel. The pixels are the canvas's own scaling either way.
+ */
+async function* smallFrames(track: InputVideoTrack, width: number, height: number | undefined, from: number, to: number, signal?: AbortSignal): AsyncGenerator<{ timestamp: number; rgba: Uint8ClampedArray }> {
+  let ctx: OffscreenCanvasRenderingContext2D | undefined;
+  for await (const sample of new VideoSampleSink(track).samples(from, to)) {
+    try {
+      signal?.throwIfAborted();
+      ctx ??= new OffscreenCanvas(width, height ?? Math.max(1, Math.round((width * sample.displayHeight) / sample.displayWidth))).getContext("2d", { willReadFrequently: true })!;
+      const { width: w, height: h } = ctx.canvas;
+      sample.draw(ctx, 0, 0, w, h);
+      yield { timestamp: sample.timestamp, rgba: ctx.getImageData(0, 0, w, h).data };
+    } finally {
+      sample.close();
+    }
+  }
+}
 export interface FrameScores {
   /** Source seconds of each decoded frame. */
   times: Float64Array;
@@ -336,16 +357,12 @@ export async function frameGrays(
     const track = await input.getPrimaryVideoTrack();
     if (!track || !(await track.canDecode())) throw new Error(`${asset.name} has no picture this app can decode`);
     const t0 = await mediaOrigin(track, await input.getPrimaryAudioTrack());
-    const sink = new CanvasSink(track, { width, height, fit: "fill", poolSize: 1 });
     const report = throttle(onProgress);
-    for await (const wrapped of sink.canvases(t0 + from, t0 + to)) {
-      signal?.throwIfAborted();
-      const ctx = wrapped.canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-      const rgba = ctx.getImageData(0, 0, width, height).data;
+    for await (const { timestamp, rgba } of smallFrames(track, width, height, t0 + from, t0 + to, signal)) {
       const gray = new Uint8Array(width * height);
       for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
-      onFrame(wrapped.timestamp - t0, gray);
-      report((wrapped.timestamp - t0 - from) / (to - from));
+      onFrame(timestamp - t0, gray);
+      report((timestamp - t0 - from) / (to - from));
     }
   } finally {
     input.dispose();
@@ -365,23 +382,19 @@ export async function frameScores(
     const track = await input.getPrimaryVideoTrack();
     if (!track || !(await track.canDecode())) throw new Error(`${asset.name} has no picture this app can decode`);
     const t0 = await mediaOrigin(track, await input.getPrimaryAudioTrack());
-    const sink = new CanvasSink(track, { width: opts.width ?? 128, poolSize: 1 });
     const weights = opts.lumaOnly ? LUMA_WEIGHTS : DEFAULT_WEIGHTS;
     const times: number[] = [];
     const scores: number[] = [];
     let prev: Uint8Array | null = null;
     let spare: Uint8Array | undefined;
     const report = throttle(onProgress);
-    for await (const wrapped of sink.canvases(t0 + from, t0 + to)) {
-      signal?.throwIfAborted();
-      const { canvas } = wrapped;
-      const ctx = canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-      const hsv = rgbaToHsv(ctx.getImageData(0, 0, canvas.width, canvas.height).data, spare);
+    for await (const { timestamp, rgba } of smallFrames(track, opts.width ?? 128, undefined, t0 + from, t0 + to, signal)) {
+      const hsv = rgbaToHsv(rgba, spare);
       scores.push(prev ? contentScore(prev, hsv, weights) : 0);
-      times.push(wrapped.timestamp - t0);
+      times.push(timestamp - t0);
       spare = prev ?? undefined;
       prev = hsv;
-      report((wrapped.timestamp - t0 - from) / (to - from));
+      report((timestamp - t0 - from) / (to - from));
     }
     return { times: Float64Array.from(times), scores: Float32Array.from(scores) };
   } finally {

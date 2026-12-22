@@ -44,3 +44,6 @@ scratch/
 # UX audit captures: the raw PNGs run to megabytes per round and stay local;
 # the few shots an audit cites are committed as JPEGs beside them
 **/scripts/ui-review/shots/**/*.png
+
+# Vitest's own report output
+**/.vitest/
