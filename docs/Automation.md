@@ -10,8 +10,8 @@ In the desktop app, `analyze_footage` takes exactly one `asset_id` or
 `describe` (default true), `speech` (default false), and `refresh` (default
 false). It returns counts,
 completeness, model, elapsed time and first-use download bytes. Long runs
-return a retained job (`wait: 0` returns immediately); use `job_status` and
-`cancel_job`. Repeating analysis reuses the running job for that asset, then
+return a retained job (`wait: 0` returns immediately); use `job_status`,
+with `cancel: true` to stop it. Repeating analysis reuses the running job for that asset, then
 resumes missing descriptions from the saved log. `describe: false` measures
 without vision inference; `speech: true` also hears the source through the
 transcript module's bounded windows, stage "Hearing speech", even when
@@ -24,8 +24,8 @@ installation or server to start.
 
 Read `get_shot_log` in screenplay text or JSON, optionally bounded by `from`
 and `to` source seconds. A clip defaults to its visible source window.
-`find_shots` searches actions and on-screen text across every analyzed video
-(or one `asset_id`); quoted phrases must match. Unquoted words also use small
+With `query` it searches actions and on-screen text across every analyzed
+video (or one `asset_id`); quoted phrases must match. Unquoted words also use small
 editing synonym families (celebrate/cheer/clap, touchdown/landing, and
 similar terms) at half the direct-match score. `matched_words` reports the
 matched stems; the answer remains an array. These reads load saved logs
@@ -43,8 +43,8 @@ errors. Join calls use existing
 placed clip IDs and timeline seconds, and multiply a punch-in by the current
 scale. Confirm audio handles and preview the join. Sound activity alone does
 not prove speech; a J-cut suggestion is conditional on checking the speech.
-`describe_moment` inspects three frames around source `time` (`span` default
-1 second), answering a `question` in plain text or returning the structured
+With `time` it inspects three frames around that source second (`span`
+default 1 second), answering a `question` in plain text or returning the structured
 moment description. It returns a preparation job only when needed.
 
 `find_highlights` also reads an existing shot log (partial logs work) without
@@ -117,22 +117,31 @@ schema), and the server says `tools.listChanged: true`:
   notification on, so reconnect: in Claude Code, `/mcp`, choose `openframe`
   and **Reconnect** (or restart Claude Code); in Codex, start a new session.
 
-**A short tool list, for a small model.** The full list is every tool,
-207 of them and about 76,000 tokens before the model's first word. That
-suits a client that loads tools on demand (Claude Code and Codex with a
-large model). A small model loses its way among that many, and some
-clients accept no more than 128 tools, or 40. Ask for the short list
-instead: 58 tools that take a video from footage to an export, and
-`call_tool`, which runs any of the others by name, about 20,000 tokens.
+**Three tool lists.** A client is offered 93 tools and `call_tool`, which
+runs any other by name: about 50,000 tokens. Two more lists are there for a
+client that asks:
 
-- **HTTP**: `http://127.0.0.1:47280/mcp?tools=core`.
-- **stdio**: `openframe --mcp-stdio --core-tools`.
-- The web bridge (`scripts/mcp-web.mjs`): post to `/mcp?tools=core`.
+| List | What it holds | HTTP | stdio |
+|---|---|---|---|
+| usual | 93 tools and `call_tool` | `/mcp` | `--mcp-stdio` |
+| short | 55 of them and `call_tool`, about 28,000 tokens: for a small model, or a client that caps the number of tools | `/mcp?tools=core` | `--mcp-stdio --core-tools` |
+| full | all 219, older names too, about 83,000 tokens: for a client that loads schemas on demand | `/mcp?tools=full` | `--mcp-stdio --full-tools` |
+
+The web bridge (`scripts/mcp-web.mjs`) reads the same addresses.
 
 Nothing else changes: `help` names every tool by step, `help` with a
-tool's name gives its parameters, and every tool can be called on either
-list. Both lists give a description by its opening sentences and leave the
-rest to `help` ([[ADR-149 A short tool list for small models, and descriptions with a budget]]).
+tool's name gives its parameters, and every tool can be called whatever
+list the client was offered. A list gives a description by its opening
+sentences and leaves the rest to `help`
+([[ADR-149 A short tool list for small models, and descriptions with a budget]]).
+
+**Names from before 2026-12-22 still work.** The list was 207 tools; one
+listed tool now does the work of several (`edit_track` adds, changes, moves
+and deletes; `set_picture` crops, borders, tilts and blends). A script or a
+prompt that calls `set_shadow` or `roll_edit` runs as it did, directly, in
+`batch` and in `edit_compound`; the table of older names and what to call
+instead is at the end of [[MCP tools]]
+([[ADR-157 About ninety tools, every old name still callable]]).
 
 ### Connect Codex CLI
 
@@ -214,15 +223,15 @@ and the rest by their signatures), never by `name`, which is only the label
 the library shows; `{"src": "D:/promo/launch.mp4", "name": "launch"}` once
 answered `[]`. It answers one entry per file in the order given: the asset
 (`id`, `name`, `kind`, `duration`, `width`, `height`), a `.cube` as
-`{"lut_id", "name", "kind": "lut"}` for `apply_lut`, or `{"src", "name",
+`{"lut_id", "name", "kind": "lut"}` for `set_color`'s `lut`, or `{"src", "name",
 "error"}` saying why that file failed. When every file fails, the call is
 an error naming each reason.
 
 Tools: every editing command (`add_media_clip`, `add_text`, `split`,
-`trim_clip`, `set_transition`, `add_captions`, `cut_ranges`, ...) with JSON
-Schemas, plus `describe_project`, `list_catalog`, `import_media`, `undo`,
-`redo`, `seek` and `preview_frame` (returns the composited frame as a
-PNG, drawn as the export draws it and `max_width` pixels wide, at most
+`trim_clip`, `set_transition`, `set_picture`, `cut_ranges`, ...) with JSON
+Schemas, plus `describe_project`, `list_catalog`, `import_media`, `undo`
+(`redo: true` the other way) and `preview_frames` (with `at`, one composited
+frame as a PNG, drawn as the export draws it and `max_width` pixels wide, at most
 the canvas's width, so an agent can look at its work; it once read the
 viewer's canvas, which is only as big as it is on screen, and a 9:16
 project came back 222 pixels wide whatever was asked; it and the contact
@@ -230,20 +239,20 @@ sheets draw each frame at the canvas's size, its short side at most 1080,
 and bring it down, so a title weighs what it weighs in the exported file:
 drawn at 640 wide, small type came out 3 to 21% heavier,
 [[ADR-098 Sound is mixed by role, beds are synthesized, an agent can listen]]), the project tools
-`list_projects`, `open_project` (by id or name; it saves the open project
-first) and `new_project` (a scratch project, so an agent's experiments
+`open_project` (by id or name, or a `file`; it saves the open project
+first, and with nothing given lists the saved ones) and `new_project` (a scratch project, so an agent's experiments
 leave the user's projects alone), both answering a summary (name, canvas,
 fps, duration, counts) rather than the whole timeline (about 20 KB on the
-launch film), as `open_project_file` does too, `preview_frames` (one contact sheet of
-up to 24 moments, each stamped with its time; it, `preview_media` and
-`preview_motion` all take up to 8 `columns`), `export_video`,
+launch film), `preview_frames` again (one contact sheet of
+up to 24 moments, each stamped with its time; it and `preview_media`
+take up to 8 `columns`), `export_video`,
 `export_versions` (every shape and cut-down of an ad, one file each) and
-`export_status`, and the local AI tools:
+`job_status`, and the local AI tools:
 `remove_silences`, `split_scenes`, `mark_beats`, `normalize_loudness`,
-`duck_under_speech`, `reduce_noise`, `stabilize_clip`, `sync_audio`
-(line a separately recorded sound up with its video by waveform; the
-`sync_to_clip` command places one by a known offset),
-`track_motion` (pin a layer to a subject in the video under it),
+`duck_under_speech`, `clean_up_clip` (noise, shake, exposure), `sync_audio`
+(line a separately recorded sound up with its video by waveform, or place
+it by a known `offset`),
+`pin_to_footage` (hold a layer to a point of a clip's picture, or `follow` a subject in it),
 `auto_reframe` (into another canvas shape, following the subject),
 `add_sound_effect` (a built-in whoosh, pop, ding... at a time; `sounds`
 places a list, `[{name, start | end_at, volume, track_id}]`, in one call and one
@@ -254,10 +263,10 @@ Sound by role below), `preview_audio` (hear the mix or one stem: an MP3
 and its measurements, below),
 `set_caption_look` (one of thirteen caption looks, and a place, size and wrap width, for every caption;
 `style.highlightStyle` pop, pill or dim says what the spoken word does, ADR-153),
-`slip_clip` (a later or earlier part of a shot's source, same place and
-length), `roll_edit` (a cut between two touching clips moved in one call,
-nothing else moving: the Roll tool), `move_track` (up or down the stack, so a grade sits under the
-titles), `save_project_copy` (a variant to work by hand, the original
+`trim_clip` with `mode: slip` (a later or earlier part of a shot's source,
+same place and length) or `mode: roll` (a cut between two touching clips
+moved in one call, nothing else moving: the Roll tool), `edit_track` with
+`action: move` (up or down the stack, so a grade sits under the titles), `save_project_copy` (a variant to work by hand, the original
 kept), effect parameters by place, id or type in `set_param` and the
 keyframe tools (`effects.0.amount`, `effects.glow.threshold`), `batch` steps that name clips earlier steps added (`"$1"`,
 `"$2.2"`, in arguments that take an id: a title's `"$49"` is text), `check_project` (the design rules measured on the edit: title safe, the
@@ -277,13 +286,13 @@ on the busiest picture track; `ok` is true when there are no errors and
 measured and why; each finding names the fixing tool,
 [[ADR-068 check_project measures the picture and the sound it judges]],
 [[ADR-097 Checks and versions judge by the picture]]),
-`preview_motion` (consecutive frames of a stretch, with the cuts and beats
-in it, tiles up to 640 wide as `preview_frames`'), `preview_media` (an imported video's own frames, to choose
-moments), `set_blend`, `set_chroma_key`, `set_canvas_fill`, `set_fades` (sound fades
+`preview_frames` with `start` (consecutive frames of a stretch, with the
+cuts and beats in it, tiles up to 640 wide), `preview_media` (an imported video's own frames, to choose
+moments), `set_picture` (`blend`, `canvas_fill` and the rest), `set_fades` (sound fades
 in seconds) and `duplicate_clips` (what the inspector could do and agents
 could not), `text_behind_subject` (titles behind a video's subject) and
-`remove_background` ([[AI tools]]); the `set_background_removal` command
-turns an existing matte off and on. Every agent edit is undoable and
+`remove_background` ([[AI tools]]; `color` keys a green screen instead, and
+`enabled` turns an existing cutout off and on). Every agent edit is undoable and
 visible as it happens. ([[ADR-008 MCP is a handler over the command registry]],
 [[ADR-009 Agents reach the app over local MCP, opt-in]])
 
@@ -296,7 +305,7 @@ only when they changed, summed up (`added_compounds`, `changed_compounds`:
 `{id, name, duration, clips}`, plus the clips changed inside, as an
 `edit_compound` changes them; `removed_compounds`), never with their whole
 nested timelines (3 KB an edit on the launch film's six windows). `undo`
-and `redo` answer the same way. `describe_project` is still the whole
+answers the same way. `describe_project` is still the whole
 picture by default; `clip_ids`, `track_ids` or a stretch (`start`, `end`)
 narrow it to those clips with the media and markers they use, `assets` and
 `markers` false leave those lists out, and `shown` says how much of each
@@ -316,10 +325,10 @@ shows the type that departs from the default look under `style`, named as
 its `size`, `color` and `weight` (shown whenever it is not 700). A speed
 curve shows its name and its points: `"speed_curve": "custom",
 "speed_points": [[0, 2], [0.5, 0.5], [1, 2]]`, each `[t, speed]` with `t`
-from 0 to 1 over the clip, as `set_speed_curve` takes them.
+from 0 to 1 over the clip, as `set_speed`'s `curve` takes them.
 
 Keyframes go only where something moves ([[ADR-066 Keyframes are refused where nothing moves and shown in answers]]):
-`add_keyframe` refuses a path the renderer or the mixer does not read on
+`set_keyframes` refuses a path the renderer or the mixer does not read on
 that clip, and the error lists the ones it does (`help` topic `params`
 has them all; `src/lib/animatable.ts` is the one table). `set_param` with
 `at` refuses to add a key to dead keys. `set_param` also refuses a path
@@ -327,14 +336,13 @@ nothing reads (naming the one most likely meant), a value out of its range
 or that opening the file would change, and `start`, `duration`, `in`,
 `speed` and the other fields that move clips, naming their commands. A
 command that would change a locked track's clips is refused, naming
-`update_track` with `locked: false`; a `batch` may unlock first
+`edit_track` with `locked: false`; a `batch` may unlock first
 ([[ADR-152 One check guards locked tracks, and set_param writes only what reopens]]).
-`add_keyframe`,
-`set_keyframe_ease` and `set_audio_filter`'s sweep share one ease
-vocabulary, the easing menu's twelve presets, and the keyframe tools take
+`set_keyframes` and `set_sound`'s filter sweep share one ease
+vocabulary, the easing menu's twelve presets, and a key takes
 a `bezier` `[x1, y1, x2, y2]` too: `fastIn` is the modern expo-out, so a
-window sliding in is `{"path": "transform.x", "at": 3, "value": 0.75,
-"ease": "fastIn"}` then the landing key. Text styles take `lineHeight`.
+window sliding in is `{"path": "transform.x", "keys": [{"at": 3, "value":
+0.75, "ease": "fastIn"}, {"at": 3.5, "value": 0.16}]}`. Text styles take `lineHeight`.
 
 `batch` runs `{"commands": [{"command": "set_animation", "args": {...}},
 ...]}` in order as one edit and one undo step, all or nothing: a failing
@@ -346,25 +354,25 @@ recordings), with `background` (a CSS color) filling the cell behind it as
 an editable shape. The Layout tracks go directly above the highest of the
 chosen clips' tracks, so titles already above them stay on top.
 
-`set_compressor` evens out a video's or audio clip's sound: `{"clip_ids":
-[...], "preset": "voice"}` (voice, gentle, strong or off), with threshold,
+`set_sound`'s `compressor` evens out a video's or audio clip's sound: `{"clip_ids":
+[...], "compressor": {"preset": "voice"}}` (voice, gentle, strong or off), with threshold,
 ratio, knee, attack, release and makeup to adjust it; `describe_project`
 names the preset or `custom`. `normalize_loudness` measures through it.
 
 Sound design ([[ADR-060 Sound design rings past the clip and is measured as exported]]),
-on video and audio clips:
+on video and audio clips, each a part of `set_sound` `{"clip_ids", ...}`:
 
-- `set_audio_filter` `{"clip_ids", "type": "lowpass"|"highpass", "cutoff"
+- `filter` `{"type": "lowpass"|"highpass", "cutoff"
   (Hz), "resonance" (dB), "sweep": {"to" (Hz), "start", "end" (timeline
   s), "ease"}, "off"}`: 24 dB per octave; `sweep` keys the cutoff, on a
   log scale ("muffled build, open on the drop": `cutoff` 400, `sweep`
   `{"to": 20000, "start": 4.5, "end": 5}`).
-- `set_reverb` `{"clip_ids", "preset": "room"|"hall"|"cathedral", "size"
+- `reverb` `{"preset": "room"|"hall"|"cathedral", "size"
   (0..1), "decay" (s, RT60), "mix" (0..1), "off"}`.
-- `set_echo` `{"clip_ids", "time" (s), "feedback" (0..0.9), "mix", "off"}`.
-- `set_tape_stop` `{"clip_ids", "duration" (s), "off"}`: the sound slows
+- `echo` `{"time" (s), "feedback" (0..0.9), "mix", "off"}`.
+- `tape_stop` `{"duration" (s), "off"}`: the sound slows
   to a stop, pitch diving, over the clip's last seconds.
-- `add_keyframe` animates `lowpass.cutoff`, `highpass.cutoff`,
+- `set_keyframes` animates `lowpass.cutoff`, `highpass.cutoff`,
   `reverb.mix` and `echo.mix`; `describe_project` lists the effects on
   (`lowpass`, `highpass`, `reverb`, `echo`, `tape_stop`).
 
@@ -372,8 +380,8 @@ Sound by role ([[ADR-098 Sound is mixed by role, beds are synthesized, an agent 
 
 - Every audio track is a stem: `role` `dialog`, `music`, `effects` or
   `ambience`, set by the tool that made it (`add_voiceover`,
-  `generate_music`, `add_sound_effect`, `add_ambience`) or by `add_track`
-  and `update_track` (`role`; `auto` clears it). A track without one is
+  `generate_music`, `add_sound_effect`, `add_ambience`) or by `edit_track`
+  (`role`; `auto` clears it). A track without one is
   judged by its files (a spoken line is dialog, a made effect effects, a
   bed ambience, an imported song music), never by its name;
   `describe_project` names each audio track's `role`. New sounds land on
@@ -575,7 +583,7 @@ Original music ([[Features]], Generated music;
   the master about 1 kHz: 1 lifts the highs 6 dB from 3 kHz and lowers the
   lows 3 dB under 300 Hz; the loudness and true peak are met after it, and
   the stems still add up to the mix.
-- `plan_music` (read-only) answers the same cue sheet, and the chord of
+- `plan_only: true` answers the same cue sheet, and the chord of
   every bar, without rendering: try a form, then generate with the seed
   it answers.
 - `analyze_music` on a generated score finds its tempo, drops and section
@@ -611,8 +619,8 @@ Epic edits ([[Features]], Epic edits), music-synced montages in a few calls:
   a second.
 - `add_cinematic_bars` `{ratio?, start?, end?, animate_in?, animate_out?}`:
   letterbox bars (2.39 by default) under the titles.
-- `set_speed_ramp` `{clip_id, at?, moment?, speed?, base?, hold?, ease?,
-  preset?}`: the slow (or fast) moment of a ramp on a beat; the clip keeps
+- `set_speed` `{clip_id, ramp: {at?, moment?, speed?, base?, hold?, ease?,
+  preset?}}`: the slow (or fast) moment of a ramp on a beat; the clip keeps
   its place and length.
 - `fit_music` `{clip_id, drop_at?, drop?, end?, end_at?, fade_out?,
   fade_in?, trim_picture?}`: the drop where it belongs, the end with the
@@ -637,7 +645,7 @@ footage; an empty color removes one. Ad looks: `glow` (`{"color":
 
 Ads ([[Features]] > Ads and deliverables): `set_brand` keeps the brand kit
 in the project (`describe_project` shows it as `brand`), `add_text`
-takes a `role` from it, `apply_brand` restyles titles and solids,
+takes a `role` from it, `set_brand`'s `apply_to` restyles titles and solids,
 `add_ad_element` adds an `end_card`, `lower_third`, `offer_badge`,
 `cta_button` or `logo_reveal` in one call (`{"element": "end_card",
 "start": 12, "headline": "Fresh roast, every morning", "cta": "Order
@@ -684,7 +692,7 @@ again wider), what sat on a picture (a label, a glow) moving with it, all
 above the burned captions; a square version moves such a pair as one
 group. `check_at` (fractions of each version's length) picks the
 moments the check sheet shows. Long runs answer
-`running`; `export_status` follows them and lists the `versions` when
+`running`; `job_status` follows them and lists the `versions` when
 done.
 `describe_project` now names a clip's `name` and `group`, so an
 element's parts are easy to find.
@@ -773,7 +781,7 @@ supersede its own earlier export; the note says so
 ([[ADR-125 Elements keep their rows and their room, joins into silence move, callouts click on each part and stay in frame, exports replace when asked]]).
 It answers with the path, size and a note (what the loudness pass did, and
 any new name). Past about four minutes it answers `running`; follow it with
-`export_status`. `export_versions` takes the same `folder` and `replace` for
+`job_status`. `export_versions` takes the same `folder` and `replace` for
 every version, and `collect_project` (`{"folder"}`) makes its new
 `OpenFrame-<time>` folder inside the one named instead of asking in a
 dialog. In the browser build `folder` is refused with the reason, not
@@ -785,14 +793,15 @@ Graphics and compositing, for ads and title sequences
 [[ADR-062 Overshoot eases are named and wiggle is seeded noise]]):
 
 - `add_shape` `{kind: rectangle | rounded_rectangle | ellipse | line, start, duration, x, y, width, height, color, gradient: {from, to, angle, kind: linear | radial, x, y, radius}, fill, stroke_color, stroke_width, radius, draw, feather, rotation, opacity, track_id}`: a shape layer, above everything at that time; sizes are canvas fractions, stroke and feather pixels at 1080p. A radial gradient runs from `from` at the center to `to` at the rim (an ellipse fitting the box; `x`, `y` move the center by fractions of the box, `radius` is a fraction of its half size); `feather` fades the edge over that many pixels ([[ADR-069 Large blurs run on a downsampled pyramid]]). A soft glow: `{kind: "ellipse", width: 0.6, height: 0.8, gradient: {kind: "radial", from: "#6a5cffcc", to: "transparent"}, feather: 120}`, plus `add_effect` blur with `amount` up to 500 (a 300-pixel radius).
-- `set_shape` `{clip_ids, kind, width, height, color, gradient, fill, stroke_color, stroke_width, radius, draw, feather, at}`: change shapes; animated numbers get a key at `at` (paths `shape.width`, `shape.height`, `shape.radius`, `shape.stroke.width`, `shape.draw`, `shape.feather`, `shape.gradient.angle`, `shape.gradient.x`, `shape.gradient.y`, `shape.gradient.radius`).
-- `set_shadow` `{clip_ids, color, blur, x, y, opacity, off, at}`: a drop shadow cast by the finished picture (after mask, effects and track matte), so a rounded compound window casts one rounded shadow; blur 0..600 and offsets in pixels at 1080p; keyframe `shadow.blur`, `shadow.x`, `shadow.y`, `shadow.opacity` ([[ADR-070 Drop shadows are cast by the finished picture]]).
-- `set_tilt` `{clip_ids, x, y, perspective, at}`: perspective tilt, degrees (x tips the top away, y turns the right side away, as CSS rotateX and rotateY), seen from `perspective` pixels at 1080p (default 2000); keyframe `transform.rotateX`, `transform.rotateY`, `transform.perspective`. A three-quarter window: `{y: -18, x: 6}`.
-- `set_track_matte` `{clip_id, matte_clip_id: <clip id> | "above" | "none", mode: alpha | alphaInverted | luma | lumaInverted}`: the clip shows only where the matte clip's picture is (video inside text, wipe reveals); the matte is not drawn.
-- `set_motion_blur` `{clip_ids, on, shutter_angle}`: moving clips (and slides, pushes, zooms, spins) blur over the shutter, 180 degrees by default.
-- `set_edge_mode` `{clip_ids, edge: none | mirror | repeat}`: copies of the picture fill the canvas around it when it moves, shrinks or shakes.
-- `set_wiggle` `{clip_ids, target: position | x | y | rotation | scale, frequency, amplitude, strength, seed, at}`: seeded shake or drift (pixels, degrees, percent); `strength` with `at` keys a ramp; amplitude 0 removes it.
-- `add_keyframe` and `set_keyframe_ease` take `spring`, `elastic` and `bounce`, which overshoot and settle, among the twelve presets they share.
+- `set_picture` changes how a clip's picture is drawn, a part at a time: `{clip_ids, shape, shadow, tilt, motion_blur, edge, wiggle, border, crop, flip, blend, canvas_fill, uniform_scale}`.
+- its `shape` `{kind, width, height, color, gradient, fill, stroke_color, stroke_width, radius, draw, feather, at}`: change shapes; animated numbers get a key at `at` (paths `shape.width`, `shape.height`, `shape.radius`, `shape.stroke.width`, `shape.draw`, `shape.feather`, `shape.gradient.angle`, `shape.gradient.x`, `shape.gradient.y`, `shape.gradient.radius`).
+- its `shadow` `{color, blur, x, y, opacity, off, at}`: a drop shadow cast by the finished picture (after mask, effects and track matte), so a rounded compound window casts one rounded shadow; blur 0..600 and offsets in pixels at 1080p; keyframe `shadow.blur`, `shadow.x`, `shadow.y`, `shadow.opacity` ([[ADR-070 Drop shadows are cast by the finished picture]]).
+- its `tilt` `{x, y, perspective, at}`: perspective tilt, degrees (x tips the top away, y turns the right side away, as CSS rotateX and rotateY), seen from `perspective` pixels at 1080p (default 2000); keyframe `transform.rotateX`, `transform.rotateY`, `transform.perspective`. A three-quarter window: `{y: -18, x: 6}`.
+- `set_mask` `{clip_ids, matte: {matte_clip_id: <clip id> | "above" | "none", mode: alpha | alphaInverted | luma | lumaInverted}}`: the clip shows only where the matte clip's picture is (video inside text, wipe reveals); the matte is not drawn.
+- `set_picture`'s `motion_blur` `{on, shutter_angle}`: moving clips (and slides, pushes, zooms, spins) blur over the shutter, 180 degrees by default.
+- its `edge` `none | mirror | repeat`: copies of the picture fill the canvas around it when it moves, shrinks or shakes.
+- its `wiggle` `{target: position | x | y | rotation | scale, frequency, amplitude, strength, seed, at}`: seeded shake or drift (pixels, degrees, percent); `strength` with `at` keys a ramp; amplitude 0 removes it.
+- `set_keyframes` takes `spring`, `elastic` and `bounce`, which overshoot and settle, among the twelve presets they share.
 
 `describe_project` shows a color clip's `color`, a shape's `shape`, and
 `track_matte`, `motion_blur`, `edge`, `wiggle` and `shadow` where set.
@@ -802,7 +811,7 @@ Type ([[ADR-071 Keyed title styles redraw the title]]): `style.weight`
 `set_text`; `animate_text_style` `{clip_id, keys: [{at, size,
 letter_spacing, color, ease}]}` keys a title's size, tracking and color
 (a tracking expand: `[{at: 1, letter_spacing: 0, ease: "easeOut"}, {at:
-2.5, letter_spacing: 24}]`). `add_keyframe` keys `style.size` and
+2.5, letter_spacing: 24}]`). `set_keyframes` keys `style.size` and
 `style.letterSpacing` too; `style.color` keys hold 0xRRGGBB numbers.
 
 ## 3. Ask in plain words (AI assistant)
@@ -814,9 +823,9 @@ dissolve between the parts" about 2 s. Each answer can be undone as a whole.
 
 ## In the page
 
-`update_marker` takes `marker_id` plus optional `at` (timeline seconds),
+`edit_markers`' `update` takes `marker_id` plus optional `at` (timeline seconds),
 `label`, `color`, and `detach` (a marker that follows a clip stays where
-it is, the timeline's own; ADR-119). `delete_markers` takes `marker_ids`; unknown IDs reject
+it is, the timeline's own; ADR-119), and its `delete` marker ids; unknown IDs reject
 the entire command. Both are undoable and leave clip positions unchanged.
 Marker descriptions now include `id`, integer `frame`, and `color` alongside
 the existing `at` and `label`, so agents can target the note they described.
@@ -837,19 +846,19 @@ command before any change. The UI's multi-selection filters ineligible clips
 and shows the receiving count before calling the same pure paste operation.
 
 Compound clips ([[ADR-037 Compound clips are nested timelines composited to a texture]]):
-`create_compound_clip` takes `clip_ids` (any tracks, at least one on a video
-track) and an optional `name`; `break_compound_clip` takes the compound
+`edit_compound` with `action: create` takes `clip_ids` (any tracks, at least one
+on a video track) and an optional `name`; `action: break` takes the compound
 clip's `clip_id` (at speed 1). `describe_project` lists nested timelines
 under `compounds` (`id`, `name`, `duration`, `tracks` in the same shape as
 the project's, times their own), and a compound clip names its `compound`.
 `edit_compound` runs any other command inside one: `compound_id`,
 `command`, `args`, with the nested timeline's ids and times;
-`rename_compound` takes `compound_id` and `name`. A compound is one
+`action: rename` takes `compound_id` and `name`. A compound is one
 shared timeline, so `duplicate_clips` of a compound clip plays the same
 one, unless `unique: true`: then the copy gets its own timeline under
 fresh ids (answered under `added_compounds`). That makes a styled precomp
 a template, as the launch film's floating windows wanted: build one window
-(footage, mask, border, shadow) and `create_compound_clip` it, then for
+(footage, mask, border, shadow) and make it a compound, then for
 each use `duplicate_clips` it with `unique: true` and `edit_compound`
 `replace_clip` its footage, keyframing each copy's own slide. Agents always see and
 edit the whole project, even while the user has a compound clip open

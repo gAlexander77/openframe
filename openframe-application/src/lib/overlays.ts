@@ -70,7 +70,7 @@ export function underAdjustmentNote(p: Project, clipId: string, what: string): s
   if (!over.length) return undefined;
   const sec = (f: number) => +framesToSeconds(f, p.fps).toFixed(2);
   const list = over.slice(0, 3).map(({ clip, track }) => `${clip.id} on track ${track.id} "${track.name}" (${sec(clip.start)}-${sec(clip.start + clip.duration)} s)`).join(", ");
-  return `${clipId} (${what}) is under the adjustment layer${over.length > 1 ? "s" : ""} ${list}${over.length > 3 ? ` and ${over.length - 3} more` : ""}: ${over.length > 1 ? "their" : "its"} look and effects (a grade, a beat hit's zoom) apply to it too. Leave track_id out to put it above everything at that time, or move_track the adjustment track below it.`;
+  return `${clipId} (${what}) is under the adjustment layer${over.length > 1 ? "s" : ""} ${list}${over.length > 3 ? ` and ${over.length - 3} more` : ""}: ${over.length > 1 ? "their" : "its"} look and effects (a grade, a beat hit's zoom) apply to it too. Leave track_id out to put it above everything at that time, or edit_track move the adjustment track below it.`;
 }
 
 /**

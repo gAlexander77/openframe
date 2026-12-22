@@ -81,7 +81,7 @@ export function gridFrames(p: Project, o: { beats?: number[]; grid?: Grid; marke
   const out = [...new Set(frames)].filter((f) => f >= 0).sort((a, b) => a - b);
   if (!out.length) {
     if (o.beats) throw new EpicError("beats is empty");
-    const how = label === "Beat" ? "run mark_beats or analyze_music on the music first" : label === "Bar" || label === "Phrase" ? `run analyze_music with markers ["${label === "Bar" ? "bars" : "phrases"}"] first` : "add them first";
+    const how = label === "Beat" ? "run analyze_music on the music first" : label === "Bar" || label === "Phrase" ? `run analyze_music with markers ["${label === "Bar" ? "bars" : "phrases"}"] first` : "add them first";
     throw new EpicError(`there are no ${label} markers: ${how}, or pass beats (timeline seconds)`);
   }
   return out;
@@ -418,7 +418,7 @@ export function setSpeedRamp(p: Project, o: SpeedRamp): Project {
   if (!loc) throw new EpicError(`no clip with id ${o.clip_id}`);
   const c = loc.clip;
   if (c.type !== "video" && c.type !== "audio") throw new EpicError(`${c.type} clips have no speed to ramp`);
-  if (c.freeze || c.reverse) throw new EpicError("a reversed or frozen clip cannot be ramped; set_reverse false first");
+  if (c.freeze || c.reverse) throw new EpicError("a reversed or frozen clip cannot be ramped; set_speed reverse false first");
   if (loc.track.locked) throw new EpicError(`track ${loc.track.name} is locked`);
   const L = c.duration;
   let u: number;

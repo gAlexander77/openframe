@@ -105,10 +105,14 @@ const automation = {
       });
     }
     // keep_loudness measures the clip with and without the filter first (ADR-114).
-    if (name === "set_audio_filter" && (args as { keep_loudness?: unknown } | null)?.keep_loudness === true) {
+    const { filter: part, ...others } = (args ?? {}) as { filter?: Record<string, unknown>; clip_ids?: unknown };
+    const filter = name === "set_audio_filter" ? (args as Record<string, unknown> | null) : name === "set_sound" && part ? { clip_ids: others.clip_ids, ...part } : null;
+    if (filter?.keep_loudness === true) {
       const problems = validate(args, COMMANDS.find((c) => c.name === name)!.input);
       if (problems.length) throw new Error(problems.join("; "));
-      return keepFilterLoudness(args as Record<string, unknown>).then((notes) => ({ ...describe(), notes }));
+      // set_sound's other parts go on first, so the filter is measured over them.
+      if (name === "set_sound" && Object.keys(others).length > 1) store.editDocument(commandLabel(name, others), (p) => runAgentCommand(p, name, others, report, store.get().linkage));
+      return keepFilterLoudness(filter).then((notes) => ({ ...describe(), notes }));
     }
     // Agents see and edit the whole document, whichever timeline the user
     // has open; edit_compound reaches inside compound clips (ADR-037).
@@ -165,7 +169,7 @@ const automation = {
   /** The current frame (or `frame`) as a PNG Blob URL. */
   still: stillToUrl,
   /** One MCP message in, one response out (null for notifications). */
-  /** `tools` is the transport's choice of tool list: "core" for the short one (ADR-149). */
+  /** `tools` is the transport's choice of tool list: "core" for the short one, "full" for every name (ADR-149, ADR-157). */
   mcp: (req: JsonRpcRequest, tools?: string): Promise<JsonRpcResponse | null> => (req.method === "tools/call" ? agentCall(direct(req)) : handleMcp(req, mcpHost, tools)),
   /** Local analysis without editing; times are source seconds (ADR-017).
    * Omit clipId to use the selected clip. */
@@ -276,7 +280,7 @@ async function blobToBase64(blob: Blob): Promise<string> {
  * has open, outermost first. */
 function describe() {
   // Home has no open document.
-  if (currentScreen() === "home") return { screen: "home", note: "No project is open. list_projects and open_project, or new_project." };
+  if (currentScreen() === "home") return { screen: "home", note: "No project is open: new_project, or open_project (with nothing given it lists the saved ones)." };
   const nest = store.get().nest;
   const doc = store.document();
   const summary = describeProject(doc);

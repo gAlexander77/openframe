@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from "react";
 import { ASSISTANT_SYSTEM, runTurn, toFunctionTools, type ChatMessage, type Step } from "../lib/assistant";
 import { DOCK } from "../lib/dock";
-import { listTools } from "../lib/mcp";
+import { plainTools } from "../lib/mcp";
 import { platform } from "../platform";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
@@ -153,13 +153,13 @@ export function toggleAssistant(open = !state.open) {
 
 // A small local model loses its way among all 30 tools (the first live run
 // with a 9B model called freeze, marker and transition tools instead of
-// adding a title). The assistant gets the everyday edits; external agents
-// still see everything over MCP.
+// adding a title). The assistant gets the everyday edits, with the short
+// schemas they had before ADR-157; external agents see the rest over MCP.
 const ASSISTANT_TOOLS = new Set([
   "describe_project", "add_text", "add_media_clip", "add_color_clip", "split", "delete_clips", "move_clip",
   "trim_clip", "set_speed", "set_param", "set_transition", "add_effect", "set_filter", "set_animation", "undo",
 ]);
-const TOOLS = toFunctionTools(listTools().filter((t) => ASSISTANT_TOOLS.has(t.name)));
+const TOOLS = toFunctionTools(plainTools().filter((t) => ASSISTANT_TOOLS.has(t.name)));
 
 /** The timeline as it is right now, so the model starts with the ids
  * instead of spending a step (or getting lost) looking them up. */

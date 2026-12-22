@@ -325,7 +325,7 @@ describe("set_border (ADR-099)", () => {
     expect("border" in clips(p)[0]).toBe(false);
     expect(clips(p)[0].keyframes).toBeUndefined();
     expect(() => runCommand(p, "set_border", { clip_ids: [id], color: "chalk" })).toThrow(/not a color/);
-    expect(() => runCommand(p, "add_keyframe", { clip_id: id, path: "border.width", at: 0, value: 4 })).toThrow(/set_border first/);
+    expect(() => runCommand(p, "add_keyframe", { clip_id: id, path: "border.width", at: 0, value: 4 })).toThrow(/set_picture border first/);
     const q = runCommand(fresh(), "add_adjustment_clip", { start: 0, duration: 1 });
     expect(() => runCommand(q, "set_border", { clip_ids: [clips(q)[0].id] })).toThrow(/no picture/);
   });
@@ -409,15 +409,15 @@ describe("set_param sets what a clip has, and only that (ADR-108)", () => {
     // A half border, shadow, colorize or mask: the colorize crashed every
     // frame (a missing color), the mask every describe_project and undo.
     for (const [path, adds] of [
-      ["border.width", "set_border first"],
-      ["shadow.blur", "set_shadow first"],
-      ["adjust.colorize.amount", "set_colorize first"],
+      ["border.width", "set_picture border first"],
+      ["shadow.blur", "set_picture shadow first"],
+      ["adjust.colorize.amount", "set_color colorize first"],
       ["mask.width", "set_mask first"],
-      ["adjust.lut.intensity", "apply_lut first"],
+      ["adjust.lut.intensity", "set_color lut first"],
       ["chromaKey.similarity", "it has no chromaKey"],
     ]) expect(() => runCommand(p, "set_param", { clip_ids: [v], path, value: 0.5 }), path).toThrow(adds);
-    expect(() => runCommand(p, "set_param", { clip_ids: [shape], path: "shape.stroke.width", value: 6 })).toThrow("set_shape stroke_width first");
-    expect(() => runCommand(p, "set_param", { clip_ids: [shape], path: "shape.gradient.angle", value: 6 })).toThrow("set_shape gradient first");
+    expect(() => runCommand(p, "set_param", { clip_ids: [shape], path: "shape.stroke.width", value: 6 })).toThrow("set_picture shape stroke_width first");
+    expect(() => runCommand(p, "set_param", { clip_ids: [shape], path: "shape.gradient.angle", value: 6 })).toThrow("set_picture shape gradient first");
     // A grade's own values start their part, as set_param says: the grade
     // reads what is not there as 0.
     p = runCommand(p, "set_param", { clip_ids: [v], path: "adjust.hsl.red.saturation", value: 20 });

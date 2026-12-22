@@ -36,7 +36,7 @@ import { cueMoments, cuesUnderLines, DUCK_ATTACK, DUCK_MIN_GAP, DUCK_RELEASE, du
 import { normalizeGain, type Normalization } from "../lib/analysis/loudness";
 import { ceilingFor, LOUDNESS_SPECS, SPEC_IDS, type SpecId } from "../lib/analysis/delivery";
 import { sceneCuts } from "../lib/analysis/scenes";
-import { findSilences, totalLength, type Range } from "../lib/analysis/silence";
+import { findSilences, totalLength, union, type Range } from "../lib/analysis/silence";
 import { FILLERS, fillerRanges } from "../lib/fillers";
 import { hearClip, type Hearing } from "./transcript";
 import { runCommand } from "../lib/commands";
@@ -422,18 +422,24 @@ export interface SilenceEdit extends SilenceAnalysis {
   removed: number;
   /** Seconds the timeline got shorter (or the clip, without ripple). */
   seconds: number;
+  /** The filler words cut with the pauses, as transcribed. */
+  fillers?: string[];
 }
 
-/** Remove a clip's silences as one undoable edit. */
-export async function removeSilences(clipId?: Id, opts: Partial<SilenceSettings> = {}): Promise<SilenceEdit> {
+/** Remove a clip's silences, and its filler words when asked, as one
+ * undoable edit: both are found in the clip as it is, then cut together. */
+export async function removeSilences(clipId?: Id, { fillers = false, ...opts }: Partial<SilenceSettings> & { fillers?: boolean } = {}): Promise<SilenceEdit> {
   const signal = projectWork.capture();
   const id = resolve("silences", clipId).clip.id;
-  const res = await analyzeSilences(id, opts);
+  const quiet = await analyzeSilences(id, opts);
   signal.throwIfAborted();
+  const heard = fillers ? await analyzeFillers(id) : null;
+  signal.throwIfAborted();
+  const res: SilenceAnalysis & { fillers?: string[] } = heard ? { ...quiet, ranges: union([...quiet.ranges, ...heard.ranges]), fillers: heard.words } : quiet;
   const clip = stillThere(id);
   const [from, to] = windowOf(clip);
   if (!res.ranges.length) {
-    finish("silences", "No silences found");
+    finish("silences", fillers ? "No silences or filler words found" : "No silences found");
     return { ...res, removed: 0, seconds: 0 };
   }
   if (totalLength(res.ranges) >= to - from - 1e-3) {
@@ -444,9 +450,9 @@ export async function removeSilences(clipId?: Id, opts: Partial<SilenceSettings>
   const fps = store.get().project.fps;
   const spans = framesOfRanges(clip, res.ranges, fps);
   const seconds = +framesToSeconds(spans.reduce((n, [a, b]) => n + b - a, 0), fps).toFixed(2);
-  const label = `Remove ${plural(spans.length, "silence")}`;
+  const label = `Remove ${plural(spans.length, fillers ? "pause and filler" : "silence", fillers ? "pauses and fillers" : undefined)}`;
   edit(label, (p) => runCommand(p, "cut_ranges", { clip_id: id, ranges: res.ranges, ripple: true }));
-  finish("silences", `Removed ${plural(spans.length, "silence")}, ${seconds.toFixed(1)} s shorter`);
+  finish("silences", `${label.replace("Remove", "Removed")}, ${seconds.toFixed(1)} s shorter`);
   return { ...res, removed: spans.length, seconds };
 }
 
@@ -774,7 +780,7 @@ export async function keepFilterLoudness(args: Record<string, unknown>): Promise
     notes.push(`${id}: the filter ${lost >= 0 ? `takes ${lost} LU out` : `adds ${-lost} LU`} (${was.toFixed(1)} LUFS before, ${now.toFixed(1)} with it); makeup ${made[id]} dB after the filter keeps it as loud.`);
   }
   scope.throwIfAborted();
-  if (store.document() !== before) throw new Error("The project changed while measuring; run set_audio_filter again.");
+  if (store.document() !== before) throw new Error("The project changed while measuring; set the filter again.");
   edit(`${asked.type === "lowpass" ? "Low-pass" : "High-pass"} filter, loudness kept`, (p) => ids.reduce((q, id) => runCommand(q, "set_audio_filter", { ...asked, clip_ids: [id], makeup: made[id] ?? 0 }), p));
   return notes;
 }
@@ -1155,7 +1161,7 @@ function openMoments(p: Project, open: (number | string)[] | undefined): { frame
     const hits = p.markers.filter((m) => m.label.toLowerCase() === String(x).toLowerCase());
     if (!hits.length) {
       const labels = [...new Set(p.markers.map((m) => m.label))];
-      throw new Error(`open_at "${x}": no marker is labeled so (${labels.length ? `labels here: ${labels.join(", ")}` : "the project has no markers"}); give timeline seconds, or mark the moment (add_marker, or analyze_music markers drop)`);
+      throw new Error(`open_at "${x}": no marker is labeled so (${labels.length ? `labels here: ${labels.join(", ")}` : "the project has no markers"}); give timeline seconds, or mark the moment (edit_markers add, or analyze_music markers drop)`);
     }
     return hits.map((m) => ({ frame: m.frame, label: m.label }));
   });
@@ -1535,7 +1541,7 @@ export async function textBehindSubject(clipId: Id, opts: { textIds?: Id[] } = {
   const said = [
     `The subject's copy (${subjectId}) is on a new track "${placed.track}", right above "${placed.above}"${ids.length > 1 ? ", the highest of the titles' tracks" : ", the title's track"}.`,
     graded.length
-      ? `It sits above ${graded.length === 1 ? "an adjustment layer that grades" : `${graded.length} adjustment layers that grade`} the clip under it (${graded.map((g) => g.adjustment_clip_id).join(", ")}), so it took that grade itself: ${graded.flatMap((g) => g.copied).join(", ")}. A grade changed later goes on the copy too (set_filter, set_param on ${subjectId}).`
+      ? `It sits above ${graded.length === 1 ? "an adjustment layer that grades" : `${graded.length} adjustment layers that grade`} the clip under it (${graded.map((g) => g.adjustment_clip_id).join(", ")}), so it took that grade itself: ${graded.flatMap((g) => g.copied).join(", ")}. A grade changed later goes on the copy too (set_color on ${subjectId}).`
       : "No adjustment layer lies between it and the clip, so it is graded as the clip is.",
   ].join(" ");
   return { subjectClipId: subjectId, textClipIds: ids, cached, model, placed, ...(graded.length ? { graded } : {}), note: said };

@@ -118,7 +118,7 @@ const meeting = (name: string, next: string) => (name === next ? `the two pieces
 /** What fixes a join, in the app's controls: the clip menu's crossfade, or
  * what to change first where none fits (designCheck joinFix). */
 function joinAction(fix: string, name: string, next: string, longer: boolean): string {
-  if (/^roll_edit/.test(fix)) return `Move the cut where both pieces sound: drag the cut between ${name} and ${next} a bar later or earlier with the Roll tool. A crossfade cannot help here.`;
+  if (/^trim_clip mode roll/.test(fix)) return `Move the cut where both pieces sound: drag the cut between ${name} and ${next} a bar later or earlier with the Roll tool. A crossfade cannot help here.`;
   if (/^set_fades/.test(fix)) return `Give ${name} a short Fade out and ${next} a short Fade in (Audio tab): a crossfade needs both clips at their own speed.`;
   const menu = `right-click ${name} and choose Crossfade into next clip`;
   if (/^trim_clip/.test(fix)) return `Trim the start of ${next} a little later so its sound can rise before the cut, then add a crossfade from the clip menu (${menu}).`;

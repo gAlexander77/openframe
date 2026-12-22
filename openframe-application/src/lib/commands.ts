@@ -93,6 +93,7 @@ import { TILT_MAX, TILT_PARAMS } from "./tilt";
 import { MATTE_MODES, trackAbove } from "./trackMatte";
 import { applyDefaultTransitions, type CutsReport, type DefaultTransitionOptions } from "./defaultTransitions";
 import { didYouMean } from "./didYouMean";
+import { mergeCommands } from "./mergedTools";
 
 export type JsonSchema = {
   anyOf?: JsonSchema[];
@@ -135,7 +136,7 @@ export class CommandError extends Error {}
 /** An edit refused because it would change a locked track (ADR-152). */
 export class LockedTrackError extends CommandError {
   constructor(readonly track: Track, command: string) {
-    super(`track ${JSON.stringify(track.name)} is locked, so ${command} cannot change its clips: update_track {track_id: "${track.id}", locked: false} unlocks it`);
+    super(`track ${JSON.stringify(track.name)} is locked, so ${command} cannot change its clips: edit_track {action: "update", track_id: "${track.id}", locked: false} unlocks it`);
   }
 }
 
@@ -196,7 +197,7 @@ export function validate(value: unknown, schema: JsonSchema, path = "args"): str
   const errs: string[] = [];
   const t = schema.type;
   if (t === "object") {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return [`${path} must be an object`];
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return [`${path} must be an object${schema.properties ? ` with ${Object.keys(schema.properties).join(", ")}` : ""}`];
     const o = value as Record<string, unknown>;
     for (const r of schema.required ?? []) if (o[r] === undefined) errs.push(`${path}.${r} is required`);
     for (const [k, v] of Object.entries(o)) {
@@ -239,7 +240,8 @@ const NUMERIC = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
  * `value` with every string the schema wants a number for, and that spells
  * one, read as that number. Some clients send a model's 1.0 as the string
  * "1.0", and set_speed_ramp answered "hold must be a number" (ADR-113).
- * Anything else is left as sent, for validate to refuse.
+ * The other way round for a choice of strings that spell numbers: fps 30 is
+ * read as "30". Anything else is left as sent, for validate to refuse.
  */
 export function coerceNumbers(value: unknown, schema: JsonSchema): unknown {
   if (schema.anyOf) {
@@ -250,6 +252,7 @@ export function coerceNumbers(value: unknown, schema: JsonSchema): unknown {
     return value;
   }
   if ((schema.type === "number" || schema.type === "integer") && typeof value === "string" && NUMERIC.test(value.trim())) return Number(value.trim());
+  if (schema.type === "string" && typeof value === "number" && schema.enum?.includes(String(value))) return String(value);
   if (schema.type === "array" && Array.isArray(value) && schema.items) return value.map((v) => coerceNumbers(v, schema.items!));
   if (schema.type === "object" && schema.properties && typeof value === "object" && value !== null && !Array.isArray(value)) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, schema.properties![k] ? coerceNumbers(v, schema.properties![k]) : v]));
@@ -677,7 +680,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "add_track",
-    description: "Add an empty video (visual) or audio track. Video tracks stack above existing ones, under a row of captions on top (captions stay the top layer; move_track above_track_id puts a track over them); audio tracks go at the bottom. role makes an audio track a stem: dialog, music, effects or ambience (measure_loudness, preview_audio and new sounds go by it).",
+    description: "Add an empty video (visual) or audio track. Video tracks stack above existing ones, under a row of captions on top (captions stay the top layer; edit_track move above_track_id puts a track over them); audio tracks go at the bottom. role makes an audio track a stem: dialog, music, effects or ambience (measure_loudness, preview_audio and new sounds go by it).",
     input: S.obj({ kind: S.str("Track kind", { enum: ["video", "audio"] }), name: S.str("Track name"), role: S.str("Audio tracks: the stem it is", { enum: TRACK_ROLES }) }, ["kind"]),
     run: (p, a) => {
       if (a.role !== undefined && a.kind !== "audio") throw new CommandError("role is for audio tracks");
@@ -859,7 +862,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_brand",
     description:
-      "Set the project's brand kit, which add_text's role, apply_brand and add_ad_element draw with, so every part of an ad agrees: colors by role (CSS colors), a heading and a body font (at most two families), logo pictures by variant (asset ids from import_media; a PNG with transparency works best), the brand's name, website and tagline. Only what is given changes; an empty string removes a logo, name, url or tagline; reset clears the kit. describe_project shows it. Example: {primary: '#ff3366', accent: '#ffd23f', background: '#14101f', heading_font: 'Arial Black', body_font: 'Segoe UI', logo: 'a_123', url: 'shop.example.com'}.",
+      "Set the project's brand kit, which add_text's role and add_ad_element draw with, so every part of an ad agrees: colors by role (CSS colors), a heading and a body font (at most two families), logo pictures by variant (asset ids from import_media; a PNG with transparency works best), the brand's name, website and tagline. Only what is given changes; an empty string removes a logo, name, url or tagline; reset clears the kit. describe_project shows it. Example: {primary: '#ff3366', accent: '#ffd23f', background: '#14101f', heading_font: 'Arial Black', body_font: 'Segoe UI', logo: 'a_123', url: 'shop.example.com'}.",
     input: S.obj({
       name: S.str("Brand name (a wordmark when there is no logo)"),
       primary: S.str("Main color: buttons, bars"),
@@ -913,7 +916,7 @@ export const COMMANDS: Command[] = [
         } else if (clip.type === "color") {
           if (role && !COLOR_ROLES.includes(role as ColorRole)) throw new CommandError(`${role} is a text role; solids take ${COLOR_ROLES.join(", ")}`);
           p = ops.updateClip(p, clip.id, (c) => ({ ...c, color: b.colors[(role as ColorRole | undefined) ?? "primary"] }) as Clip);
-        } else throw new CommandError(`${clip.type} clips have no brand colors; apply_brand restyles titles and solid colors`);
+        } else throw new CommandError(`${clip.type} clips have no brand colors; the brand restyles titles and solid colors`);
       }
       return p;
     },
@@ -1044,7 +1047,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "trim_clip",
-    description: "Move a clip's start or end edge to a time. Limited by the source media and neighbors (the answer says where it stopped and why); ripple=true shifts later clips instead of stopping at them. A picture whose sound is detached (detach_audio, jl_cut) takes its sound along: the sound's same edge moves by the same amount, a J or L cut keeping its offset; trimming the audio clip itself moves the sound alone.",
+    description: "Move a clip's start or end edge to a time. Limited by the source media and neighbors (the answer says where it stopped and why); ripple=true shifts later clips instead of stopping at them. A picture whose sound is detached (after jl_cut) takes its sound along: the sound's same edge moves by the same amount, a J or L cut keeping its offset; trimming the audio clip itself moves the sound alone.",
     input: S.obj({ clip_id: S.str("Clip id"), edge: S.str("Which edge", { enum: ["start", "end"] }), to: S.num("Seconds", { minimum: 0 }), ripple: S.bool("Shift later clips") }, ["clip_id", "edge", "to"]),
     run: (p, a, report) => {
       const { clip } = clipOrThrow(p, a.clip_id);
@@ -1087,7 +1090,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "jl_cut",
-    description: "J cut or L cut (a split edit) at the cut between two video clips that touch: the sound's cut moves off the picture's, the way dialog, interviews and scene changes are cut so they do not feel chopped. by is where the sound's cut goes, in seconds from the picture's cut: positive is an L cut (the outgoing clip's sound runs on under the incoming picture: a speaker finishes the thought over what they describe), negative a J cut (the incoming clip's sound starts under the outgoing picture: the next scene is heard before it is seen); 0 makes the cut straight again. 0.3 to 1 s is usual. Each clip's sound moves to an audio clip of its own (grouped with its picture, as detach_audio does), the two on one audio track, and the cut between them rolls, so both stay in sync and nothing else moves; calling it again on the same cut moves the same sound cut. The sound that grows needs that much more of its file past the cut, and the answer says where it stopped and why. The join gets a 30 ms crossfade so it does not tick (set_crossfade on the first audio clip changes it). It answers the two audio clips; preview_audio hears the join. Keep the cut clear of words: the sound that shrinks loses that much of its head or tail.",
+    description: "J cut or L cut (a split edit) at the cut between two video clips that touch: the sound's cut moves off the picture's, the way dialog, interviews and scene changes are cut so they do not feel chopped. by is where the sound's cut goes, in seconds from the picture's cut: positive is an L cut (the outgoing clip's sound runs on under the incoming picture: a speaker finishes the thought over what they describe), negative a J cut (the incoming clip's sound starts under the outgoing picture: the next scene is heard before it is seen); 0 makes the cut straight again. 0.3 to 1 s is usual. Each clip's sound moves to an audio clip of its own (grouped with its picture), the two on one audio track, and the cut between them rolls, so both stay in sync and nothing else moves; calling it again on the same cut moves the same sound cut. The sound that grows needs that much more of its file past the cut, and the answer says where it stopped and why. The join gets a 30 ms crossfade so it does not tick (set_crossfade on the first audio clip changes it). It answers the two audio clips; preview_audio hears the join. Keep the cut clear of words: the sound that shrinks loses that much of its head or tail.",
     input: S.obj(
       {
         clip_id: S.str("A video clip on one side of the cut"),
@@ -1123,7 +1126,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "punch_in_cuts",
-    description: `Hide the jump cuts in a talking head by punching in: where two pieces of one shot meet with something cut out between them (after remove_silences, remove_filler_words or cut_ranges), every other piece is drawn a little larger, so each cut reads as a change of shot size instead of a jump. The standard fix for interviews, vlogs and shorts cut from one take; suggest_edit_points advises it cut by cut. scale is how much larger (default ${PUNCH_SCALE}: 1.1 to 1.25 reads as meant, less reads as a mistake); focus is the point of the frame that stays where it is, fractions from its top left (default {x: ${PUNCH_FOCUS.x}, y: ${PUNCH_FOCUS.y}}, where a framed face sits: put it on the eyes when the speaker is off center, as preview_frame shows). Every video clip on the main track is considered unless clip_ids names them. moments punches in on stretches you name instead (a key phrase, a reaction: the emphasis zoom of short-form edits), splitting the shot there: from the word itself to the end of its phrase, 1 to 3 s, every 4 s or more, at ${MOMENT_SCALE}x unless scale says; do the cuts first, then the moments. Calling again starts from each piece's own framing, so it never compounds, and after more cuts it evens the pattern out; off: true removes the punch-ins. Framing that is keyed (auto_reframe, a frame_region move, tracking) is scaled key by key, so frame the take first and punch in after; a piece reframed since its punch-in keeps the new framing as its own. A cutaway over a cut hides it too: punch in where there is none.`,
+    description: `Hide the jump cuts in a talking head by punching in: where two pieces of one shot meet with something cut out between them (after remove_silences or cut_ranges), every other piece is drawn a little larger, so each cut reads as a change of shot size instead of a jump. The standard fix for interviews, vlogs and shorts cut from one take. scale is how much larger (default ${PUNCH_SCALE}: 1.1 to 1.25 reads as meant, less reads as a mistake); focus is the point of the frame that stays where it is, fractions from its top left (default {x: ${PUNCH_FOCUS.x}, y: ${PUNCH_FOCUS.y}}, where a framed face sits: put it on the eyes when the speaker is off center, as preview_frames shows). Every video clip on the main track is considered unless clip_ids names them. moments punches in on stretches you name instead (a key phrase, a reaction: the emphasis zoom of short-form edits), splitting the shot there: from the word itself to the end of its phrase, 1 to 3 s, every 4 s or more, at ${MOMENT_SCALE}x unless scale says; do the cuts first, then the moments. Calling again starts from each piece's own framing, so it never compounds, and after more cuts it evens the pattern out; off: true removes the punch-ins. Framing that is keyed (auto_reframe, a frame_region move, tracking) is scaled key by key, so frame the take first and punch in after; a piece reframed since its punch-in keeps the new framing as its own. A cutaway over a cut hides it too: punch in where there is none.`,
     input: S.obj({
       clip_ids: S.ids("Video clips to consider; default every video clip on the main track"),
       scale: S.num(`How much larger the punched-in pieces are; default ${PUNCH_SCALE}`, { minimum: 1.02, maximum: 2 }),
@@ -1151,7 +1154,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "switch_angles",
-    description: "Multicam: cut between camera angles of one moment (two cameras on an interview, a wide and a close shot of a talk, a screen and a face). The angles are clips of the same event stacked on different video tracks and already in sync: sync_audio lines a second camera up with the first by their sound, sync_to_clip by a known offset. The first of angles shows until the first cut; each cut's angle shows from its at on. Nothing is split: each angle keeps its place, and the switch is an opacity key that holds (describe_project shows them), so sync cannot slip and calling again with other cuts replaces the program (cuts [] shows the first angle throughout). sound_from keeps one clip's sound, an angle's or a separate recording's (an audio clip), and mutes the other angles; without it the sound is left as it is, and the answer says when more than one angle is heard. Switch a few frames before a new speaker starts (get_transcript has the words' times), hold the wide shot while people talk over each other, and keep switches more than 1.5 s apart. Example: {angles: ['c_wide', 'c_close'], cuts: [{at: 4.2, angle: 'c_close'}, {at: 9.6, angle: 'c_wide'}], sound_from: 'c_wide'}.",
+    description: "Multicam: cut between camera angles of one moment (two cameras on an interview, a wide and a close shot of a talk, a screen and a face). The angles are clips of the same event stacked on different video tracks and already in sync: sync_audio lines a second camera up with the first by their sound, or by a known offset. The first of angles shows until the first cut; each cut's angle shows from its at on. Nothing is split: each angle keeps its place, and the switch is an opacity key that holds (describe_project shows them), so sync cannot slip and calling again with other cuts replaces the program (cuts [] shows the first angle throughout). sound_from keeps one clip's sound, an angle's or a separate recording's (an audio clip), and mutes the other angles; without it the sound is left as it is, and the answer says when more than one angle is heard. Switch a few frames before a new speaker starts (get_transcript has the words' times), hold the wide shot while people talk over each other, and keep switches more than 1.5 s apart. Example: {angles: ['c_wide', 'c_close'], cuts: [{at: 4.2, angle: 'c_close'}, {at: 9.6, angle: 'c_wide'}], sound_from: 'c_wide'}.",
     input: S.obj(
       {
         angles: S.ids("The angle clips, two or more, on different video tracks; the first shows until the first cut"),
@@ -1216,7 +1219,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_dynamics",
-    description: "Set a clip's gate, split-band de-esser, lookahead limiter and parametric EQ in one undo step. Each object updates the first matching insert or adds one; on false bypasses it. preset replaces the clip's insert chain with editable settings, then supplied objects override it. eq bands replaces up to eight bands. Existing legacy EQ/compressor remain. Tracks use add_audio_insert preset dialog_cleanup so one cleanup chain runs across every dialog cut.",
+    description: "Set a clip's gate, split-band de-esser, lookahead limiter and parametric EQ in one undo step. Each object updates the first matching insert or adds one; on false bypasses it. preset replaces the clip's insert chain with editable settings, then supplied objects override it. eq bands replaces up to eight bands. Existing legacy EQ/compressor remain. A track takes one through add_audio_insert, so one cleanup chain runs across every dialog cut.",
     input: S.obj({ clip_id: S.str("Audio, video or compound clip id"), preset: S.str("Starting chain", { enum: Object.keys(DYNAMICS_PRESETS) }), gate: dynamicsSchema("gate"), deesser: dynamicsSchema("deesser"), limiter: dynamicsSchema("limiter"), eq: dynamicsSchema("eq") }, ["clip_id"]),
     run: (p, a) => commandError(() => editInsertOwner(p, { clip_id: a.clip_id }, list => {
       const out = a.preset ? presetInserts(a.preset as DynamicsPreset) : [...list];
@@ -1271,7 +1274,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_audio_filter",
     description:
-      'Filter a video or audio clip\'s sound, 24 dB per octave. type lowpass keeps the lows (muffled, as through a wall or from the next room); highpass keeps the highs (thin, as on a phone or a small radio). cutoff in Hz, 20..20000 (a new filter starts at 500 Hz low-pass, 300 Hz high-pass); without sweep it is fixed (its keyframes go). resonance in dB, 0..24 (default 0, a smooth slope; 6..12 adds the whistling peak of a synth sweep). sweep moves the cutoff from cutoff at sweep.start to sweep.to at sweep.end (timeline seconds), on a log scale, holding before and after; it replaces the cutoff\'s keyframes. The trailer move "muffled build, open on the drop" at 5 s: {type: "lowpass", cutoff: 400, sweep: {to: 20000, start: 4.5, end: 5}}. add_keyframe on lowpass.cutoff or highpass.cutoff adds more points. off: true removes that filter and its keyframes. A filter takes loudness out with what it cuts: a radio band-pass (highpass 380, lowpass 3400) took 3-3.6 LU off a voice. keep_loudness: true measures the clip before and after and makes up the difference after the filter (its makeup, dB), so a filtered voice line stays as loud as the others; it measures on this computer, so it runs on its own, not in a batch. makeup sets that gain by hand. Filtering a voice line without either answers a note.',
+      'Filter a video or audio clip\'s sound, 24 dB per octave. type lowpass keeps the lows (muffled, as through a wall or from the next room); highpass keeps the highs (thin, as on a phone or a small radio). cutoff in Hz, 20..20000 (a new filter starts at 500 Hz low-pass, 300 Hz high-pass); without sweep it is fixed (its keyframes go). resonance in dB, 0..24 (default 0, a smooth slope; 6..12 adds the whistling peak of a synth sweep). sweep moves the cutoff from cutoff at sweep.start to sweep.to at sweep.end (timeline seconds), on a log scale, holding before and after; it replaces the cutoff\'s keyframes. The trailer move "muffled build, open on the drop" at 5 s: {type: "lowpass", cutoff: 400, sweep: {to: 20000, start: 4.5, end: 5}}. set_keyframes on lowpass.cutoff or highpass.cutoff adds more points. off: true removes that filter and its keyframes. A filter takes loudness out with what it cuts: a radio band-pass (highpass 380, lowpass 3400) took 3-3.6 LU off a voice. keep_loudness: true measures the clip before and after and makes up the difference after the filter (its makeup, dB), so a filtered voice line stays as loud as the others; it measures on this computer, so it runs on its own, not in a batch. makeup sets that gain by hand. Filtering a voice line without either answers a note.',
     input: S.obj(
       {
         clip_ids: S.ids("Video or audio clips"),
@@ -1297,11 +1300,11 @@ export const COMMANDS: Command[] = [
     run: (p, a, report) => {
       const kind = a.type as FilterKind;
       const path = `${kind}.cutoff`;
-      if (a.keep_loudness === true) throw new CommandError("keep_loudness measures the clip's sound on this computer: call set_audio_filter on its own, not in a batch, or give makeup in dB");
+      if (a.keep_loudness === true) throw new CommandError("keep_loudness measures the clip's sound on this computer: set the filter on its own, not in a batch, or give makeup in dB");
       // A voice line filtered with nothing made up plays quieter than the rest (film test 2).
       if (a.off !== true && a.makeup === undefined && report) {
         const voices = (a.clip_ids as Id[]).filter((id) => { const l = ops.findClip(p, id); return l && (isDialog(l.track, p) || (l.clip.type === "audio" && !!ops.getAsset(p, l.clip.assetId)?.speech)); });
-        const note = `A filter takes loudness out of a voice (a radio band-pass, 380-3400 Hz, took 3-3.6 LU): set_audio_filter with keep_loudness: true on ${voices.join(", ")} makes it up, so the line stays as loud as the others.`;
+        const note = `A filter takes loudness out of a voice (a radio band-pass, 380-3400 Hz, took 3-3.6 LU): the filter with keep_loudness: true on ${voices.join(", ")} makes it up, so the line stays as loud as the others.`;
         // Once, though a batch filters it twice (a band-pass is two filters).
         if (voices.length && !report.notes?.includes(note)) (report.notes ??= []).push(note);
       }
@@ -1323,7 +1326,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_reverb",
     description:
-      "Put a video or audio clip's sound in a room (a convolution reverb). preset room (small and close), hall (a concert hall; what a new reverb starts as) or cathedral (huge and long, for trailers and epic edits). size 0..1 (pre-delay 5 to 50 ms, slower build), decay: seconds for the tail to fall 60 dB (0.1..10), mix: wet share 0..1 at equal power, so the clip stays as loud (0.2 subtle, 0.5 drenched). It comes after the clip's volume and its tail rings on past the clip's end, so a voice's last word hangs in the room. Values left out keep theirs, or the preset's. A reverb throw on one word: add_keyframe on reverb.mix. off: true removes it.",
+      "Put a video or audio clip's sound in a room (a convolution reverb). preset room (small and close), hall (a concert hall; what a new reverb starts as) or cathedral (huge and long, for trailers and epic edits). size 0..1 (pre-delay 5 to 50 ms, slower build), decay: seconds for the tail to fall 60 dB (0.1..10), mix: wet share 0..1 at equal power, so the clip stays as loud (0.2 subtle, 0.5 drenched). It comes after the clip's volume and its tail rings on past the clip's end, so a voice's last word hangs in the room. Values left out keep theirs, or the preset's. A reverb throw on one word: set_keyframes on reverb.mix. off: true removes it.",
     input: S.obj(
       {
         clip_ids: S.ids("Video or audio clips"),
@@ -1345,7 +1348,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_echo",
     description:
-      "Repeat a video or audio clip's sound (a delay). time: seconds between repeats, 0.01..2 (0.08-0.15 a slapback, 0.3-0.5 an echo; on music 60/BPM lands on the beat). feedback: each repeat's level against the one before, 0..0.9 (0.4 gives a few repeats, 0.8 a long trail). mix: wet share 0..1 at equal power. A new echo is 0.35 s, 0.4, 0.3; values left out keep theirs. It comes after the clip's volume, so the repeats ring on past the clip's end: an echo on a short hit or sound effect trails off after it. Echo one word only: add_keyframe on echo.mix. off: true removes it.",
+      "Repeat a video or audio clip's sound (a delay). time: seconds between repeats, 0.01..2 (0.08-0.15 a slapback, 0.3-0.5 an echo; on music 60/BPM lands on the beat). feedback: each repeat's level against the one before, 0..0.9 (0.4 gives a few repeats, 0.8 a long trail). mix: wet share 0..1 at equal power. A new echo is 0.35 s, 0.4, 0.3; values left out keep theirs. It comes after the clip's volume, so the repeats ring on past the clip's end: an echo on a short hit or sound effect trails off after it. Echo one word only: set_keyframes on echo.mix. off: true removes it.",
     input: S.obj(
       {
         clip_ids: S.ids("Video or audio clips"),
@@ -1413,7 +1416,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_param",
-    description: "Set a numeric clip parameter by path, e.g. opacity (0..1), volume (1 = 0 dB), transform.x / transform.y (canvas fractions from center), transform.scale (1 = fit; the horizontal scale when not uniform), transform.scaleY (vertical scale; setting it makes the scale non-uniform), transform.rotation (degrees), adjust.exposure / adjust.contrast / adjust.saturation / adjust.temperature (-100..100), grade values such as adjust.hsl.red.saturation, adjust.wheels.gain.y (-100..100) and adjust.lut.intensity (0..1). If the path has keyframes, sets a keyframe at `at` instead (without at it is refused: remove_keyframes first to set one value), which ramps from the key before; hold true keeps what plays before `at` as it was (a key on the frame before holds it) and changes the value there, as a step (on a path without keys it makes those two keys). An effect's parameter: effects.<index>.<param> (its place in the stack, from 0), effects.<id>.<param> or effects.<type>.<param>, e.g. effects.0.amount; list_catalog section effects has each one's parameters. Sound fades are frames here; set_fades takes seconds. A clip's place, length, in point and speed are not set here: move_clip, trim_clip, slip_clip, set_speed.",
+    description: "Set a numeric clip parameter by path, e.g. opacity (0..1), volume (1 = 0 dB), transform.x / transform.y (canvas fractions from center), transform.scale (1 = fit; the horizontal scale when not uniform), transform.scaleY (vertical scale; setting it makes the scale non-uniform), transform.rotation (degrees), adjust.exposure / adjust.contrast / adjust.saturation / adjust.temperature (-100..100), grade values such as adjust.hsl.red.saturation, adjust.wheels.gain.y (-100..100) and adjust.lut.intensity (0..1). If the path has keyframes, sets a keyframe at `at` instead (without at it is refused: set_keyframes clear first to set one value), which ramps from the key before; hold true keeps what plays before `at` as it was (a key on the frame before holds it) and changes the value there, as a step (on a path without keys it makes those two keys). An effect's parameter: effects.<index>.<param> (its place in the stack, from 0), effects.<id>.<param> or effects.<type>.<param>, e.g. effects.0.amount; list_catalog section effects has each one's parameters. Sound fades are frames here; set_fades takes seconds. A clip's place, length, in point and speed are not set here: move_clip, trim_clip (mode slip for the in point), set_speed.",
     input: S.obj({ clip_ids: S.ids("Clips"), path: S.str("Parameter path"), value: S.num("New value"), at: S.num("Timeline seconds, for keyframed paths"), hold: S.bool("With at: hold the value before at until the frame before it, so the change is a step there and not a ramp from the key before") }, ["clip_ids", "path", "value"]),
     run: (p, a) => {
       const ids = a.clip_ids as Id[];
@@ -1449,15 +1452,15 @@ export const COMMANDS: Command[] = [
         keyedNeedsAt(clip, path, a.at);
         // A keyed path takes a key here: refuse one nothing would read (ADR-066).
         const keyed = (!!clip.keyframes?.[path]?.length || hold) && rel !== undefined;
-        if (hold && COLOR_PATHS.has(path)) throw new CommandError("hold is for numbers: a color steps with add_keyframe, its ease hold on the key before");
+        if (hold && COLOR_PATHS.has(path)) throw new CommandError("hold is for numbers: a color steps with set_keyframes, ease hold on the key before");
         const problem = keyed ? keyframeProblem(clip, path) : null;
-        if (problem) throw new CommandError(clip.keyframes?.[path]?.length ? `${problem}; remove_keyframes path ${a.path} clears the dead keys` : problem);
+        if (problem) throw new CommandError(clip.keyframes?.[path]?.length ? `${problem}; set_keyframes path ${a.path} clear true removes the dead keys` : problem);
         // A color's key holds 0xRRGGBB, but the color itself stays CSS: a
         // number there broke every reader of style.color (ADR-099).
         if (COLOR_PATHS.has(path) && clip.type !== "text") throw new CommandError(`${path} is a title's color; clip ${clip.id} is a ${clip.type} clip`);
         if (COLOR_PATHS.has(path) && !keyed) return ops.updateClip(q, id, (c) => (c.type === "text" ? { ...c, style: { ...c.style, color: keyColor(Number(a.value)) } } : c));
         const now = COLOR_PATHS.has(path) ? undefined : rawValueAt(clip, path);
-        if (now !== undefined && typeof now !== "number") throw new CommandError(`${a.path} holds ${typeof now === "string" ? `"${now}"` : `a ${typeof now}`}, not a number: set_param sets numbers (a title's look is set_text, a shape's set_shape)`);
+        if (now !== undefined && typeof now !== "number") throw new CommandError(`${a.path} holds ${typeof now === "string" ? `"${now}"` : `a ${typeof now}`}, not a number: set_param sets numbers (a title's look is set_text, a shape's set_picture shape)`);
         // A part the clip lacks is added by its own command: set_param stored
         // half of one (a colorize with no color crashed every frame, a mask
         // with one number every describe_project and undo; ADR-108).
@@ -1747,7 +1750,7 @@ export const COMMANDS: Command[] = [
       const { clip } = clipOrThrow(p, a.clip_id);
       if (!("in" in clip)) throw new CommandError(`${clip.type} clips have no source to slip`);
       // It answered "the source ends there" for a freeze (ADR-106).
-      if ("freeze" in clip && clip.freeze) throw new CommandError("a freeze frame holds one frame of its source, so there is nothing to slip: freeze_frame the shot again at the moment wanted");
+      if ("freeze" in clip && clip.freeze) throw new CommandError("a freeze frame holds one frame of its source, so there is nothing to slip: freeze the shot again (set_speed freeze) at the moment wanted");
       const by = Number(a.by);
       const { project, moved } = ops.slipBySource(p, clip.id, by);
       if (report && Math.abs(moved - by) > 5e-4) (report.notes ??= []).push(`Slipped ${+moved.toFixed(3)} s, not ${by} s: the source ${by > 0 ? "ends" : "starts"} there.`);
@@ -1756,7 +1759,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "duplicate_clips",
-    description: "Copy clips with everything on them (effects, keyframes, animations, style), the earliest copy starting at `at` seconds (default: right after the last of them ends), each on its own clip's track or a new track above where that is taken. Answers with the copies. The way to repeat a styled title or a lower third. A compound clip's copy plays the same nested timeline (an edit inside shows in both) unless unique is true: then it gets its own copy of the timeline, and of every compound nested in it (answered under added_compounds), a template to change with edit_compound, e.g. replace_clip to put other footage in a styled window.",
+    description: "Copy clips with everything on them (effects, keyframes, animations, style), the earliest copy starting at `at` seconds (default: right after the last of them ends), each on its own clip's track or a new track above where that is taken. Answers with the copies. The way to repeat a styled title or a lower third. A compound clip's copy plays the same nested timeline (an edit inside shows in both) unless unique is true: then it gets its own copy of the timeline, and of every compound nested in it (answered under added_compounds), a template to change with edit_compound, e.g. command replace_clip to put other footage in a styled window.",
     input: S.obj({ clip_ids: S.ids("Clips to copy"), at: S.num("Seconds where the earliest copy starts", { minimum: 0 }), unique: S.bool("Compound clips: copy their nested timelines too (and the compounds nested in them), so each copy can change on its own (default false: shared)") }, ["clip_ids"]),
     run: (p, a) => {
       const found = (a.clip_ids as Id[]).map((id) => clipOrThrow(p, id));
@@ -1888,7 +1891,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_track_matte",
     description:
-      "Cut a clip with a track matte (After Effects'): it shows only where another clip's picture is, the basis of video inside text, logo reveals and wipe reveals. mode alpha (default) keeps where the matte is opaque, alphaInverted where it is transparent, luma where it is bright, lumaInverted where it is dark. matte_clip_id: a visual clip of the same timeline (text, shape, picture, video), 'above' for whatever is on the video track directly above at each frame (keeps working after cuts), or 'none' to remove the matte; left out, the current matte stays (a new one uses 'above'). The matte clip is not drawn itself but keeps its transform, animations and keyframes, so animating the matte animates the reveal. Example, video inside big text: add_text {text: 'SUMMER', style: {size: 420}} then set_track_matte {clip_id: <video>, matte_clip_id: <text>}.",
+      "Cut a clip with a track matte (After Effects'): it shows only where another clip's picture is, the basis of video inside text, logo reveals and wipe reveals. mode alpha (default) keeps where the matte is opaque, alphaInverted where it is transparent, luma where it is bright, lumaInverted where it is dark. matte_clip_id: a visual clip of the same timeline (text, shape, picture, video), 'above' for whatever is on the video track directly above at each frame (keeps working after cuts), or 'none' to remove the matte; left out, the current matte stays (a new one uses 'above'). The matte clip is not drawn itself but keeps its transform, animations and keyframes, so animating the matte animates the reveal. Example, video inside big text: add_text {text: 'SUMMER', style: {size: 420}} then set_mask {clip_ids: [<video>], matte: {matte_clip_id: <text>}}.",
     input: S.obj(
       {
         clip_id: S.str("The clip to cut (it is what shows)"),
@@ -1923,7 +1926,7 @@ export const COMMANDS: Command[] = [
   {
     name: "add_shape",
     description:
-      "Add a shape layer: a rectangle, rounded_rectangle, ellipse or line, with a solid or two-color gradient fill, an outline and a draw-on amount. The pieces of lower thirds, callouts, CTA buttons (a rounded_rectangle with radius 1 is a pill), progress bars and end cards. It lands above everything at that time (or on track_id), so add a box before the text that sits on it. Sizes are fractions of the canvas; x and y move its center from the canvas center. Every number animates: set_param or add_keyframe on shape.width, shape.height, shape.radius, shape.stroke.width, shape.draw, shape.feather, shape.gradient.angle, shape.gradient.x, shape.gradient.y, shape.gradient.radius, plus the usual transform.*, opacity. Draw a line or outline on by keying shape.draw from 0 to 1. Soft light without image files: an ellipse with feather (a soft edge, pixels) or a radial gradient to transparent is a glow; add a blur effect (amount up to 500) for more. Example lower-third bar: {kind: 'rectangle', start: 1, duration: 4, x: -0.25, y: 0.33, width: 0.4, height: 0.09, color: '#101418'}; a background glow: {kind: 'ellipse', start: 0, duration: 8, width: 0.6, height: 0.8, gradient: {kind: 'radial', from: '#6a5cffcc', to: 'transparent'}, feather: 120}. Overwrite reports overwritten: [{id, kind, what: removed or trimmed}]. Use another track to preserve existing clips.",
+      "Add a shape layer: a rectangle, rounded_rectangle, ellipse or line, with a solid or two-color gradient fill, an outline and a draw-on amount. The pieces of lower thirds, callouts, CTA buttons (a rounded_rectangle with radius 1 is a pill), progress bars and end cards. It lands above everything at that time (or on track_id), so add a box before the text that sits on it. Sizes are fractions of the canvas; x and y move its center from the canvas center. Every number animates: set_param or set_keyframes on shape.width, shape.height, shape.radius, shape.stroke.width, shape.draw, shape.feather, shape.gradient.angle, shape.gradient.x, shape.gradient.y, shape.gradient.radius, plus the usual transform.*, opacity. Draw a line or outline on by keying shape.draw from 0 to 1. Soft light without image files: an ellipse with feather (a soft edge, pixels) or a radial gradient to transparent is a glow; add a blur effect (amount up to 500) for more. Example lower-third bar: {kind: 'rectangle', start: 1, duration: 4, x: -0.25, y: 0.33, width: 0.4, height: 0.09, color: '#101418'}; a background glow: {kind: 'ellipse', start: 0, duration: 8, width: 0.6, height: 0.8, gradient: {kind: 'radial', from: '#6a5cffcc', to: 'transparent'}, feather: 120}. Overwrite reports overwritten: [{id, kind, what: removed or trimmed}]. Use another track to preserve existing clips.",
     input: S.obj(
       {
         kind: S.str("Shape", { enum: ["rectangle", "rounded_rectangle", "ellipse", "line"] }),
@@ -1997,7 +2000,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "add_progress_bar",
-    description: "Add a progress bar: a thin line along the bottom (or top) edge that fills from left to right as the video plays, so a viewer sees how far along it is (tutorials, list videos, shorts). It runs from start to end (default the whole project as it is now, so add it last), above everything. It is a line shape with shape.draw keyed 0 to 1: set_shape, set_param and delete_clips work on it; after the video's length changes, delete it and add it again.",
+    description: "Add a progress bar: a thin line along the bottom (or top) edge that fills from left to right as the video plays, so a viewer sees how far along it is (tutorials, list videos, shorts). It runs from start to end (default the whole project as it is now, so add it last), above everything. It is a line shape with shape.draw keyed 0 to 1: set_picture, set_param and delete_clips work on it; after the video's length changes, delete it and add it again.",
     input: S.obj({
       start: S.num("Seconds it starts filling; default 0", { minimum: 0 }),
       end: S.num("Seconds it is full; default the project's end", { minimum: 0 }),
@@ -2103,7 +2106,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_shape",
     description:
-      "Change shape layers made with add_shape (same meanings and units). Values left out keep theirs. Numbers that are animated (have keyframes) get a keyframe at `at` instead; to start animating one, use add_keyframe on its path (shape.width, shape.height, shape.radius, shape.stroke.width, shape.draw, shape.feather, shape.gradient.angle, shape.gradient.x, shape.gradient.y, shape.gradient.radius). gradient with an empty from removes it; stroke_width 0 removes the outline; feather 0 makes the edge crisp.",
+      "Change shape layers made with add_shape (same meanings and units). Values left out keep theirs. Numbers that are animated (have keyframes) get a keyframe at `at` instead; to start animating one, use set_keyframes on its path (shape.width, shape.height, shape.radius, shape.stroke.width, shape.draw, shape.feather, shape.gradient.angle, shape.gradient.x, shape.gradient.y, shape.gradient.radius). gradient with an empty from removes it; stroke_width 0 removes the outline; feather 0 makes the edge crisp.",
     input: S.obj(
       {
         clip_ids: S.ids("Shape clips"),
@@ -2198,7 +2201,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_shadow",
     description:
-      "A drop shadow under a picture: a video, image, title, shape or compound clip. It is cast by the finished picture, after its mask, crop, effects and track matte, so a rounded mask casts a rounded shadow and a compound clip (a floating UI window built from footage, a border and a bar) casts one shadow for the whole window. color (CSS, default black), blur: softness in pixels at 1080p, 0..600 (twice the Gaussian's sigma, as CSS box-shadow; default 60), x and y: how far it falls, pixels at 1080p, y down (default 0, 24), opacity 0..1 (default 0.5). A floating window: {blur: 80, y: 30, opacity: 0.55}; a contact shadow: {blur: 12, y: 4, opacity: 0.6}. Values left out keep theirs (or the defaults for a new shadow). Animate with add_keyframe on shadow.blur, shadow.x, shadow.y, shadow.opacity; values that are keyframed get a key at `at` instead. off: true removes it and its keyframes. Titles also have style.shadow, drawn with the letters; this one is cast by the whole title, box included.",
+      "A drop shadow under a picture: a video, image, title, shape or compound clip. It is cast by the finished picture, after its mask, crop, effects and track matte, so a rounded mask casts a rounded shadow and a compound clip (a floating UI window built from footage, a border and a bar) casts one shadow for the whole window. color (CSS, default black), blur: softness in pixels at 1080p, 0..600 (twice the Gaussian's sigma, as CSS box-shadow; default 60), x and y: how far it falls, pixels at 1080p, y down (default 0, 24), opacity 0..1 (default 0.5). A floating window: {blur: 80, y: 30, opacity: 0.55}; a contact shadow: {blur: 12, y: 4, opacity: 0.6}. Values left out keep theirs (or the defaults for a new shadow). Animate with set_keyframes on shadow.blur, shadow.x, shadow.y, shadow.opacity; values that are keyframed get a key at `at` instead. off: true removes it and its keyframes. Titles also have style.shadow, drawn with the letters; this one is cast by the whole title, box included.",
     input: S.obj(
       {
         clip_ids: S.ids("Visual clips"),
@@ -2239,7 +2242,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_border",
     description:
-      "A border (stroke) around a picture: a video, image, title, shape or compound clip, as picture-in-picture shots and social layouts frame theirs. It follows the finished picture's edge, after its mask, crop, effects and track matte, outside it: a rounded mask gets a rounded border, a circle mask a ring, a compound clip one border around the whole window; set_shadow's shadow is cast by the picture and its border together. color (CSS, default white), width: pixels at 1080p outside the edge, 0..200 (default 8; it stays that wide however the clip is scaled), opacity 0..1 (default 1; the clip's opacity fades it too). A framed inset: {width: 10, color: '#ffffff'}; a thin dark keyline: {width: 2, color: '#000000', opacity: 0.6}. Values left out keep theirs (or the defaults for a new border). Animate with add_keyframe on border.width, border.opacity; values that are keyframed get a key at `at` instead. off: true removes it and its keyframes. Titles and shapes also have their own outline (style.stroke, stroke_width), drawn with the letters or the shape; this one goes around the whole finished picture, a title's box included.",
+      "A border (stroke) around a picture: a video, image, title, shape or compound clip, as picture-in-picture shots and social layouts frame theirs. It follows the finished picture's edge, after its mask, crop, effects and track matte, outside it: a rounded mask gets a rounded border, a circle mask a ring, a compound clip one border around the whole window; set_shadow's shadow is cast by the picture and its border together. color (CSS, default white), width: pixels at 1080p outside the edge, 0..200 (default 8; it stays that wide however the clip is scaled), opacity 0..1 (default 1; the clip's opacity fades it too). A framed inset: {width: 10, color: '#ffffff'}; a thin dark keyline: {width: 2, color: '#000000', opacity: 0.6}. Values left out keep theirs (or the defaults for a new border). Animate with set_keyframes on border.width, border.opacity; values that are keyframed get a key at `at` instead. off: true removes it and its keyframes. Titles and shapes also have their own outline (style.stroke, stroke_width), drawn with the letters or the shape; this one goes around the whole finished picture, a title's box included.",
     input: S.obj(
       {
         clip_ids: S.ids("Visual clips"),
@@ -2277,7 +2280,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_tilt",
     description:
-      "Tilt a picture in perspective, as product films turn floating UI windows in depth (CSS rotateX and rotateY): x tips the top away (negative: the bottom), y turns the right side away (negative: the left), in degrees, seen from perspective pixels at 1080p in front of the canvas center (default 2000; 800 is dramatic, 4000 gentle). A window at rest, three-quarter view: {y: -18, x: 6}. Values left out keep theirs; x and y 0 lay it flat. Animate with add_keyframe on transform.rotateX, transform.rotateY, transform.perspective (a window swinging into place: y from -35 to 0); keyframed values get a key at `at`. A compound clip tilts as one picture, its shadow (set_shadow) cast by the tilted window.",
+      "Tilt a picture in perspective, as product films turn floating UI windows in depth (CSS rotateX and rotateY): x tips the top away (negative: the bottom), y turns the right side away (negative: the left), in degrees, seen from perspective pixels at 1080p in front of the canvas center (default 2000; 800 is dramatic, 4000 gentle). A window at rest, three-quarter view: {y: -18, x: 6}. Values left out keep theirs; x and y 0 lay it flat. Animate with set_keyframes on transform.rotateX, transform.rotateY, transform.perspective (a window swinging into place: y from -35 to 0); keyframed values get a key at `at`. A compound clip tilts as one picture, its shadow (set_shadow) cast by the tilted window.",
     input: S.obj(
       {
         clip_ids: S.ids("Visual clips"),
@@ -2361,7 +2364,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_wiggle",
     description:
-      "Organic shake or drift (After Effects' wiggle): seeded smooth noise added to a clip's position, x, y, rotation or scale, for handheld camera shake, a nervous title or a floating logo. frequency is wiggles per second (camera shake 2..6, a slow drift 0.3..1); amplitude is the largest offset: pixels for position/x/y, degrees for rotation, percent for scale (a light shake: position 12 px and rotation 0.6 degrees at 4 Hz; an impact: position 40 px). amplitude 0 removes it. strength 0..1 (default 1) scales it: with at, it is keyed there, so two calls ramp a shake in or out (or add_keyframe on wiggle.x.strength, wiggle.y.strength, wiggle.rotation.strength, wiggle.scale.strength). The same seed repeats the same path. A shaken picture uncovers the canvas edge: set_edge_mode mirror, or scale it up slightly.",
+      "Organic shake or drift (After Effects' wiggle): seeded smooth noise added to a clip's position, x, y, rotation or scale, for handheld camera shake, a nervous title or a floating logo. frequency is wiggles per second (camera shake 2..6, a slow drift 0.3..1); amplitude is the largest offset: pixels for position/x/y, degrees for rotation, percent for scale (a light shake: position 12 px and rotation 0.6 degrees at 4 Hz; an impact: position 40 px). amplitude 0 removes it. strength 0..1 (default 1) scales it: with at, it is keyed there, so two calls ramp a shake in or out (or set_keyframes on wiggle.x.strength, wiggle.y.strength, wiggle.rotation.strength, wiggle.scale.strength). The same seed repeats the same path. A shaken picture uncovers the canvas edge: set_edge_mode mirror, or scale it up slightly.",
     input: S.obj(
       {
         clip_ids: S.ids("Visual clips"),
@@ -2774,7 +2777,7 @@ export const COMMANDS: Command[] = [
           }),
         })),
       };
-      if (!targets) throw new CommandError("there are no captions on the timeline: add_captions or auto_captions first, or give clip_ids to style titles");
+      if (!targets) throw new CommandError("there are no captions on the timeline: auto_captions first, or give clip_ids to style titles");
       const missing = words.filter((w) => !found.get(w));
       if (missing.length === words.length) throw new CommandError(`no ${ids ? "given title" : "caption"} says ${words.map((w) => `"${w}"`).join(", ")}: describe_project with fields ["text"] has the captions' words`);
       if (report) (report.notes ??= []).push(`${a.clear ? "Cleared" : "Styled"} ${words.filter((w) => found.get(w)).map((w) => `"${w}" ${found.get(w)} time${found.get(w) === 1 ? "" : "s"}`).join(", ")}.${missing.length ? ` Nothing says ${missing.map((w) => `"${w}"`).join(", ")}.` : ""}`);
@@ -2859,7 +2862,7 @@ export const COMMANDS: Command[] = [
       style: TEXT_STYLE_SCHEMA,
     }),
     run: (p, a) => {
-      if (!p.tracks.some((t) => t.clips.some((c) => c.type === "text" && c.caption))) throw new CommandError("There are no captions yet: add_captions, or generate them in the Captions tab, first");
+      if (!p.tracks.some((t) => t.clips.some((c) => c.type === "text" && c.caption))) throw new CommandError("There are no captions yet: auto_captions first (or the Captions tab)");
       if (![a.look, a.y, a.x, a.size, a.maxWidth, a.style].some((v) => v !== undefined)) throw new CommandError("Give a look, or what to change on every caption: y, x, size, maxWidth or style");
       const q = a.look === undefined ? p : applyCaptionLook(p, String(a.look));
       const given = { ...((a.style ?? {}) as Partial<TextStyle>), ...(a.size !== undefined ? { size: Number(a.size) } : {}), ...(a.maxWidth !== undefined ? { maxWidth: Number(a.maxWidth) } : {}) };
@@ -2965,7 +2968,7 @@ export const COMMANDS: Command[] = [
   {
     name: "cut_to_beats",
     description:
-      "Cut a montage to the music in one call: lay shots end to end on the main track so every cut lands on the beat grid. The grid is the Beat markers (mark_beats or analyze_music), Bar or Phrase markers (grid bars or phrases, from analyze_music with markers [\"bars\"] or [\"phrases\"]), or beats: your own timeline seconds. Each shot lasts `every` grid steps (default 2 beats, or 1 bar or phrase), or the steps in `pattern` in turn ([4, 4, 2, 2, 1, 1] speeds up), or its own `beats`. The first shot starts at `start`; when no grid point is there, the first one after it counts as beat one, so an intro stays inside the first shot. A shot reads its media from `in` (default: where the last shot of the same file ended, so one long clip gives many different shots), slid back inside the file if it would run past the end; media too short for its slot ends on an earlier grid point. Stops when the shots or the grid run out, or at `end` (an explicit end is also the final boundary, so the last shot can cover the score's ring-out); clips already there are overwritten. Video shots are muted (mute false keeps their sound). Example: {\"media\": [{\"asset_id\": \"a_1\"}, {\"asset_id\": \"a_2\", \"in\": 3}, {\"asset_id\": \"a_1\", \"beats\": 4}], \"pattern\": [2, 2, 1, 1]}.",
+      "Cut a montage to the music in one call: lay shots end to end on the main track so every cut lands on the beat grid. The grid is the Beat markers (from analyze_music with markers [\"beats\"]), Bar or Phrase markers (grid bars or phrases, from analyze_music with markers [\"bars\"] or [\"phrases\"]), or beats: your own timeline seconds. Each shot lasts `every` grid steps (default 2 beats, or 1 bar or phrase), or the steps in `pattern` in turn ([4, 4, 2, 2, 1, 1] speeds up), or its own `beats`. The first shot starts at `start`; when no grid point is there, the first one after it counts as beat one, so an intro stays inside the first shot. A shot reads its media from `in` (default: where the last shot of the same file ended, so one long clip gives many different shots), slid back inside the file if it would run past the end; media too short for its slot ends on an earlier grid point. Stops when the shots or the grid run out, or at `end` (an explicit end is also the final boundary, so the last shot can cover the score's ring-out); clips already there are overwritten. Video shots are muted (mute false keeps their sound). Example: {\"media\": [{\"asset_id\": \"a_1\"}, {\"asset_id\": \"a_2\", \"in\": 3}, {\"asset_id\": \"a_1\", \"beats\": 4}], \"pattern\": [2, 2, 1, 1]}.",
     input: S.obj(
       {
         media: {
@@ -3067,7 +3070,7 @@ export const COMMANDS: Command[] = [
   {
     name: "cut_music",
     description:
-      "Cut bars out of a song and join it without a click: from and to are the music file's seconds (as cut_ranges takes them), each moved to the song's nearest bar line (snap beat: beat; none: as given) from its grid (set_music_grid; analyze_music reads bpm and the first downbeat to give it), the stretch removed and the gap closed. The piece after plays on exactly whole bars later in the file, so the beat runs on, and the two pieces meet with a short equal-power crossfade that ends on the downbeat (crossfade, default 0.03 s; 0 for a butt cut, which plays a few milliseconds of near-silence at the join). The answer's note says the file seconds cut and where the pieces meet; preview_audio's edges then measure the join. repeat n plays the bars from-to n more times right after they play instead of cutting them (a loop: the song grows by whole bars, its later part and every clip after it on its track playing that much later, each jump back joined as a cut's is): to land a final hit later, or to fill a longer cut. Example: {\"clip_id\": \"c_3\", \"from\": 14, \"to\": 30}; four bars at 120 BPM played twice: {\"clip_id\": \"c_3\", \"from\": 8, \"to\": 16, \"repeat\": 1}.",
+      "Cut bars out of a song and join it without a click: from and to are the music file's seconds (as cut_ranges takes them), each moved to the song's nearest bar line (snap beat: beat; none: as given) from its grid (analyze_music reads it, or keeps the one you give with correct), the stretch removed and the gap closed. The piece after plays on exactly whole bars later in the file, so the beat runs on, and the two pieces meet with a short equal-power crossfade that ends on the downbeat (crossfade, default 0.03 s; 0 for a butt cut, which plays a few milliseconds of near-silence at the join). The answer's note says the file seconds cut and where the pieces meet; preview_audio's edges then measure the join. repeat n plays the bars from-to n more times right after they play instead of cutting them (a loop: the song grows by whole bars, its later part and every clip after it on its track playing that much later, each jump back joined as a cut's is): to land a final hit later, or to fill a longer cut. Example: {\"clip_id\": \"c_3\", \"from\": 14, \"to\": 30}; four bars at 120 BPM played twice: {\"clip_id\": \"c_3\", \"from\": 8, \"to\": 16, \"repeat\": 1}.",
     input: S.obj(
       {
         clip_id: S.str("The song's audio clip"),
@@ -3234,10 +3237,10 @@ export const COMMANDS: Command[] = [
       return ops.updateClip(q, id, (c) => ({ ...c, keyframes: removeKeys(c.keyframes, refs) }));
     }, p),
   },
-  // ---- color grade (ADR-020): static values; animate with add_keyframe on the paths named ----
+  // ---- color grade (ADR-020): static values; animate with set_keyframes on the paths named ----
   {
     name: "set_hsl",
-    description: "Adjust one of CapCut's eight HSL color ranges on a visual or adjustment clip; only pixels of that color change. hue turns the range up to 30° toward its neighbors, saturation -100 makes it gray, lightness darkens or lightens it; each -100..100, omitted values stay. band 'all' sets every range. reset=true zeroes the band(s) first. Animate with add_keyframe on adjust.hsl.<band>.hue|saturation|lightness. Hue -100..100 is a turn of -30..30 degrees, so -30 is only 9 degrees: use 60 to 100 for a shift that shows.",
+    description: "Adjust one of CapCut's eight HSL color ranges on a visual or adjustment clip; only pixels of that color change. hue turns the range up to 30° toward its neighbors, saturation -100 makes it gray, lightness darkens or lightens it; each -100..100, omitted values stay. band 'all' sets every range. reset=true zeroes the band(s) first. Animate with set_keyframes on adjust.hsl.<band>.hue|saturation|lightness. Hue -100..100 is a turn of -30..30 degrees, so -30 is only 9 degrees: use 60 to 100 for a shift that shows.",
     input: S.obj(
       {
         clip_id: S.str("Visual or adjustment clip id"),
@@ -3288,7 +3291,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_color_wheel",
-    description: "Resolve-style color wheels on a visual or adjustment clip: lift (shadows; white stays put), gamma (midtones), gain (highlights; black stays put), offset (everything). y is the wheel's luminance ring; r/g/b its color balance; each -100..100. Or give hue (degrees: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta) and amount (0..100) to push the balance toward a color, e.g. lift hue 200 amount 12 for teal shadows. reset=true returns the wheel to neutral first. Animate with add_keyframe on adjust.wheels.<wheel>.r|g|b|y.",
+    description: "Resolve-style color wheels on a visual or adjustment clip: lift (shadows; white stays put), gamma (midtones), gain (highlights; black stays put), offset (everything). y is the wheel's luminance ring; r/g/b its color balance; each -100..100. Or give hue (degrees: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta) and amount (0..100) to push the balance toward a color, e.g. lift hue 200 amount 12 for teal shadows. reset=true returns the wheel to neutral first. Animate with set_keyframes on adjust.wheels.<wheel>.r|g|b|y.",
     input: S.obj(
       {
         clip_id: S.str("Visual or adjustment clip id"),
@@ -3333,7 +3336,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "apply_lut",
-    description: "Apply a .cube LUT to a visual or adjustment clip, mixed in at intensity 0..1 (default 1). lut_id is from the project's luts (describeProject lists them; files are imported with window.videoEditor.importLuts or by dropping a .cube on the app). lut_id 'none' removes it. Animate with add_keyframe on adjust.lut.intensity.",
+    description: "Apply a .cube LUT to a visual or adjustment clip, mixed in at intensity 0..1 (default 1). lut_id is from the project's luts (describeProject lists them; import_media brings a .cube in). lut_id 'none' removes it. Animate with set_keyframes on adjust.lut.intensity.",
     input: S.obj({ clip_id: S.str("Visual or adjustment clip id"), lut_id: S.str("LUT id, or 'none'"), intensity: S.num("0..1", { minimum: 0, maximum: 1 }) }, ["clip_id", "lut_id"]),
     run: (p, a) => {
       if (a.lut_id !== "none" && !p.luts?.some((l) => l.id === a.lut_id)) throw new CommandError(`no LUT with id ${a.lut_id}; import the .cube first`);
@@ -3345,7 +3348,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_colorize",
     description:
-      "Colorize a picture (Premiere's Tint): its brightness drawn in one color, so white becomes the color, black stays black and grays become darker shades of it, mixed over the picture by amount 0..1. This is how a white sprite, glow, light leak or logo becomes amber or a brand color: temperature cannot warm pure white, which is already at the top of every channel. On video, image, title, shape and compound clips, and on an adjustment clip (everything under it). color: CSS (default '#ffb347', amber); amount default 1 (0.3-0.5 tints footage and keeps some of its own color). It runs first in the clip's color, so its exposure, temperature, filter and LUT act on the colorized picture. Values left out keep theirs. Animate with add_keyframe on adjust.colorize.amount (a white flash warming to amber); a keyframed amount gets a key at `at` instead. off: true removes it and its keyframes. Example: {\"clip_ids\": [\"c_7\"], \"color\": \"#ffb347\"}.",
+      "Colorize a picture (Premiere's Tint): its brightness drawn in one color, so white becomes the color, black stays black and grays become darker shades of it, mixed over the picture by amount 0..1. This is how a white sprite, glow, light leak or logo becomes amber or a brand color: temperature cannot warm pure white, which is already at the top of every channel. On video, image, title, shape and compound clips, and on an adjustment clip (everything under it). color: CSS (default '#ffb347', amber); amount default 1 (0.3-0.5 tints footage and keeps some of its own color). It runs first in the clip's color, so its exposure, temperature, filter and LUT act on the colorized picture. Values left out keep theirs. Animate with set_keyframes on adjust.colorize.amount (a white flash warming to amber); a keyframed amount gets a key at `at` instead. off: true removes it and its keyframes. Example: {\"clip_ids\": [\"c_7\"], \"color\": \"#ffb347\"}.",
     input: S.obj(
       {
         clip_ids: S.ids("Visual or adjustment clips"),
@@ -3614,7 +3617,7 @@ export const COMMANDS: Command[] = [
   {
     name: "batch",
     description:
-      "Run several editing commands in order as one edit (one undo step), all or nothing: set_animation on many clips, a run of add_keyframe, a whole title sequence. Not the tools that listen, render, look or take a while (duck_under_speech, generate_music, auto_captions, add_voiceover, add_sound_effect, import_media, previews, checks, export): call those on their own. Each step sees what the steps before it did; a failing step names its number and nothing changes. A step can name what an earlier step added: \"$2\" is the first clip step 2 added, \"$2.2\" its second, \"$2.track\" the track it added (steps count from 1), wherever args take an id, e.g. [{command: 'add_text', args: {text: 'SALE', start: 1, duration: 2}}, {command: 'set_animation', args: {clip_id: '$1', slot: 'in', type: 'pop'}}].",
+      "Run several editing commands in order as one edit (one undo step), all or nothing: set_animation on many clips, a whole title sequence. Not the tools that listen, render, look or take a while (duck_under_speech, generate_music, auto_captions, add_voiceover, add_sound_effect, import_media, previews, checks, export): call those on their own. Each step sees what the steps before it did; a failing step names its number and nothing changes. A step can name what an earlier step added: \"$2\" is the first clip step 2 added, \"$2.2\" its second, \"$2.track\" the track it added (steps count from 1), wherever args take an id, e.g. [{command: 'add_text', args: {text: 'SALE', start: 1, duration: 2}}, {command: 'set_animation', args: {clip_id: '$1', slot: 'in', type: 'pop'}}].",
     input: S.obj(
       {
         commands: {
@@ -3709,7 +3712,7 @@ function keyFrom(p: Project, id: Id, path: string, value: number, rel: number): 
 /** A keyed value given without `at` would go under its keys, where nothing
  * shows it, and the answer would tell it as set (ADR-108). */
 function keyedNeedsAt(clip: Clip, path: string, at: unknown) {
-  if (at === undefined && clip.keyframes?.[path]?.length) throw new CommandError(`${path} is keyframed on clip ${clip.id}: give at (timeline seconds) to key it there, or remove_keyframes path ${path} first`);
+  if (at === undefined && clip.keyframes?.[path]?.length) throw new CommandError(`${path} is keyframed on clip ${clip.id}: give at (timeline seconds) to key it there, or set_keyframes path ${path} clear true first`);
 }
 
 /**
@@ -3793,6 +3796,10 @@ function seedOf(id: string): number {
   return h + 1;
 }
 
+/** The merged commands join the registry here (ADR-157); the commands they
+ * widened are kept as they were for a model that needs short schemas. */
+export const PLAIN_COMMANDS = mergeCommands(COMMANDS, { run: (p, name, args, report) => runNested(p, name, args, report), validate, fail: (m) => new CommandError(m) });
+
 export const COMMAND_INDEX = new Map(COMMANDS.map((c) => [c.name, c]));
 
 /** Arguments that name a clip, track, marker or file by its id. */
@@ -3826,7 +3833,8 @@ export function runCommand(p: Project, name: string, args: unknown = {}, report?
   if (report && ["add_text", "add_shape", "add_color_clip", "add_media_clip", "add_sticker"].includes(name) && (args as Record<string, unknown>).mode !== "insert") {
     for (const track of p.tracks) for (const clip of track.clips) {
       const kept = ops.findClip(next, clip.id)?.clip;
-      if (!kept || kept.start !== clip.start || kept.duration !== clip.duration) {
+      // A merged command's first step has said it already.
+      if ((!kept || kept.start !== clip.start || kept.duration !== clip.duration) && !report.overwritten?.some((o) => o.id === clip.id)) {
         (report.overwritten ??= []).push({ id: clip.id, kind: clip.type, what: kept ? "trimmed" : "removed" });
       }
     }
@@ -3861,7 +3869,7 @@ export function runAgentCommand(p: Project, name: string, args: unknown = {}, re
     // A detached sound an edit left behind its picture is said, with the
     // call that lines it up again: it used to go without a word (ADR-147).
     for (const l of report ? lostSync(p, out) : []) {
-      const note = l.retimed ? `${l.audio}, the sound of ${l.video}, no longer plays at its picture's speed: only one of the two was retimed. Give ${l.audio} the same set_speed, set_speed_curve or set_reverse, then sync_to_clip lines it up again.` : `${l.audio}, the sound of ${l.video}, is now ${+Math.abs(l.seconds).toFixed(3)} s out of sync with its picture (its place on its track was taken, or one of the two moved alone): sync_to_clip {clip_id: "${l.audio}", to_clip_id: "${l.video}", offset: 0} lines it up again.`;
+      const note = l.retimed ? `${l.audio}, the sound of ${l.video}, no longer plays at its picture's speed: only one of the two was retimed. Give ${l.audio} the same set_speed, then sync_audio with offset 0 lines it up again.` : `${l.audio}, the sound of ${l.video}, is now ${+Math.abs(l.seconds).toFixed(3)} s out of sync with its picture (its place on its track was taken, or one of the two moved alone): sync_audio {clip_id: "${l.audio}", video_clip_id: "${l.video}", offset: 0} lines it up again.`;
       if (!report!.notes?.includes(note)) (report!.notes ??= []).push(note);
     }
     return out;

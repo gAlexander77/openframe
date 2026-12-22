@@ -17,8 +17,9 @@ import { CHOSEN_MAX_SPS, PACE_BANDS, READ_AS, readBand } from "./voicePace";
 import { STYLE_IDS, STYLES } from "./music/styles";
 import { MODE_IDS } from "./music/theory";
 import { cueAnswer, MUSIC_MARKER_KINDS, planMusicAnswer } from "./music/cues";
-import { coerceNumbers, COMMANDS, PROJECT_FILE_COMMANDS, TEXT_STYLE_SCHEMA, validate, type JsonSchema } from "./commands";
-import { annotations, CORE_TOOLS, DESIGN, fullCatalog, helpText, HELP_TOPICS, PLAYBOOKS, PROMPTS, promptMessages } from "./mcpGuide";
+import { coerceNumbers, COMMAND_INDEX, COMMANDS, PLAIN_COMMANDS, PROJECT_FILE_COMMANDS, TEXT_STYLE_SCHEMA, validate, type JsonSchema } from "./commands";
+import { annotations, CORE_TOOLS, DESIGN, fullCatalog, helpText, HELP_TOPICS, PLAYBOOKS, OPENINGS, PROMPTS, promptMessages, TOOL_GROUPS, UNLISTED } from "./mcpGuide";
+import { appRoutes, inFull, type Route } from "./mergedTools";
 import { filterDescription, type DescribeFilter } from "./describeFilter";
 import { musicSummary } from "./musicSummary";
 import type { MappedMusic } from "./analysis/musicMap";
@@ -158,7 +159,7 @@ export function findProject(all: SavedProject[], key: string): SavedProject {
   const hit = recent.find((p) => p.id === key) ?? recent.find((p) => p.name.toLowerCase() === key.trim().toLowerCase());
   if (hit) return hit;
   const names = recent.slice(0, 10).map((p) => `"${p.name}"`).join(", ");
-  throw new Error(`No project "${key}". ${names ? `Recent: ${names}.` : "There are no saved projects."} list_projects has them all with ids.`);
+  throw new Error(`No project "${key}". ${names ? `Recent: ${names}.` : "There are no saved projects."} open_project with nothing given lists them all with ids.`);
 }
 
 export type AiTool = "findHighlights" | "autoCaptions" | "generateMusic" | "removeSilences" | "removeFillers" | "clipTranscript" | "splitScenes" | "markBeats" | "normalizeLoudness" | "duckUnderSpeech" | "reduceNoise" | "stabilizeClip" | "removeBackground" | "textToSpeech" | "autoAdjustClip" | "matchColor" | "trackMotion" | "syncAudio" | "reframeClip" | "addSoundEffects" | "addAmbience" | "analyzeMusic" | "loudnessReport" | "textBehindSubject" | "retakeVoiceover" | "reviewVoiceover";
@@ -520,6 +521,9 @@ export const CLIP_TEMPLATE_SCHEMA: JsonSchema = { ...obj({
   lead_out: { type: "number", minimum: 0, maximum: 60, description: "Extra source seconds after each moment, clamped to source end; default 0" },
 }), description: "Editing template shared by every moment; defaults add framing, captions and a hook. Credit the streamer when publishing." };
 
+/** new_project's canvas, as set_project takes it. */
+const canvas = COMMAND_INDEX.get("set_project")!.input.properties!;
+
 /** Tools that touch the outside world or the session, not just the document. */
 export const APP_TOOLS: AppTool[] = [
   ...["analyze_footage", "get_shot_log", "find_shots", "suggest_edit_points", "describe_moment"].map((name): AppTool => {
@@ -527,7 +531,7 @@ export const APP_TOOLS: AppTool[] = [
       asset_id: { type: "string", description: "Imported video asset ID; give exactly one asset_id or clip_id" },
       clip_id: { type: "string", description: "Video clip ID; get_shot_log defaults to its source window. Times are source seconds" },
     } satisfies Record<string, JsonSchema>;
-    const wait = { type: "number", minimum: 0, maximum: 45, description: "Seconds to wait for a long job (default 45); 0 returns immediately. Poll job_status and cancel with cancel_job" } satisfies JsonSchema;
+    const wait = { type: "number", minimum: 0, maximum: 45, description: "Seconds to wait for a long job (default 45); 0 returns immediately. Follow it with job_status" } satisfies JsonSchema;
     const schemas: Record<string, JsonSchema> = {
       analyze_footage: obj({ ...target, speech: { type: "boolean", description: "Also hear the full video into its per-asset speech transcript (default false), in bounded windows; get_shot_log interleaves the words" }, interval: { type: "number", minimum: 4, maximum: 30, description: "Maximum moment length in source seconds (default 8); refresh to change an existing log's spacing" }, describe: { type: "boolean", description: "Describe frames with the local model (default true); false skips vision inference" }, refresh: { type: "boolean", description: "Discard the saved reading and measure again (default false); otherwise resume undescribed moments" }, wait }),
       get_shot_log: obj({ ...target, from: { type: "number", minimum: 0, description: "Source start seconds; default clip's In or 0" }, to: { type: "number", minimum: 0, description: "Exclusive source end seconds; default clip's Out or duration; past the end reads to the end" }, detail: { type: "string", enum: ["full", "brief"], description: "full: every field of each moment; brief: one line per moment, alike moments in a shot folded (default for windows over 10 minutes)" }, format: { type: "string", enum: ["text", "json"], description: "Screenplay text (default) or structured log JSON" }, speech: { type: "boolean", description: "Include already-heard speech (default true); never starts transcription" } }),
@@ -586,7 +590,7 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "export_projects",
-    description: "Export saved projects sequentially, plus optional other shapes through the versions path. Default IDs are the projects create_clips made in this session. Default loudness -14 LUFS. Reports each file's path, seconds, measured loudness and quick social_short check findings (including errors). The open project and undo stay unchanged. Long batches answer state running; poll job_status or export_status. Desktop writes into folder or Videos; the web uses one save dialog per file.",
+    description: "Export saved projects sequentially, plus optional other shapes through the versions path. Default IDs are the projects create_clips made in this session. Default loudness -14 LUFS. Reports each file's path, seconds, measured loudness and quick social_short check findings (including errors). The open project and undo stay unchanged. Long batches answer a job: follow it with job_status. Desktop writes into folder or Videos; the web uses one save dialog per file.",
     inputSchema: obj({ project_ids: { type: "array", items: { type: "string" }, description: "Saved project IDs in order; default all projects create_clips made in this session" }, folder: FOLDER, loudness: { type: "number", minimum: -40, maximum: -5, description: "Integrated LUFS target; default -14" }, resolution: { type: "string", enum: ["480p", "720p", "1080p", "2k", "4k"], description: "Output short side; default project resolution" }, ratios: { type: "array", items: { type: "string", enum: [...VERSION_RATIOS] }, description: "Additional shapes; the original is always exported" }, replace: REPLACE }),
     call: async (h, a) => {
       if (!h.exportProjects) throw new Error("Project batch export is unavailable in this host");
@@ -597,7 +601,7 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "help",
-    description: "The guide to these tools. topic: overview (the tools by step; start here), ad, epic_edit, documentary, voiceover or social_short (step-by-step playbooks), design (the rules of thumb every playbook follows, given once here), catalog, params (set_param paths), or any tool's name for its parameters and an example call.",
+    description: "The guide to these tools. topic: overview (the tools by step; start here), ad, epic_edit, documentary, voiceover, social_short, stream_clips or shot_log (step-by-step playbooks), design (the rules of thumb every playbook follows, given once here), catalog, params (set_param paths), or any tool's name for its parameters and an example call.",
     inputSchema: obj({ topic: { type: "string", description: `overview (default), ${HELP_TOPICS.slice(1).join(", ")}, or a tool's name` } }),
     call: (h, a) => ({ content: [{ type: "text", text: helpText(a.topic === undefined ? undefined : String(a.topic), listTools(), guideFor(h)) }] }),
   },
@@ -642,7 +646,7 @@ export const APP_TOOLS: AppTool[] = [
   {
     name: "import_media",
     description:
-      "Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role with the first-minute energy analysis and reason, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for apply_lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.",
+      "Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role with the first-minute energy analysis and reason, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for set_color lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.",
     inputSchema: obj(
       { files: { type: "array", description: "Files to import", items: obj({ src: { type: "string", description: "Absolute path or URL" }, name: { type: "string", description: "The name the library shows (default the file's name); any text, it does not decide the format" } }, ["src"]) } },
       ["files"],
@@ -677,7 +681,17 @@ export const APP_TOOLS: AppTool[] = [
       return json(await h.deleteProxies(a.asset_ids as string[]));
     },
   },
-  { name: "undo", description: "Undo the last edit; returns what that changed back.", inputSchema: obj(), call: (h) => json(describeChanges(h.describe(), h.undo())) },
+  {
+    name: "undo",
+    description: "Undo the last edits, or redo them. Answers what that changed back.",
+    inputSchema: obj({ steps: { type: "integer", minimum: 1, maximum: 100, description: "How many edits; default 1" }, redo: { type: "boolean", description: "true: redo undone edits instead" } }),
+    call: (h, a) => {
+      const before = h.describe();
+      let after: unknown;
+      for (let i = 0; i < Number(a.steps ?? 1); i++) after = a.redo === true ? h.redo() : h.undo();
+      return json(describeChanges(before, after));
+    },
+  },
   { name: "redo", description: "Redo the last undone edit; returns what changed.", inputSchema: obj(), call: (h) => json(describeChanges(h.describe(), h.redo())) },
   {
     name: "seek",
@@ -714,9 +728,13 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "new_project",
-    description: "Save the project in the editor and start a new, empty one (1920x1080, 30 fps; set_project changes them). Work in one to leave the user's projects untouched. Answers a summary with its tracks' ids (the main track's among them); describe_project has the timeline.",
-    inputSchema: obj({ name: { type: "string", description: "Project name; default: the date and time" } }),
-    call: async (h, a) => json(projectSummary(await h.newProject(a.name === undefined ? undefined : String(a.name)))),
+    description: "Start a new, empty project and open it; the open one is saved first. Work in one to leave the user's projects untouched. width and height give the shape: 1920x1080 (default) for YouTube and TV, 1080x1920 for shorts, 1080x1080 or 1080x1350 for feeds. Answers its tracks' ids, the main track's among them.",
+    inputSchema: obj({ name: { type: "string", description: "Project name; default: the date and time" }, width: canvas.width, height: canvas.height, fps: canvas.fps, background: canvas.background }),
+    call: async (h, a) => {
+      const { name, ...set } = a;
+      const made = await h.newProject(name === undefined ? undefined : String(name));
+      return json(projectSummary(Object.keys(set).length ? await h.exec("set_project", set) : made));
+    },
   },
   {
     name: "save_project_copy",
@@ -732,7 +750,7 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "preview_frames",
-    description: "See several moments at once: one JPEG contact sheet of the frames at the given times, each stamped with its time. Without times it shows the middle of every shot on the main track (up to 24, spread evenly over the cut when there are more) and answers the times it chose: the whole edit in one look. Then preview_frame a moment that needs a closer look.",
+    description: "See several moments at once: one JPEG contact sheet of the frames at the given times, each stamped with its time. Without times it shows the middle of every shot on the main track (up to 24, spread evenly over the cut when there are more) and answers the times it chose: the whole edit in one look.",
     inputSchema: obj(
       {
         ...BEFORE_SCHEMA,
@@ -796,7 +814,7 @@ export const APP_TOOLS: AppTool[] = [
         to: { type: "number", minimum: 0, description: "With shots: only the shots before this source second" },
         columns: columns(4),
         tile_width: { type: "integer", minimum: 120, maximum: 1280, description: "Default 320 (240 with shots); 960 for a single frame or a still. Over 640 is for one or two frames: a screen recording's small type and controls need it" },
-        grid: { type: "boolean", description: "true: lines every tenth of the picture, numbered 0.1 to 0.9 along its top and left, to read a part's region off (frame_region, add_callout, set_crop take those fractions). For an asset's frames or a still; not with shots or file" },
+        grid: { type: "boolean", description: "true: lines every tenth of the picture, numbered 0.1 to 0.9 along its top and left, to read a part's region off (frame_region, add_callout and set_picture crop take those fractions). For an asset's frames or a still; not with shots or file" },
       },
       [],
     ),
@@ -852,7 +870,7 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "check_project",
-    description: "Check the edit against professional rules before exporting: titles, captions, flashes, gaps and sound, each finding naming the clip, the time and the tool that fixes it. Run it, fix, run it again. The rules: text outside the 90% title-safe area or under the vertical apps' buttons; text too small for a phone (its share of the frame's height named, under 4.5% of the short side, 5% on a tall frame or kind social_short) or too short to read; text in low contrast with the picture behind it: every title is measured on the rendered picture at a few moments of its life with its box, shadow and outline counted, and a low one is named with its WCAG ratio, the time, and a box or outline that measures better there (contrast.lowest lists every title's ratio); a title that fades unevenly (measured at the middle of each fade: part of it gone while the rest is still seen, as a see-through box over a bright subject does), with the box or outline that fades as one there; captions over 20 characters a second, more than two fonts, a title its subject hides (text_behind_subject on a shape the subject now fills; rendered), flashes over 3 a second (seizure risk), black gaps on the main track, black at the end where the music outlasts the picture, media files that can no longer be read, music that stops dead at the end (its last second measured, so a track that fades out in its own audio passes), a sound cut off before the end with no fade while it still sounds (a song or a bed trimmed mid-phrase, a line cut mid-word), a click, a hole or a sound cut off where one audio clip meets the next (each join measured on its own track as preview_audio's edges measure it, the first 24; click_at_join, sound_cut_at_join, the fix a crossfade), and by kind: an ad's end card and shots enlarged over 2x (source_upscaled), an epic edit's cuts on the beat (the Beat, Bar, Phrase and Drop markers, or the grid set_music_grid gave a song, where its clips play it; cuts counted where the viewer sees them, across tracks). ok is true when there are no errors; warnings and tips can remain beside it, and verdict says so in words. not_checked says what was not measured, and why. Every text rule sees the titles inside compound clips too (an end card built as one), where and as large as the compound clip draws them; such a finding names compound_clip_id. Each finding names the clip, the time and the tool that fixes it; the same finding on three clips or more (the same rule and fix) is given once, with count, every clip_id and every time (at), unless detail is full. Captions shown a few words at a time (runs of captions of up to three words, each within 0.3 s of the one before) are read as the line they make: its characters a second over the run, and each chunk up at least 0.25 s.",
+    description: "Check the edit against professional rules before exporting: titles, captions, flashes, gaps and sound, each finding naming the clip, the time and the tool that fixes it. Run it, fix, run it again. The rules: text outside the 90% title-safe area or under the vertical apps' buttons; text too small for a phone (its share of the frame's height named, under 4.5% of the short side, 5% on a tall frame or kind social_short) or too short to read; text in low contrast with the picture behind it: every title is measured on the rendered picture at a few moments of its life with its box, shadow and outline counted, and a low one is named with its WCAG ratio, the time, and a box or outline that measures better there (contrast.lowest lists every title's ratio); a title that fades unevenly (measured at the middle of each fade: part of it gone while the rest is still seen, as a see-through box over a bright subject does), with the box or outline that fades as one there; captions over 20 characters a second, more than two fonts, a title its subject hides (text_behind_subject on a shape the subject now fills; rendered), flashes over 3 a second (seizure risk), black gaps on the main track, black at the end where the music outlasts the picture, media files that can no longer be read, music that stops dead at the end (its last second measured, so a track that fades out in its own audio passes), a sound cut off before the end with no fade while it still sounds (a song or a bed trimmed mid-phrase, a line cut mid-word), a click, a hole or a sound cut off where one audio clip meets the next (each join measured on its own track as preview_audio's edges measure it, the first 24; click_at_join, sound_cut_at_join, the fix a crossfade), and by kind: an ad's end card and shots enlarged over 2x (source_upscaled), an epic edit's cuts on the beat (the Beat, Bar, Phrase and Drop markers, or the grid analyze_music correct gave a song, where its clips play it; cuts counted where the viewer sees them, across tracks). ok is true when there are no errors; warnings and tips can remain beside it, and verdict says so in words. not_checked says what was not measured, and why. Every text rule sees the titles inside compound clips too (an end card built as one), where and as large as the compound clip draws them; such a finding names compound_clip_id. Each finding names the clip, the time and the tool that fixes it; the same finding on three clips or more (the same rule and fix) is given once, with count, every clip_id and every time (at), unless detail is full. Captions shown a few words at a time (runs of captions of up to three words, each within 0.3 s of the one before) are read as the line they make: its characters a second over the run, and each chunk up at least 0.25 s.",
     inputSchema: obj({
       kind: { type: "string", enum: ["ad", "epic_edit", "social_short", "documentary", "any"], description: "What is being made. Ad checks the end card and flags foreground shots enlarged over 2x on the canvas. Default any (a documentary is judged as any)" },
       detail: { type: "string", enum: ["summary", "full"], description: "summary (default): alike findings given once with every clip; full: every finding on its own" },
@@ -866,7 +884,7 @@ export const APP_TOOLS: AppTool[] = [
   {
     name: "export_video",
     description:
-      "Export the open project to a video file in the user's Videos folder (in a folder named after the app), or in folder, with no dialog; an existing file is never replaced: the new one takes a numbered name (Trip (2).mp4) and the answer's note says so, unless replace is true with folder: then a file of the same name in that folder is replaced (to supersede your own earlier export) and the note says so. Returns the file's path when done. loudness brings the mix to an integrated LUFS with its true peak held under -1 dBTP: -14 for YouTube, TikTok and Spotify, -23 for EBU R128 broadcast, -24 for ATSC A/85 US TV (held under -2 dBTP); the answer's loudness says what the mix reached. Each exported file answers the loudness its mix reached (loudness, info), as export_video does, and titles: a title behind its subject that the subject hides in that shape. Exports that take over about four minutes answer state running: follow them with export_status. format mp3, m4a or wav exports the sound alone. preview_media with file: the answer's path shows the exported file's own frames. captions decides what becomes of the captions (add_captions): burn (default) draws them into the picture, srt writes them as a .srt file beside the video (answered as captions_file) and leaves the picture clean, both does both, none leaves them out.",
+      "Export the open project to a video file in the user's Videos folder (in a folder named after the app), or in folder, with no dialog; an existing file is never replaced: the new one takes a numbered name (Trip (2).mp4) and the answer's note says so, unless replace is true with folder: then a file of the same name in that folder is replaced (to supersede your own earlier export) and the note says so. Returns the file's path when done. loudness brings the mix to an integrated LUFS with its true peak held under -1 dBTP: -14 for YouTube, TikTok and Spotify, -23 for EBU R128 broadcast, -24 for ATSC A/85 US TV (held under -2 dBTP); the answer's loudness says what the mix reached. Each exported file answers the loudness its mix reached (loudness, info), as export_video does, and titles: a title behind its subject that the subject hides in that shape. Exports that take over about four minutes answer a job: follow it with job_status. format mp3, m4a or wav exports the sound alone. preview_media with file: the answer's path shows the exported file's own frames. captions decides what becomes of the captions: burn (default) draws them into the picture, srt writes them as a .srt file beside the video (answered as captions_file) and leaves the picture clean, both does both, none leaves them out.",
     inputSchema: obj({
       name: { type: "string", description: "File name without extension; default the project's name" },
       format: { type: "string", enum: ["mp4", "mov", "webm", "mkv", "gif", "mp3", "m4a", "wav"], description: "Default mp4 (H.264 + AAC); mp3, m4a and wav are sound only" },
@@ -888,7 +906,7 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "export_frame",
-    description: "Export one frame of the timeline as a picture file: a video's cover or thumbnail, a still for a post. It is written where export_video writes (the user's Videos folder, in a folder named after the app, or folder), never replacing a file unless replace is true with folder, and answers its path, size in pixels and bytes. Design the frame like any other: put a title, a sticker or a brighter grade on the moment that sells the video, look at it with preview_frame, then export it (the title can sit on a frame of its own after the end, cut off again afterwards, or stay if it belongs in the video). format jpg for uploads (YouTube takes a 16:9 thumbnail of 1280x720 or more, under 2 MB), png to keep every pixel. preview_media with file: the answer's path shows the saved picture.",
+    description: "Export one frame of the timeline as a picture file: a video's cover or thumbnail, a still for a post. It is written where export_video writes (the user's Videos folder, in a folder named after the app, or folder), never replacing a file unless replace is true with folder, and answers its path, size in pixels and bytes. Design the frame like any other: put a title, a sticker or a brighter grade on the moment that sells the video, look at it with preview_frames at, then export it (the title can sit on a frame of its own after the end, cut off again afterwards, or stay if it belongs in the video). format jpg for uploads (YouTube takes a 16:9 thumbnail of 1280x720 or more, under 2 MB), png to keep every pixel. preview_media with file: the answer's path shows the saved picture.",
     inputSchema: obj(
       {
         at: { type: "number", minimum: 0, description: "Timeline seconds of the frame" },
@@ -902,7 +920,7 @@ export const APP_TOOLS: AppTool[] = [
     ),
     call: async (h, a) => {
       if (a.replace === true && a.folder === undefined) throw new Error(REPLACE_NEEDS_FOLDER);
-      if (!h.exportFrame || h.canExport?.() === false) throw new Error(a.folder !== undefined ? FOLDER_DESKTOP_ONLY : "Agents can export from the desktop app only; preview_frame returns the picture itself.");
+      if (!h.exportFrame || h.canExport?.() === false) throw new Error(a.folder !== undefined ? FOLDER_DESKTOP_ONLY : "Agents can export from the desktop app only; preview_frames with at returns the picture itself.");
       return appJson(await h.exportFrame(given({ at: Number(a.at), name: a.name, format: a.format, resolution: a.resolution, folder: a.folder, replace: a.replace }) as { at: number }));
     },
   },
@@ -932,9 +950,14 @@ const sensitivity = { type: "number", minimum: 0, maximum: 1, description: "0..1
 APP_TOOLS.push(
   {
     name: "remove_silences",
-    description: "Find the pauses in a clip's speech and cut them out, closing the gaps (one undo step). Returns the silent source ranges and seconds saved.",
-    inputSchema: obj({ clip_id: clipId, sensitivity, min_silence: { type: "number", minimum: 0, description: "Shortest pause to cut, seconds (default 0.4)" }, padding: { type: "number", minimum: 0, description: "Kept around speech, seconds (default 0.1)" } }, ["clip_id"]),
-    call: async (h, a) => appJson(await h.ai("removeSilences", String(a.clip_id), given({ sensitivity: a.sensitivity, minSilence: a.min_silence, padding: a.padding }))),
+    description: "Cut the silent pauses from a talking clip, closing the gaps; fillers true cuts its um, hmm and ah too. One undo step. Answers the source ranges cut and the seconds saved. Whisper does not write down \"uh\", so those stay. Then punch_in_cuts hides the jump cuts left behind.",
+    inputSchema: obj({ clip_id: clipId, fillers: { type: "boolean", description: "Also hear the clip and cut its filler words, in the same edit (default false)" }, sensitivity, min_silence: { type: "number", minimum: 0, description: "Shortest pause to cut, seconds (default 0.4)" }, padding: { type: "number", minimum: 0, description: "Kept around speech, seconds (default 0.1)" } }, ["clip_id"]),
+    call: async (h, a) => {
+      const before = h.describe();
+      const r = (await h.ai("removeSilences", String(a.clip_id), given({ sensitivity: a.sensitivity, minSilence: a.min_silence, padding: a.padding, fillers: a.fillers }))) as object;
+      // The pieces it left are new clips, with ids the next call needs.
+      return json({ ...(appAnswer(r) as object), ...(describeChanges(before, h.describe()) as object) });
+    },
   },
   {
     name: "auto_captions",
@@ -945,7 +968,7 @@ APP_TOOLS.push(
       start: { type: "number", minimum: 0, description: "Start of the timeline stretch in seconds (default 0)" },
       end: { type: "number", minimum: 0, description: "End of the timeline stretch in seconds (default timeline end)" },
       style: TEXT_STYLE_SCHEMA,
-      y: { type: "number", description: "Vertical offset from canvas center, as add_captions takes it" },
+      y: { type: "number", description: "Vertical offset from canvas center, a fraction of its height" },
       look: { type: "string", enum: Object.keys(CAPTION_LOOKS), description: "Caption look, as set_caption_look takes it; style and y override it" },
       language: { type: "string", description: "Speech language (default en, English); choose a multilingual model for other languages" },
       model: { type: "string", enum: ["onnx-community/whisper-tiny.en_timestamped", "onnx-community/whisper-base.en_timestamped", "onnx-community/whisper-small.en_timestamped", "onnx-community/whisper-base_timestamped", "onnx-community/whisper-small_timestamped"], description: "Whisper model offered by the Captions panel; default balanced English (base.en). Accurate English (small.en) is available for consequential word errors; review names and technical vocabulary" },
@@ -1008,7 +1031,7 @@ APP_TOOLS.push(
     description:
       "Measure the mix the way export renders it (48 kHz stereo, every clip's effects, tails and fades) and check it against a delivery spec before exporting. Answers integrated_lufs (BS.1770), loudness_range_lu (EBU Tech 3342 LRA) with range (the LRA against what kind usually spans: film 5-15 LU, ad 3-8, social 3-10, podcast 3-8; a very flat or wide mix gets a note), short_term_max_lufs (loudest 3 s), momentary_max_lufs (loudest 400 ms), true_peak_dbtp (4x oversampled) and sample_peak_dbfs, then pass and the problems against spec: online (-14 LUFS ±1, at most -1 dBTP: YouTube, Spotify, TikTok), ebu_r128 (-23 LUFS ±0.5, at most -1 dBTP: European broadcast) or atsc_a85 (-24 LKFS ±2, at most -2 dBTP: US TV); all three when spec is left out. loudness measures what export_video with that loudness delivers (the mix raised or lowered, its true peak held by the limiter), so a failing mix can be checked as exported: {spec: \"ebu_r128\", loudness: -23}. by_track measures each audio track alone as mixed (integrated, loudest three seconds, LRA) and, with a Voiceover track and music, the voice over the music in three named windows that differ by design: program (the whole stretch, music between lines included), speech (while the voice speaks, its lines together) and per_line (each line alone: lowest, median, highest, and where the lowest is). start and end (timeline seconds) measure part of it. It takes about a quarter of the mix's length to run (a 60 s mix, some 15 s), twice that with loudness.",
     inputSchema: obj({
-      by_track: { type: "boolean", description: "Each audio track measured alone as mixed (before master normalization), with its role (describe_project names each track's; update_track sets one), and the voice's margin over the music (the dialog and music tracks, by role) by window: program, speech and per_line" },
+      by_track: { type: "boolean", description: "Each audio track measured alone as mixed (before master normalization), with its role (describe_project names each track's; edit_track update sets one), and the voice's margin over the music (the dialog and music tracks, by role) by window: program, speech and per_line" },
       per_second: { type: "boolean", description: "With by_track, each track's three-second loudness every second too (long; default false: summaries only)" },
       kind: { type: "string", enum: PROGRAM_KINDS, description: "What the mix is for, to judge its loudness range: film (documentary, brand film), ad, social, podcast, explainer (one voice leading over a ducked bed: a tutorial, a narrated demo or product explainer) or any (default)" },
       spec: { type: "string", enum: SPEC_IDS, description: "Delivery spec to check; default all three" },
@@ -1021,7 +1044,7 @@ APP_TOOLS.push(
   {
     name: "duck_under_speech",
     description:
-      `Lower music wherever the other clips with sound under it (inside compound clips too) have speech, as editable volume keyframes: one clip (clip_id), or every clip of a music track as one bed (track_id: a song cut into pieces is ducked in one call, a line across a cut dipping on both sides). A voice's balance over music depends on the window it is measured in, and the answer names it: speech (while the voice speaks, every line from its first word to its last, together) and line (each line alone); measure_loudness by_track also gives program (the whole stretch, music between lines included, which reads lower). voice_above_music_lu aims the voice that many LU over the music in the speech window; min_line_lu holds every line to at least that many LU over the music, each line's dip as deep as it needs (with voice_above_music_lu, or depth, as the usual dip); max_line_lu holds every line to at most that many, a line over a quiet passage dipping less (never raised over its volume), so a quiet intro or a last hit is not emptied: by default ${LINE_CEILING_LU} LU (or 3 over voice_above_music_lu or min_line_lu, when higher) whenever any of the three is given, and never under voice_above_music_lu (lines each under it cannot sit over it together); a line held under the ceiling moves the others so the lines together stay on voice_above_music_lu. All are measured again on the rendered stems; met is false for any measured line outside the requested bounds, including an infeasible ceiling when the bed is already too quiet at zero dip; balance answers the speech window's numbers, target and met, and per_line the lines' lowest, median and highest margins, the minimum and ceiling held to, and each line with its own dip. When the speech-window voice is under -23 LUFS or the dip exceeds 20 dB, a note names the quiet dialog clips and suggests normalize_loudness target -16 before ducking. Plain depth lowers by that many dB without measuring. Between lines: a pause shorter than min_gap (default ${DUCK_MIN_GAP} s) stays down so the music does not pump, and so does the music before a first line or after a last one that close to its start or end (no blip); a longer pause comes back up over release (default ${DUCK_RELEASE} s) and dips again 0.1 s before the next line. open_at brings the music up on chosen moments whatever their pause: timeline seconds, or marker labels ("Drop": every marker so labeled, as analyze_music and set_music_grid mark a song's drops), so a drop between lines plays at the music's level; a moment inside a line stays down under the voice. The answer lists the pauses held down (held, seconds), each open_at moment with where the music is up around it (up) or the line it falls in (inside_line), and notes a drop marker the music stays down through. Volume keys made by hand (added or changed since the last duck: a lift on a drop, a hold before a hit) are kept wherever no line speaks, in place of the duck's own in that pause, the duck's level held at the lines either side; one under a line is replaced, and hand_keys lists both. The music keeps how it was ducked: a voice line that changes later (retake_voiceover) dips it again the same way, and an edit that moves a line under it, or moves the music and its dips (cut_music, move_clip), says so.`,
+      `Lower music wherever the other clips with sound under it (inside compound clips too) have speech, as editable volume keyframes: one clip (clip_id), or every clip of a music track as one bed (track_id: a song cut into pieces is ducked in one call, a line across a cut dipping on both sides). A voice's balance over music depends on the window it is measured in, and the answer names it: speech (while the voice speaks, every line from its first word to its last, together) and line (each line alone); measure_loudness by_track also gives program (the whole stretch, music between lines included, which reads lower). voice_above_music_lu aims the voice that many LU over the music in the speech window; min_line_lu holds every line to at least that many LU over the music, each line's dip as deep as it needs (with voice_above_music_lu, or depth, as the usual dip); max_line_lu holds every line to at most that many, a line over a quiet passage dipping less (never raised over its volume), so a quiet intro or a last hit is not emptied: by default ${LINE_CEILING_LU} LU (or 3 over voice_above_music_lu or min_line_lu, when higher) whenever any of the three is given, and never under voice_above_music_lu (lines each under it cannot sit over it together); a line held under the ceiling moves the others so the lines together stay on voice_above_music_lu. All are measured again on the rendered stems; met is false for any measured line outside the requested bounds, including an infeasible ceiling when the bed is already too quiet at zero dip; balance answers the speech window's numbers, target and met, and per_line the lines' lowest, median and highest margins, the minimum and ceiling held to, and each line with its own dip. When the speech-window voice is under -23 LUFS or the dip exceeds 20 dB, a note names the quiet dialog clips and suggests normalize_loudness target -16 before ducking. Plain depth lowers by that many dB without measuring. Between lines: a pause shorter than min_gap (default ${DUCK_MIN_GAP} s) stays down so the music does not pump, and so does the music before a first line or after a last one that close to its start or end (no blip); a longer pause comes back up over release (default ${DUCK_RELEASE} s) and dips again 0.1 s before the next line. open_at brings the music up on chosen moments whatever their pause: timeline seconds, or marker labels ("Drop": every marker so labeled, as analyze_music marks a song's drops), so a drop between lines plays at the music's level; a moment inside a line stays down under the voice. The answer lists the pauses held down (held, seconds), each open_at moment with where the music is up around it (up) or the line it falls in (inside_line), and notes a drop marker the music stays down through. Volume keys made by hand (added or changed since the last duck: a lift on a drop, a hold before a hit) are kept wherever no line speaks, in place of the duck's own in that pause, the duck's level held at the lines either side; one under a line is replaced, and hand_keys lists both. The music keeps how it was ducked: a voice line that changes later (retake_voiceover) dips it again the same way, and an edit that moves a line under it, or moves the music and its dips (cut_music, move_clip), says so.`,
     inputSchema: obj({
       clip_id: { type: "string", description: "The music clip (or give track_id)" },
       track_id: { type: "string", description: "A music track: every clip with sound on it ducked as one bed, instead of clip_id" },
@@ -1047,7 +1070,7 @@ APP_TOOLS.push(
   {
     name: "sync_audio",
     description:
-      "Line up a separately recorded sound (a lav, a recorder) with the camera clip of the same take by matching their waveforms on this computer (CapCut's Sync video and audio, Resolve's Auto Sync Audio), then move the audio clip into sync, exact to the sample (one undo step; sound before 0 is trimmed off its head). Answers the offset (audio source seconds minus video source seconds) and a confidence; refuses when the sounds do not clearly match. sync_to_clip places it by a known offset instead. A second camera syncs the same way, for switch_angles: clip_id its video clip (on a track above the main one, never on the main track) and video_clip_id the camera it lines up with.",
+      "Line up a separately recorded sound (a lav, a recorder) with the camera clip of the same take by matching their waveforms on this computer (CapCut's Sync video and audio, Resolve's Auto Sync Audio), then move the audio clip into sync, exact to the sample (one undo step; sound before 0 is trimmed off its head). Answers the offset (audio source seconds minus video source seconds) and a confidence; refuses when the sounds do not clearly match. A second camera syncs the same way, for switch_angles: clip_id its video clip (on a track above the main one, never on the main track) and video_clip_id the camera it lines up with.",
     inputSchema: obj(
       {
         clip_id: { type: "string", description: "The audio clip to move; or a second camera's video clip, with video_clip_id" },
@@ -1150,12 +1173,16 @@ APP_TOOLS.push(
       },
       ["clip_id"],
     ),
-    call: async (h, a) => appJson(await h.ai("reframeClip", String(a.clip_id), given({ ratio: a.ratio, box: a.box }))),
+    call: async (h, a) => {
+      const r = (await h.ai("reframeClip", String(a.clip_id), given({ ratio: a.ratio, box: a.box }))) as { frames: number; lost: number };
+      const note = r.lost > r.frames / 4 ? `The subject was lost on ${r.lost} of ${r.frames} frames, where the framing holds still. Look with preview_frames; if it matters, give box around the subject on the clip's first frame, or split the clip where its shots change and reframe each.` : undefined;
+      return appJson(given({ ...r, note }));
+    },
   },
   // ---- music: an original score (lib/music) ----
   {
     name: "generate_music",
-    description: `Compose and render an original, royalty-free score on this computer (no samples, nothing downloaded; about 10-15 s for a minute of music), imported as a WAV and placed on an audio track. The same arguments and seed give the same music. Styles: ${STYLE_IDS.map((id) => `${id} (${STYLES[id].label}: ${STYLES[id].blurb}; ${STYLES[id].bpm} BPM)`).join("; ")}. Give a length, or sections to fit the edit: [{name: "intro", bars: 4}, {name: "build", bars: 4}, {name: "drop", at: 8}, {name: "breakdown", bars: 4}, {name: "drop"}, {name: "outro", end_at: 56}]; names set what plays (intro, verse, build, drop/chorus/climax, breakdown/bridge, outro); times (at, end_at, seconds, length) land on bar lines by nudging the tempo (at most max_nudge), and fit says how close each came. Mastered to loudness (-14 LUFS) with the true peak under -1 dBTP. ending ring lets the final chord ring out over the last section (an outro: the final hit lands on its first beat, the end card's moment); stop ends on a short hit. stems also imports drums, bass, harmony and lead (they add up to the mix); place stems puts those on four grouped tracks instead of the mix. Answers the cue sheet in timeline seconds: bpm, key, chords, the beat and bar lengths with counts of each (detail full lists every bar and beat), the sections, the drops, final_hit, breaths (silences before drops), cut_points (drop, section, phrase, bar), fit, measured loudness and spectrum, the new asset and clip ids. markers adds analyze_music's markers. plan_music answers the same cue sheet without rendering: plan first, then generate with the seed it names. Placing and marking is one undo step (the files stay in the media); it cannot go in batch.`,
+    description: `Compose and render an original, royalty-free score on this computer (no samples, nothing downloaded; about 10-15 s for a minute of music), imported as a WAV and placed on an audio track. The same arguments and seed give the same music. Styles: ${STYLE_IDS.map((id) => `${id} (${STYLES[id].label}: ${STYLES[id].blurb}; ${STYLES[id].bpm} BPM)`).join("; ")}. Give a length, or sections to fit the edit: [{name: "intro", bars: 4}, {name: "build", bars: 4}, {name: "drop", at: 8}, {name: "breakdown", bars: 4}, {name: "drop"}, {name: "outro", end_at: 56}]; names set what plays (intro, verse, build, drop/chorus/climax, breakdown/bridge, outro); times (at, end_at, seconds, length) land on bar lines by nudging the tempo (at most max_nudge), and fit says how close each came. Mastered to loudness (-14 LUFS) with the true peak under -1 dBTP. ending ring lets the final chord ring out over the last section (an outro: the final hit lands on its first beat, the end card's moment); stop ends on a short hit. stems also imports drums, bass, harmony and lead (they add up to the mix); place stems puts those on four grouped tracks instead of the mix. Answers the cue sheet in timeline seconds: bpm, key, chords, the beat and bar lengths with counts of each (detail full lists every bar and beat), the sections, the drops, final_hit, breaths (silences before drops), cut_points (drop, section, phrase, bar), fit, measured loudness and spectrum, the new asset and clip ids. markers adds analyze_music's markers. plan_only answers the same cue sheet without rendering: plan first, then generate with the seed it names. Placing and marking is one undo step (the files stay in the media); it cannot go in batch.`,
     inputSchema: musicSchema(true),
     call: async (h, a) => {
       const { detail, ...rest } = a;
@@ -1175,7 +1202,7 @@ APP_TOOLS.push(
   {
     name: "analyze_music",
     description:
-      "Read a music clip's structure on this computer, as Final Cut's beat grid shows it (song parts, bars, beats), to cut to. It answers bpm; grid, the beats as an even grid (first_beat, beat_seconds, bar_seconds, and off_grid: the beats more than 25 ms off it); downbeats (each bar's first beat, 4 beats a bar, from where the accents fall); phrases (every 4 bars); sections, each {start, end, label, energy} with label intro, verse, build, drop, breakdown or outro and energy 0..1 (1 the loudest part); drops (every qualifying rise after a dip) and drop (the biggest the clip plays, or null); counts of beats, bars, phrases and hits. detail full also lists every beat (beats), each beat's energy 0..1 (beat_energy) and hits (strong onsets on or off the beat: drum hits, stabs), about 2-3 KB a minute of music. Sections may be as short as two bars and their bounds follow bars or phrases. The whole music file is read (once; the reading is kept for every clip of it) and placed through the clip's in-point, speed and position, so a trimmed clip keeps the file's bar phase and drops; source says what was read. All times are TIMELINE seconds, inside the clip. confidence (0..1) says how sure the tempo, the bar lines and the sections are, with a note naming the hint to give when one is low. When the music's structure is known (a cue sheet, the composer's notes), give it in the file's own seconds: bpm, first_downbeat (a bar's first beat) and cues (each part's start and label) replace what would be detected. markers also drops markers: beats (label Beat), bars (Bar), phrases (Phrase), sections (each by name), drop (a Drop marker for every drop), one undo step; they follow the clip through moves, trims, splits and speed changes (a second the clip no longer plays loses its marker), and a second reading replaces the clip's own markers of those kinds instead of adding to them; cut_to_beats then cuts on them (grid bars or phrases), add_beat_hits hits them (marker_label Bar or Drop) and fit_music moves the drop. bpm is the tempo as the clip plays it (file_bpm, the file's own, when it is sped up). When the reading is wrong for good (bars between the kicks, a drop missed), set_music_grid keeps the right grid with the file, and every later reading uses it. Example: {\"clip_id\": \"c_3\", \"markers\": [\"bars\", \"drop\"]}.",
+      "Read a music clip's structure on this computer, as Final Cut's beat grid shows it (song parts, bars, beats), to cut to. It answers bpm; grid, the beats as an even grid (first_beat, beat_seconds, bar_seconds, and off_grid: the beats more than 25 ms off it); downbeats (each bar's first beat, 4 beats a bar, from where the accents fall); phrases (every 4 bars); sections, each {start, end, label, energy} with label intro, verse, build, drop, breakdown or outro and energy 0..1 (1 the loudest part); drops (every qualifying rise after a dip) and drop (the biggest the clip plays, or null); counts of beats, bars, phrases and hits. detail full also lists every beat (beats), each beat's energy 0..1 (beat_energy) and hits (strong onsets on or off the beat: drum hits, stabs), about 2-3 KB a minute of music. Sections may be as short as two bars and their bounds follow bars or phrases. The whole music file is read (once; the reading is kept for every clip of it) and placed through the clip's in-point, speed and position, so a trimmed clip keeps the file's bar phase and drops; source says what was read. All times are TIMELINE seconds, inside the clip. confidence (0..1) says how sure the tempo, the bar lines and the sections are, with a note naming the hint to give when one is low. When the music's structure is known (a cue sheet, the composer's notes), give it in the file's own seconds: bpm, first_downbeat (a bar's first beat) and cues (each part's start and label) replace what would be detected. markers also drops markers: beats (label Beat), bars (Bar), phrases (Phrase), sections (each by name), drop (a Drop marker for every drop), one undo step; they follow the clip through moves, trims, splits and speed changes (a second the clip no longer plays loses its marker), and a second reading replaces the clip's own markers of those kinds instead of adding to them; cut_to_beats then cuts on them (grid bars or phrases), add_beat_hits hits them (marker_label Bar or Drop) and fit_music moves the drop. bpm is the tempo as the clip plays it (file_bpm, the file's own, when it is sped up). When the reading is wrong for good (bars between the kicks, a drop missed), correct keeps the right grid with the file, and every later reading uses it. Example: {\"clip_id\": \"c_3\", \"markers\": [\"bars\", \"drop\"]}.",
     inputSchema: obj(
       {
         clip_id: { type: "string", description: "The music clip (audio, or a video with sound)" },
@@ -1199,7 +1226,7 @@ APP_TOOLS.push(
   {
     name: "remove_background",
     description:
-      "Remove the background of a video clip of a person or object (CapCut's Remove BG): a segmentation model on this machine makes a matte for every frame (seconds to minutes; the first run downloads the model), then the subject plays over whatever is on the tracks below. One undoable edit; set_background_removal turns it off and on again instantly.",
+      "Remove the background of a video clip of a person or object (CapCut's Remove BG): a segmentation model on this machine makes a matte for every frame (seconds to minutes; the first run downloads the model), then the subject plays over whatever is on the tracks below. One undoable edit; enabled turns it off and on again instantly.",
     inputSchema: obj({ clip_id: { type: "string", description: "Video clip id" } }, ["clip_id"]),
     call: async (h, a) => appJson(await h.ai("removeBackground", String(a.clip_id), {})),
   },
@@ -1340,8 +1367,17 @@ APP_TOOLS.push(
   {
     name: "export_versions",
     description:
-      "Export the deliverables of an ad in one call, each a separate file in the user's Videos folder (in a folder named after the app), or in folder (on the web, a save dialog per file), never replacing a file (a numbered name instead, with a note) unless replace is true with folder, the project left exactly as it is. A version is a ratio (16:9, 9:16, 1:1, 4:5, or original), optionally a duration in seconds (a cut-down: the opening and the end card are kept, the middle cut out, the music fading at the new end) and textless (titles and captions off: the master that other languages are cut from). Footage that fills the frame keeps filling it (fit fill), or fits over a blurred copy of itself (blur) or over the background (fit), and so does a shot fitted with bands (one spanning the frame edge to edge one way and covering its middle: a widescreen recording in a 9:16 master, pushed in with frame_region fit), which keeps its pixels against the short side and grows where that would not cover the new frame; where fill crops it (a 16:9 shot on 9:16 keeps a third of its width), the crop keeps what the editor chose: what the callouts over the shot point at (rings, a spotlight's hole, add_callout or anything pinned with an anchor), else the region the master frames (frame_region, a zoom past 1.1x: centered on it), else the shot's subject (what stands out in its pictures, looked at every half second), following it as it moves, inside what the master showed (a version wider than the master, 16:9 from 9:16, holds all of it, centered on it), keyed pushes and pans kept (pushes relax or hold eases them; reframe center keeps the old centered crop; focus [{clip_id, x, y}] puts a point of a clip's picture at the frame's center instead, and several with at make a path: each point centered at its time, held, panned to the next over 0.4 s); rings and spotlights over footage (and anything pinned with an anchor) stay on what they point at, moved and sized with the picture under them, a spotlight's hole with them, and a ring around a title stays around it; titles, logos and badges keep their size against the frame's short side and are moved inside its title-safe area (on 9:16 clear of the apps' buttons and captions); a long title wraps to the new frame's safe width, or shrinks to it; nearby titles stacked under it retain their order and gap, moving apart when it wraps, and text_overlaps reports crossed words and text covering a callout target. Try a suggested override in that version alone, then recheck. The upscaling list flags foreground footage enlarged over 2x at the requested output size. Both lists give at in version seconds and master_at for check_times; an effect's pixel sizes (a blur's radius, a pixelate's blocks) and a position wiggle keep their size against the picture they are on. A compound clip that draws only part of the frame (a title card built as a compound: a box, a headline, a subhead) refits as one picture, its parts keeping their layout; when its smallest type would fall under the readable size the whole card grows to meet it, and a card that then does not fit is restacked, its rows in order with their spacing, type held at the readable size, a panel behind them keeping its margins, nothing overlapping. A shape that spans the frame (a gradient scrim, a band) keeps its share of the new frame, as footage does. On a tall version (9:16, 4:5) of a wide film, what stood side by side is stacked in the safe column: a picture (a floating window, a split screen's half, cut again wider) above the title or picture beside it, each as wide as the column, what sat on one (a label, a glow) moving with it; a split screen whose halves filled the frame edge to edge fills the new frame instead (stacked full width on a tall version, side by side full height on a square), its labels inside the safe area. Text never ends under the frame's readable size, and on 4:5 overlays keep clear of the apps' buttons as on 9:16; every title is kept inside the area check_project judges it by, measured as it measures it, with room for the outline it may suggest. overrides [{clip_id, x, y, scale, hidden}] place a clip by hand in a version after all that (a lower third raised, a headline larger, a logo hidden), kept in a saved version project; keyed motion moves with it, and the rings, spotlights and pinned clips pointing into a picture moved so move with it. Every answer's options says what became of focus, pushes and overrides where that was not plainly what was asked (a focus on a clip the version does not crop, and why; a point held back by the picture's edge; pushes that found no keyed zoom; what moved with an override), and coverage names footage covering much less of a version's frame than of the master's (a picture floating in black), with what enlarges it. captions: burn (the default on tall versions, even from a hidden caption track: they sit in the column above the apps' captions, sized by the short side), none, or as_project (the default on the rest). A tall short's captions on a 16:9 or 1:1 version move to that frame's caption place (centered near the bottom, all at one height), and on 16:9 come down to a landscape caption's size (the typical caption at most size 72, 6.7% of the height; one made larger, a countdown, stays as much larger), never under the readable size; overlays keep above them, and a picture-in-picture that would cross them where the master kept it clear is moved above them (caption_overlaps says so in done), unless overrides place it. Ask with versions, or with ratios and durations (every ratio at every duration) plus textless for one textless master. check: true answers one contact sheet of every version (three moments each) and exports nothing: look at it first; an orange outline marks a subject a version's framing still cuts, and subjects lists each (with the focus that keeps it), and one the master's own push-in crops in a wider version (with pushes relax or hold, which show it); explicit focus owns the subject choice, so subjects omits saliency candidates excluded by that focus; a title behind its subject (text_behind_subject) that the subject hides in a shape is outlined too and listed in titles, with the master's share to compare; a picture or graphic drawn across the burned captions in a shape (a picture-in-picture under them, measured by its mask) is outlined and listed in caption_overlaps, with the override that puts it above them; a ring, spotlight or pinned clip that runs off the frame or sits over other content than in the master is outlined and listed in callouts, with what keeps it (each exported version and saved project lists them too). save_projects: true saves each version as a project of its own instead (named as its file, sharing the media): open_project one to fine-tune it, then export_video. Exports that take over about four minutes answer state running: follow them with export_status. Example: {ratios: ['16:9', '9:16', '1:1'], durations: [15, 6], textless: true, loudness: -14}.",
+      "Export the deliverables of an ad in one call, each a separate file in the user's Videos folder (in a folder named after the app), or in folder (on the web, a save dialog per file), never replacing a file (a numbered name instead, with a note) unless replace is true with folder, the project left exactly as it is. A version is a ratio (16:9, 9:16, 1:1, 4:5, or original), optionally a duration in seconds (a cut-down: the opening and the end card are kept, the middle cut out, the music fading at the new end) and textless (titles and captions off: the master that other languages are cut from). Footage that fills the frame keeps filling it (fit fill), or fits over a blurred copy of itself (blur) or over the background (fit), and so does a shot fitted with bands (one spanning the frame edge to edge one way and covering its middle: a widescreen recording in a 9:16 master, pushed in with frame_region fit), which keeps its pixels against the short side and grows where that would not cover the new frame; where fill crops it (a 16:9 shot on 9:16 keeps a third of its width), the crop keeps what the editor chose: what the callouts over the shot point at (rings, a spotlight's hole, add_callout or anything pinned with an anchor), else the region the master frames (frame_region, a zoom past 1.1x: centered on it), else the shot's subject (what stands out in its pictures, looked at every half second), following it as it moves, inside what the master showed (a version wider than the master, 16:9 from 9:16, holds all of it, centered on it), keyed pushes and pans kept (pushes relax or hold eases them; reframe center keeps the old centered crop; focus [{clip_id, x, y}] puts a point of a clip's picture at the frame's center instead, and several with at make a path: each point centered at its time, held, panned to the next over 0.4 s); rings and spotlights over footage (and anything pinned with an anchor) stay on what they point at, moved and sized with the picture under them, a spotlight's hole with them, and a ring around a title stays around it; titles, logos and badges keep their size against the frame's short side and are moved inside its title-safe area (on 9:16 clear of the apps' buttons and captions); a long title wraps to the new frame's safe width, or shrinks to it; nearby titles stacked under it retain their order and gap, moving apart when it wraps, and text_overlaps reports crossed words and text covering a callout target. Try a suggested override in that version alone, then recheck. The upscaling list flags foreground footage enlarged over 2x at the requested output size. Both lists give at in version seconds and master_at for check_times; an effect's pixel sizes (a blur's radius, a pixelate's blocks) and a position wiggle keep their size against the picture they are on. A compound clip that draws only part of the frame (a title card built as a compound: a box, a headline, a subhead) refits as one picture, its parts keeping their layout; when its smallest type would fall under the readable size the whole card grows to meet it, and a card that then does not fit is restacked, its rows in order with their spacing, type held at the readable size, a panel behind them keeping its margins, nothing overlapping. A shape that spans the frame (a gradient scrim, a band) keeps its share of the new frame, as footage does. On a tall version (9:16, 4:5) of a wide film, what stood side by side is stacked in the safe column: a picture (a floating window, a split screen's half, cut again wider) above the title or picture beside it, each as wide as the column, what sat on one (a label, a glow) moving with it; a split screen whose halves filled the frame edge to edge fills the new frame instead (stacked full width on a tall version, side by side full height on a square), its labels inside the safe area. Text never ends under the frame's readable size, and on 4:5 overlays keep clear of the apps' buttons as on 9:16; every title is kept inside the area check_project judges it by, measured as it measures it, with room for the outline it may suggest. overrides [{clip_id, x, y, scale, hidden}] place a clip by hand in a version after all that (a lower third raised, a headline larger, a logo hidden), kept in a saved version project; keyed motion moves with it, and the rings, spotlights and pinned clips pointing into a picture moved so move with it. Every answer's options says what became of focus, pushes and overrides where that was not plainly what was asked (a focus on a clip the version does not crop, and why; a point held back by the picture's edge; pushes that found no keyed zoom; what moved with an override), and coverage names footage covering much less of a version's frame than of the master's (a picture floating in black), with what enlarges it. captions: burn (the default on tall versions, even from a hidden caption track: they sit in the column above the apps' captions, sized by the short side), none, or as_project (the default on the rest). A tall short's captions on a 16:9 or 1:1 version move to that frame's caption place (centered near the bottom, all at one height), and on 16:9 come down to a landscape caption's size (the typical caption at most size 72, 6.7% of the height; one made larger, a countdown, stays as much larger), never under the readable size; overlays keep above them, and a picture-in-picture that would cross them where the master kept it clear is moved above them (caption_overlaps says so in done), unless overrides place it. Ask with versions, or with ratios and durations (every ratio at every duration) plus textless for one textless master. check: true answers one contact sheet of every version (three moments each) and exports nothing: look at it first; an orange outline marks a subject a version's framing still cuts, and subjects lists each (with the focus that keeps it), and one the master's own push-in crops in a wider version (with pushes relax or hold, which show it); explicit focus owns the subject choice, so subjects omits saliency candidates excluded by that focus; a title behind its subject (text_behind_subject) that the subject hides in a shape is outlined too and listed in titles, with the master's share to compare; a picture or graphic drawn across the burned captions in a shape (a picture-in-picture under them, measured by its mask) is outlined and listed in caption_overlaps, with the override that puts it above them; a ring, spotlight or pinned clip that runs off the frame or sits over other content than in the master is outlined and listed in callouts, with what keeps it (each exported version and saved project lists them too). save_projects: true saves each version as a project of its own instead (named as its file, sharing the media): open_project one to fine-tune it, then export_video. Exports that take over about four minutes answer a job: follow it with job_status. Example: {ratios: ['16:9', '9:16', '1:1'], durations: [15, 6], textless: true, loudness: -14}.",
     inputSchema: obj({
+      ratios: { type: "array", items: { type: "string", enum: VERSION_RATIOS }, description: "Every one of these shapes..." },
+      durations: { type: "array", items: { type: "number", minimum: 1 }, description: "...at every one of these lengths in seconds (one as long as the project is the full version); e.g. [30, 15, 6]" },
+      textless: { type: "boolean", description: "Also a textless version, in the first ratio" },
+      fit: { type: "string", enum: VERSION_FITS, description: "For every version that does not say: fill (default), blur or fit" },
+      captions: { type: "string", enum: VERSION_CAPTIONS, description: "For every version that does not say: burn, none or as_project; default burn on tall versions, as_project on the rest" },
+      reframe: { type: "string", enum: REFRAMES, description: "For every version that does not say: subject (default) or center" },
+      focus: FOCUS_SCHEMA,
+      pushes: PUSHES_SCHEMA,
+      overrides: OVERRIDES_SCHEMA,
       versions: {
         type: "array",
         description: "Versions spelled out, e.g. [{ratio: '9:16', duration: 6}]",
@@ -1354,22 +1390,13 @@ APP_TOOLS.push(
             captions: { type: "string", enum: VERSION_CAPTIONS, description: "burn the captions in (default on 9:16 and 4:5), none, or as_project (default on the rest)" },
             name: { type: "string", description: "File name without extension; default the project's name and the version, e.g. 'Roast 9x16 6s'" },
             reframe: { type: "string", enum: REFRAMES, description: "Footage the new shape crops: framed on its subject, following it (default), or center" },
-            focus: FOCUS_SCHEMA,
-            pushes: PUSHES_SCHEMA,
-            overrides: OVERRIDES_SCHEMA,
+            focus: { ...FOCUS_SCHEMA, description: "This version's own focus" },
+            pushes: { type: "string", enum: VERSION_PUSHES, description: "This version's own pushes" },
+            overrides: { ...OVERRIDES_SCHEMA, description: "This version's own overrides" },
           },
           ["ratio"],
         ),
       },
-      ratios: { type: "array", items: { type: "string", enum: VERSION_RATIOS }, description: "Every one of these shapes..." },
-      durations: { type: "array", items: { type: "number", minimum: 1 }, description: "...at every one of these lengths in seconds (one as long as the project is the full version); e.g. [30, 15, 6]" },
-      textless: { type: "boolean", description: "Also a textless version, in the first ratio" },
-      fit: { type: "string", enum: VERSION_FITS, description: "For every version that does not say: fill (default), blur or fit" },
-      captions: { type: "string", enum: VERSION_CAPTIONS, description: "For every version that does not say: burn, none or as_project; default burn on tall versions, as_project on the rest" },
-      reframe: { type: "string", enum: REFRAMES, description: "For every version that does not say: subject (default) or center" },
-      focus: FOCUS_SCHEMA,
-      pushes: PUSHES_SCHEMA,
-      overrides: OVERRIDES_SCHEMA,
       save_projects: { type: "boolean", description: "true: save each version as a project of its own to fine-tune (open_project it, edit, export_video), and export nothing" },
       keep_end: { type: "number", minimum: 0, description: "Seconds of the end every cut-down keeps; default the end card's length (add_ad_element end_card), else 0" },
       check: { type: "boolean", description: "true: preview each version without writing files. For text_overlaps and upscaling, inspect master_at with check_times and recheck any override in that version alone" },
@@ -1454,13 +1481,18 @@ const jobAnswer = (status: ReturnType<JobRegistry["status"]>) => {
   return { ...status, ...(result ? { result: answer } : {}), ...(status.state === "running" ? { note: followJob(status.job_id) } : {}) };
 };
 APP_TOOLS.push(
-  { name: "job_status", description: "Progress, stage, elapsed seconds, quiet_seconds since the last progress callback and complete finished answer of a long tool. wait holds the answer until the job finishes, up to that many seconds: one call instead of polling. Without an ID lists every running and recent job. Text results stay up to 30 minutes within a 32 MiB budget (128 recent jobs); delivered image/audio payloads are released. Switching projects cancels running work and releases answers. Export jobs also remain visible through export_status.", inputSchema: obj({ job_id: { type: "string", description: "Job ID returned by a long tool; omit to list running and recent jobs" }, wait: { type: "number", minimum: 0, maximum: 45, description: "With job_id: seconds to wait for the job to finish before answering (default 0: answer at once)" } }), call: async (h, a) => {
+  { name: "job_status", description: "A long tool's progress, and its whole answer when it is done. wait holds the call until then, up to 45 s: one call instead of polling. cancel true stops the job, keeping any files already finished. Without job_id, lists every running and recent job, with the last export (its path, or why it failed) under last_export. Answers stay for 30 minutes; opening another project cancels running work.", inputSchema: obj({ job_id: { type: "string", description: "Job ID returned by a long tool; omit to list running and recent jobs" }, wait: { type: "number", minimum: 0, maximum: 45, description: "With job_id: seconds to wait for the job to finish before answering (default 0: answer at once)" }, cancel: { type: "boolean", description: "With job_id: stop the job" } }), call: async (h, a) => {
     const jobs = jobsFor(h);
     if (!a.job_id) {
-      const all = jobs.all(), answer = json(all.map(jobAnswer));
-      all.forEach(job => jobs.delivered(job.job_id)); return answer;
+      if (a.cancel === true) throw new Error("cancel needs job_id: the job to stop");
+      const last = h.exportStatus?.();
+      // What ran, not what each answered: transcripts, and pictures as
+      // base64 text, made the list megabytes long.
+      const all = jobs.all().map(({ result, ...job }) => ({ ...jobAnswer(job), ...(result ? { note: "job_status with this job_id has its answer" } : {}) }));
+      return json([...all, ...(last ? [{ last_export: appAnswer(last) }] : [])]);
     }
     const id = String(a.job_id);
+    if (a.cancel === true) return json(jobAnswer(jobs.cancel(id)));
     if (Number(a.wait ?? 0) > 0) await jobs.wait(id, Number(a.wait));
     const status = jobs.status(id), done = status.result as ToolResult | undefined;
     const media = (done?.content ?? []).filter((c) => c.type !== "text");
@@ -1475,10 +1507,46 @@ APP_TOOLS.push(
   { name: "cancel_job", description: "Cancel a running job by ID. Stops its work; completed jobs keep their result. Partial files or completed projects in a batch remain available.", inputSchema: obj({ job_id: { type: "string", description: "Job ID to cancel, from a long tool or job_status" } }, ["job_id"]), call: (h, a) => json(jobAnswer(jobsFor(h).cancel(String(a.job_id)))) },
 );
 for (const tool of APP_TOOLS) if (LONG_TOOLS.has(tool.name)) {
-  tool.inputSchema = { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, wait: { type: "number", minimum: 0, maximum: 45, description: "Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, poll job_status with job_id; cancel_job stops it" } } };
+  tool.inputSchema = { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, wait: { type: "number", minimum: 0, maximum: 45, description: "Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status" } } };
 }
 
 const APP_INDEX = new Map(APP_TOOLS.map((t) => [t.name, t]));
+/** One call that stands for a call of another tool (ADR-157). */
+const ROUTES = new Map<string, Route>(appRoutes((name) => APP_INDEX.get(name)?.inputSchema ?? (PLAIN_COMMANDS.get(name) ?? COMMAND_INDEX.get(name))!.input).map((r) => [r.name, r]));
+
+/** A call as the tool that does it: preview_frames with `at` is
+ * preview_frame. Arguments are checked against the tool that was called,
+ * so an error speaks of what the model saw. */
+function routed(name: string, args: Record<string, unknown>, host: McpHost): { name: string; args: Record<string, unknown> } {
+  const r = ROUTES.get(name);
+  if (!r) return { name, args };
+  const { quiet, ...given } = args;
+  const read = coerceNumbers(given, r.inputSchema) as Record<string, unknown>;
+  const errs = validate(read, r.inputSchema);
+  if (errs.length) throw new Error(errs.join("; "));
+  const [to, next, how] = r.to(read, () => host.projectJson() as Project) ?? [name, read, ""];
+  const target = APP_INDEX.get(to)?.inputSchema ?? COMMAND_INDEX.get(to)!.input;
+  if (!target.properties?.wait) delete next.wait;
+  const wrong = how ? validate(next, target) : [];
+  if (wrong.length) throw new Error(`${name} ${how}: ${wrong.join("; ")}`);
+  return { name: to, args: quiet === undefined ? next : { ...next, quiet } };
+}
+
+/** A batch's or a compound's own commands, read the same way, so a tool
+ * on the list that ends in an edit (pin_to_footage, sync_audio with
+ * offset) runs in a batch too. One that listens or looks is left as named,
+ * for the batch to refuse. */
+function routedInside(name: string, args: Record<string, unknown>, host: McpHost): Record<string, unknown> {
+  const inner = (command: unknown, a: unknown) => {
+    const given = (a ?? {}) as Record<string, unknown>;
+    if (!ROUTES.has(String(command))) return { command, args: routedInside(String(command), given, host) };
+    const to = routed(String(command), given, host);
+    return COMMAND_INDEX.has(to.name) ? { command: to.name, args: to.args } : { command, args: given };
+  };
+  if (name === "batch" && Array.isArray(args.commands)) return { ...args, commands: args.commands.map((s: { command?: unknown; args?: unknown }) => (s && typeof s === "object" ? inner(s.command, s.args) : s)) };
+  if (name === "edit_compound" && args.command !== undefined) return { ...args, ...inner(args.command, args.args) };
+  return args;
+}
 
 /**
  * The server's instructions: what a model reads before any tool. Kept to a
@@ -1487,31 +1555,27 @@ const APP_INDEX = new Map(APP_TOOLS.map((t) => [t.name, t]));
  * for the old 3.5 KB guide), so the guide itself is the help tool's
  * overview, read once when asked for.
  */
-const INSTRUCTIONS = `You are editing a video in the user's video editor (OpenFrame); every edit shows live and is undoable. Call help first: the steps that make a video, tool by tool; help with topic ad, epic_edit, documentary, voiceover or social_short is a playbook, with a tool's name its parameters and an example. Times are seconds; positions are fractions of the canvas from its center (x right, y down); rectangles (box, region) are a top-left corner and a size, fractions of the picture. Work in a new_project: the user's own projects stay untouched.`;
+const INSTRUCTIONS = `You are editing a video in the user's editor, OpenFrame; every edit shows live and is undoable. Call help first: the steps that make a video; topic ad, epic_edit, documentary, voiceover or social_short is a playbook, a tool's name its parameters (call_tool runs one that is not in your list). make_short and build_video finish a short in one call. Times are seconds; positions are fractions of the canvas from its center (x right, y down); rectangles (box, region) are a top-left corner and a size, fractions of the picture. Work in a new_project: the user's own projects stay untouched.`;
 
 /** The guide: the moves, in the order a video gets made (help's overview). */
 const GUIDE = `You are editing a video in the user's video editor (OpenFrame); every edit shows live and is undoable (undo).
-Conventions: times are seconds; positions are fractions of the canvas from its center (x right, y down; 0.35 is near the bottom), but rectangles (box, region) are a top-left corner and a size, fractions of the picture; scale 1 fits a picture inside the canvas; ids come from describe_project and stay stable (new_project answers its tracks' ids; describe_project clips false lists the tracks alone). Edits answer with only what they changed; four or more clips in a list give what they share once, in added_clips_common or changed_clips_common (or per track, in *_clips_common_by_track), markers that moved with their clip are counted in moved_markers, and quiet: true on batch or any command it takes answers the ids alone; describe_project has the whole timeline, and its fields option only the parts asked for.
-The main track (the bottom video track) and what sits on it: a gap on it stays until a call closes it (ripple: true, close_gaps, lift_range); a black pause is safest as a color clip in it (add_color_clip color #000000, track_id the main track's). A clip on another track that sits on a main-track shot (over more than half of the clip: a title, a picture-in-picture, a sound effect) moves with that shot whenever an edit moves it: a ripple trim, an insert, a ripple delete, a closed gap, a speed change, a move; a clip across several shots (a voice line, a caption, a grade) moves when everything under it moved by one amount, as through an insert or a freeze before it, and stays when they moved apart; a music track's clips stay, the song being the grid the picture is cut to. Every clip an edit moves is in its answer's changed_clips, and a gap that closes is named in its notes.
-Before you start: help (the tools by step), help with topic ad, epic_edit, documentary (an interview with cutaways), voiceover or social_short (playbooks), help with topic design (the design rules they all follow), list_catalog (every effect, transition, animation, template, look, sound effect, voice and font by name), help with a tool's name (its parameters and an example).
-Long tools answer their result or a running job_id within 45 s (wait: 0 returns immediately). Follow it with job_status (job_id, and wait to hold the answer until it is done), then read result, a picture or sound beside it; cancel_job stops it. Text results stay up to 30 minutes within a 32 MiB budget; delivered image/audio payloads are released; export_status also follows the latest export.
+Conventions: times are seconds. Positions are fractions of the canvas from its center (x right, y down; 0.35 is near the bottom), but rectangles (box, region) are a top-left corner and a size, fractions of the picture; scale 1 fits a picture inside the canvas. Ids come from describe_project and stay stable.
+Answers: an edit answers only what it changed. Four or more clips give what they share once (added_clips_common, changed_clips_common, or per track in *_clips_common_by_track), and quiet: true on an edit or a batch answers the ids alone. describe_project has the whole timeline, or only the clips, tracks, stretch or fields asked for.
+Tracks: the bottom video track is the main one. A gap on it stays until a call closes it (ripple: true, close_gaps); a black pause is safest as a black color clip in it. A title, a picture-in-picture or a sound effect over a main-track shot moves with that shot when an edit moves it (a ripple trim, an insert, a closed gap, a speed change); one across several shots moves when they all move by the same amount; a music track stays, the song being the grid the picture is cut to. Every clip an edit moved is in its answer.
+Long tools answer their result, or a job_id after 45 s: job_status {job_id, wait: 45} holds for the answer, cancel true stops the job.
 To make a video:
-1. new_project, so the user's projects stay untouched (open_project returns to one; list_projects finds them); set_project for the canvas shape.
-2. import_media the footage, music, logo and pictures by absolute path (the browser build: by URL); preview_media shows what is inside each video, to choose the moments worth using, and with shots true every shot of a reel between its own cuts.
-3. Write the script and add_voiceover (help topic voiceover: casting, pace, pauses, pronunciations): the voice and matching captions, timed to the real speech; it answers where each line landed. review_voiceover hears it back line by line; retake_voiceover fixes a line in place.
-4. Lay shots under each line with add_media_clip; where recorded talk meets the next shot, jl_cut lets its sound run on under the picture or lead it (J and L cuts); frame_region zooms a shot onto the part that matters and moves between regions (moves); on a screen recording add_callout rings the part the voice names and stays on it through the zooms; for music-driven edits, Music-synced below.
-5. Titles: add_text (style.stroke, style.shadow or style.background keep it readable over footage), then set_animation in and out; add_ad_element lower_third for a speaker's name and role and end_card for the closing card (both fit their words; cta \"\" leaves the button out); add_text_template for a ready-made design (a chapter card, a quote, an opener); add_counter for a number that counts up or a countdown, add_credits for a credits roll.
-6. set_transition between shots; one look over everything (set_filter or apply_lut on an adjustment clip); music on an audio track, duck_under_speech under the voice, set_fades at the end; add_sound_effect on reveals, add_ambience for the place's own sound (wind, water, rain, a city, a rocket's rumble, room tone).
-7. Make many small edits at once with batch: one call, one undo step.
-8. Check: preview_frames (a contact sheet of many moments; with no times, the middle of every shot), preview_motion around cuts and moves (frames in a row, with the beats), preview_audio to hear the mix or one stem (MP3 with M4A or WAV fallback, its format and measurements), check_project (the design rules, each finding naming the tool that fixes it); fix, then check again.
-9. export_video writes the file to the user's Videos folder (or the absolute folder you name) and returns its path; loudness -14 suits online video. export_frame writes one frame as a picture: the cover or thumbnail.
-Music: generate_music composes an original score fitted to the edit (sections with bars or times, a drop where the climax is, the final hit on the end card) and answers its cue sheet; plan_music tries a form first.
-Music-synced (epic, hype, velocity) edits: add the music, analyze_music (markers bars and drop), fit_music drop_at to place the drop, cut_to_beats the shots, add_beat_hits, set_speed_ramp a shot onto a beat, add_cinematic_bars, add_sound_effect end_at (a riser into the drop), then fit_music to end it.
-Sound design: set_audio_filter (a low-pass sweep opening on the drop), set_reverb, set_echo, set_tape_stop; measure_loudness checks the mix against online, ebu_r128 or atsc_a85 before export.
-
-For an ad: set_brand first (colors, two fonts, logo), then add_text with a role, set_animation per word or letter (wordPop, typewriter, unit), add_ad_element for lower thirds, offers, calls to action and the end card, text_behind_subject for a title behind a person, set_fades on the music, and export_versions for every shape and cut-down (check: true shows them first).`;
-
-const SHORT_LIST = "Your tool list is the short one. Any tool help names that is not in it runs through call_tool: its name, and its arguments as help with that name lists them.";
+In one call: make_short turns a recording of someone talking into a finished vertical short; build_video makes a video from a plan of shots and lines; apply_edit_style restyles the talk on the timeline. Each answers what it made and what the check found, and everything stays an ordinary clip to fix. Step by step:
+1. new_project {name, width, height}, so the user's projects stay untouched. open_project with nothing given lists the saved ones.
+2. import_media the footage, music, logo and pictures by absolute path (the browser build: by URL). preview_media shows what is inside each video; shots true lists every shot of a reel.
+3. The voice: add_voiceover speaks a script and captions it, timed to the real speech (help topic voiceover); review_voiceover checks it, retake_voiceover fixes a line. Recorded talk: get_transcript, cut_ranges, remove_silences, then auto_captions.
+4. Lay a shot under each line with add_media_clip. frame_region zooms onto the part that matters; add_callout rings what the voice names on a screen recording; jl_cut lets one shot's sound run under the next.
+5. Titles: add_text with a role (headline, subhead, label, cta) and an outline or a box over footage, then set_animation in and out. add_ad_element lower_third for a speaker's name, end_card for the close. set_brand first when there is a brand.
+6. The look: add_adjustment_clip over the whole length with set_color on it; set_transition between shots.
+7. Sound: music on an audio track (add_media_clip or generate_music), duck_under_speech under the voice, set_fades at the end; add_sound_effect on reveals, add_ambience for a place's own sound.
+8. Check: preview_frames (with no times, the middle of every shot; with start, frames in a row), preview_audio, measure_loudness, and check_project, whose findings name the tool that fixes each. Fix, check again.
+9. export_video {loudness: -14} writes the file to the user's Videos folder, or folder, and answers its path; frame_at writes a cover picture. export_versions makes other shapes and lengths.
+Many small edits at once: batch, one call and one undo step.
+Playbooks, step by step: help with topic ad, epic_edit (cut to music), documentary (an interview with cutaways), social_short, voiceover, stream_clips or shot_log. help with topic design has the design rules; list_catalog every effect, transition, animation, look, sound, voice and font by name.`;
 
 const NO_EXPORT = "In this build (the browser) export_video and export_versions cannot write files: finish with check_project, measure_loudness and preview_frames, then tell the user to export with the app's Export button or from the desktop app.";
 
@@ -1519,23 +1583,34 @@ const NO_EXPORT = "In this build (the browser) export_video and export_versions 
 const instructionsFor = (h: McpHost) => (h.canExport?.() === false ? `${INSTRUCTIONS}\n${NO_EXPORT}` : INSTRUCTIONS);
 const guideFor = (h: McpHost) => (h.canExport?.() === false ? `${GUIDE}\n${NO_EXPORT}` : GUIDE);
 
-/** Every tool, as MCP's tools/list returns them. */
+/** Every tool a call may name, listed or not. */
 export function listTools() {
-  return [
-    ...APP_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-    ...COMMANDS.map(({ name, description, input }) => ({ name, description, inputSchema: input })),
-  ].map((t) => {
+  const named = new Map([
+    ...APP_TOOLS.map(({ name, description, inputSchema }) => [name, { name, description, inputSchema }] as const),
+    ...COMMANDS.map(({ name, description, input }) => [name, { name, description, inputSchema: input }] as const),
+    ...[...ROUTES.values()].map(({ name, description, inputSchema }) => [name, { name, description: inFull(description, APP_INDEX.get(name)?.description), inputSchema }] as const),
+  ]);
+  return [...named.values()].map((t) => {
     const { title, ...hints } = annotations(t.name);
-    return { ...t, title, annotations: hints };
+    return { ...t, description: OPENINGS[t.name] ? `${OPENINGS[t.name]}\n\n${t.description}` : t.description, title, annotations: hints };
   });
 }
 
-/** A description as tools/list offers it: its opening sentences within
- * `cap` characters (the first one whole, whatever its length), the rest
- * left to help with the tool's name. A tail too short to be worth a call
- * stays. */
-export function brief(name: string, description: string, cap: number): string {
-  if (description.length <= cap + 150) return description;
+/** Tools as they were before ADR-157 widened them: short schemas for the
+ * in-app assistant's small model. A wide tool takes every call they allow. */
+export const plainTools = () =>
+  listTools().map((t) => {
+    const app = ROUTES.has(t.name) ? APP_INDEX.get(t.name) : undefined, command = PLAIN_COMMANDS.get(t.name);
+    return app ? { ...t, description: app.description, inputSchema: app.inputSchema } : command ? { ...t, description: command.description, inputSchema: command.input } : t;
+  });
+
+/** A description as tools/list offers it: its first paragraph, cut to its
+ * opening sentences within `cap` characters (the first one whole, whatever
+ * its length), the rest left to help with the tool's name. A tail too short
+ * to be worth a call stays. */
+export function brief(name: string, whole: string, cap: number): string {
+  const [description] = whole.split("\n\n");
+  if (description.length <= cap + 150) return description === whole ? whole : `${description} More: help topic ${name}.`;
   // A sentence often opens on a parameter's name, in lower case; "e.g." is
   // the one abbreviation the descriptions use.
   const ends = [...description.matchAll(/(?<!\be\.g)[.!?](?=\s)/g)].map((m) => m.index! + 1);
@@ -1543,39 +1618,57 @@ export function brief(name: string, description: string, cap: number): string {
   return at ? `${description.slice(0, at)} More: help topic ${name}.` : description;
 }
 
-/** A schema as tools/list offers it: a title's style (24 fields, 3.8 KB)
- * is spelled out by add_text alone and named by the seven other tools that
- * take one. Calls are still checked against each tool's own schema. */
-function lean(s: JsonSchema): JsonSchema {
-  if (s.properties === TEXT_STYLE_SCHEMA.properties) return { type: "object", description: `${s.description ?? "The text's look"} (the fields of add_text's style)` };
-  if (!s.properties && !s.items) return s;
-  return { ...s, ...(s.properties ? { properties: Object.fromEntries(Object.entries(s.properties).map(([k, p]) => [k, lean(p)])) } : {}), ...(s.items ? { items: lean(s.items) } : {}) };
+/** A parameter's description as tools/list offers it: what fits in `cap`
+ * characters, up to the end of a sentence or a clause. help has the rest. */
+function short(description: string | undefined, cap: number): string | undefined {
+  if (!description || description.length <= cap + 40) return description;
+  const at = [...description.matchAll(/(?<!\be\.g)[.;](?=\s)/g)].map((m) => m.index!).filter((i) => i <= cap).pop();
+  return at && at > 40 ? `${description.slice(0, at)} (more in help)` : description;
 }
 
-/** The short list's way to every tool it leaves out (handleMcp turns a
+/** A schema as tools/list offers it: a title's style (24 fields, 3.8 KB)
+ * is spelled out by add_text alone and named by the tools that take one,
+ * fields a tool takes in several places (a region, a version's overrides)
+ * are spelled out at the first, and long parameter descriptions are cut.
+ * Calls are still checked against each tool's own schema. */
+function lean(s: JsonSchema, cap: number, style = false, at = "", seen = new Map<object, string>()): JsonSchema {
+  const description = short(s.description, cap), fields = s.properties;
+  const said = !style && fields === TEXT_STYLE_SCHEMA.properties ? "add_text's style" : fields && seen.get(fields);
+  if (said) return { type: s.type, description: `${description ? `${description} ` : ""}(the fields of ${said})` };
+  if (fields && at) seen.set(fields, at);
+  return {
+    ...s,
+    ...(description ? { description } : {}),
+    ...(s.properties ? { properties: Object.fromEntries(Object.entries(s.properties).map(([k, p]) => [k, lean(p, cap, style, k, seen)])) } : {}),
+    ...(s.items ? { items: lean(s.items, cap, style, at, seen) } : {}),
+  };
+}
+
+/** The way to every tool a list leaves out (handleMcp turns a
  * call of it into a call of the tool it names). */
 const CALL_TOOL = {
   name: "call_tool",
   title: "Call tool",
-  description: "Run any tool that is not in your tool list. Your list is the short one: help names every tool by step (color, masks, speed ramps, counters, credits, stickers, a second camera, sound design and more). Read help with the tool's name for its parameters first, then call this with that name and those arguments.",
+  description: "Run a tool that is not in your tool list, by name. help lists the specialist ones, and help with a tool's name has its parameters. Old tool names work here too.",
   inputSchema: { type: "object", properties: { name: { type: "string", description: "The tool's name, as help gives it" }, arguments: { type: "object", description: "The tool's own arguments, as help with its name lists them" } }, required: ["name"] } as JsonSchema,
   annotations: {},
 };
 
 /**
- * What tools/list offers. Every tool by default; "core" is the short list
- * (CORE_TOOLS and call_tool) for a small model or a client that caps the
- * number of tools: all 207 cost about 90,000 tokens before a model's first
- * word. Either way a description is cut to its opening sentences, since
- * the longest ran to a thousand words nobody read (ADR-149); help has all
- * of it.
+ * What tools/list offers. By default every tool TOOL_GROUPS files (about
+ * 90: the merged ones in place of the 130 they stand for, ADR-157) and
+ * call_tool for the rest; "core" is the short list (CORE_TOOLS) for a small
+ * model or a client that caps the number of tools; "full" is every name
+ * there is. Each description is cut to its opening sentences, since the
+ * longest ran to a thousand words nobody read (ADR-149); help has all of it.
  */
-export function offeredTools(set: "all" | "core" = "all") {
-  const all = listTools(), cap = set === "core" ? 300 : 900;
-  const core = CORE_TOOLS.map((n) => all.find((t) => t.name === n)!);
-  // call_tool right after help: the two a model on this list must not miss.
-  const list = set === "core" ? [core[0], CALL_TOOL, ...core.slice(1)] : all;
-  return list.map((t) => ({ ...t, description: brief(t.name, t.description, cap), inputSchema: t.name === "add_text" ? t.inputSchema : lean(t.inputSchema) }));
+export function offeredTools(set: "listed" | "core" | "full" = "listed") {
+  const every = listTools(), cap = set === "core" ? 300 : 500;
+  const names = set === "core" ? CORE_TOOLS : TOOL_GROUPS.flatMap((g) => g.tools);
+  const [help, ...rest] = names.map((n) => every.find((t) => t.name === n)!);
+  // call_tool right after help: the two a model must not miss.
+  const list = set === "full" ? every : [help, CALL_TOOL, ...rest];
+  return list.map((t) => ({ ...t, description: brief(t.name, t.description, cap), inputSchema: lean(t.inputSchema, set === "core" ? 110 : 180, t.name === "add_text") }));
 }
 
 /** A call of call_tool as a call of the tool it names. A small model may
@@ -1645,17 +1738,18 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
         // The stdio bridge says when the tools change; over HTTP a client reconnects.
         capabilities: { tools: { listChanged: true }, resources: {}, prompts: { listChanged: false } },
         serverInfo: { name: host.name, version: host.version },
-        instructions: tools === "core" ? `${instructionsFor(host)}\n${SHORT_LIST}` : instructionsFor(host),
+        instructions: instructionsFor(host),
       });
     case "ping":
       return ok(req.id, {});
     case "tools/list":
-      // `tools` is the transport's word: ?tools=core, --core-tools (ADR-149).
-      return ok(req.id, { tools: offeredTools(tools === "core" ? "core" : "all") });
+      // `tools` is the transport's word: ?tools=core, --core-tools, ?tools=full, --full-tools (ADR-149, ADR-157).
+      return ok(req.id, { tools: offeredTools(tools === "core" || tools === "full" ? tools : "listed") });
     case "tools/call": {
-      const name = String(p.name ?? "");
+      let name = String(p.name ?? "");
       let args = (p.arguments ?? {}) as Record<string, unknown>;
       try {
+        ({ name, args } = routed(name, routedInside(name, args, host), host));
         const app = APP_INDEX.get(name);
         if (app) {
           args = coerceNumbers(args, app.inputSchema) as Record<string, unknown>;
@@ -1676,7 +1770,7 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
           const retried = app.open && jobsFor(host).all().find((j) => j.tool === name && j.state === "running" && jobArgs.get(j.job_id) === JSON.stringify(same));
           if (retried) return ok(req.id, json(jobAnswer(await jobsFor(host).wait(retried.job_id, Number(hold ?? 45)))));
           await app.open?.(host, args);
-          const before = annotations(name).readOnlyHint ? undefined : look();
+          const before = name === "job_status" || annotations(name).readOnlyHint ? undefined : look();
           const invoke = async () => {
             const r = await app.call(host, args);
             return before ? withMoves(r, before, look()) : r;
@@ -1700,7 +1794,7 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
           const other = (j: ReturnType<typeof running>) => !!j && (jobArgs.get(j.job_id) ?? key) !== key;
           let existing = running();
           if (other(existing)) { await jobs.wait(existing!.job_id, Number(wait ?? 45)); existing = running(); }
-          if (other(existing)) throw new Error(`${name} is still at work on an earlier call (job ${existing!.job_id}${existing!.stage ? `: ${existing!.stage}` : ""}), and this call asks for something else, so it was not started. Wait for that job (job_status with its job_id and wait) or cancel_job it, then call again.`);
+          if (other(existing)) throw new Error(`${name} is still at work on an earlier call (job ${existing!.job_id}${existing!.stage ? `: ${existing!.stage}` : ""}), and this call asks for something else, so it was not started. Wait for that job (job_status with its job_id and wait) or stop it (cancel true), then call again.`);
           if (existing) return ok(req.id, json(jobAnswer(existing)));
           const id = jobs.start(name, project, scope?.signal, context => host.runJob ? host.runJob(context, invoke) : invoke(), apart ? `${name}:${key}` : name);
           jobArgs.set(id, key);
@@ -1714,7 +1808,8 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
           return ok(req.id, json(jobAnswer(status)));
         }
         if (!COMMANDS.some((c) => c.name === name)) {
-          const meant = didYouMean(name, listTools().map((t) => t.name));
+          const names = listTools().map((t) => t.name);
+          const meant = didYouMean(name, names.filter((n) => !(n in UNLISTED))) ?? didYouMean(name, names);
           return fail(req.id, -32602, `unknown tool ${name}${meant ? `; did you mean ${meant}?` : ""}`);
         }
         // quiet: true on any edit answers the ids alone (ADR-124).

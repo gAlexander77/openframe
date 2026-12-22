@@ -141,7 +141,7 @@ describe("a picture and its detached sound through later edits", () => {
     const report: CommandReport = {};
     const off = runAgentCommand(p, "slip_clip", { clip_id: rb, by: 1 }, report);
     expect(report.notes!.join(" ")).toContain(`${rb}, the sound of ${b}, is now 1 s out of sync with its picture`);
-    expect(report.notes!.join(" ")).toContain(`sync_to_clip {clip_id: "${rb}", to_clip_id: "${b}", offset: 0}`);
+    expect(report.notes!.join(" ")).toContain(`sync_audio {clip_id: "${rb}", video_clip_id: "${b}", offset: 0}`);
     const fixed: CommandReport = {};
     const q = runAgentCommand(off, "sync_to_clip", { clip_id: rb, to_clip_id: b, offset: 0 }, fixed);
     expect(Math.abs(currentOffset(q, rb, b))).toBeLessThan(1e-6);

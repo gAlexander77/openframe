@@ -1669,12 +1669,20 @@ Three doors, one engine ([[Automation]]):
   Every answer names the tool set it came from, so the stdio bridge tells
   a connected client (`notifications/tools/list_changed`) when a newer
   build brings other tools; over HTTP the client reconnects ([[Automation]]).
-  A small model, or a client that caps the number of tools, asks for the
-  **short list** (`/mcp?tools=core`, `--mcp-stdio --core-tools`): 58 tools
-  that take a video from footage to an export and `call_tool` for every
-  other, about 20,000 tokens where the full list costs 76,000. Either
-  list gives a description by its opening sentences; `help` with a tool's
-  name has all of it
+  A client is offered **93 tools** and `call_tool` for every other, about
+  50,000 tokens where the list of 207 cost 76,700. One tool does what
+  several did (`edit_track`, `set_picture`, `set_color`, `set_sound`,
+  `set_keyframes`, `edit_markers`, `set_clip`, `pin_to_footage`,
+  `clean_up_clip`, and wider `trim_clip`, `set_speed`, `preview_frames`,
+  `open_project`, `export_video`, `job_status`), and every older name used
+  on this page still runs, directly, in `batch` and in `edit_compound`
+  ([[ADR-157 About ninety tools, every old name still callable]]; the table
+  is at the end of [[MCP tools]]). A small model, or a client that caps the
+  number of tools, asks for the **short list** (`/mcp?tools=core`,
+  `--mcp-stdio --core-tools`): 55 tools that take a video from footage to
+  an export, and `call_tool`; `/mcp?tools=full` or `--full-tools` offers
+  every name. A list gives a description by its opening sentences; `help`
+  with a tool's name has all of it
   ([[ADR-149 A short tool list for small models, and descriptions with a budget]]).
   From making an app's promo over MCP
   ([[ADR-150 A font file is media, one frame is shown large and ruled, and the check knows what a callout points at]]):

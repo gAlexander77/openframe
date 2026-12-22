@@ -147,6 +147,17 @@ export function findSilences(pcm: Float32Array, rate: number, options: Partial<S
   return detectSilences(levelsDb(pcm, rate, window), window, pcm.length / rate, options);
 }
 
+/** Ranges in order, the ones that touch or overlap joined. */
+export function union(ranges: Range[]): Range[] {
+  const out: Range[] = [];
+  for (const r of [...ranges].sort((a, b) => a.start - b.start)) {
+    const last = out[out.length - 1];
+    if (last && r.start <= last.end) last.end = Math.max(last.end, r.end);
+    else out.push({ ...r });
+  }
+  return out;
+}
+
 /** Total seconds the ranges cover. */
 export const totalLength = (ranges: Range[]) => ranges.reduce((s, r) => s + (r.end - r.start), 0);
 

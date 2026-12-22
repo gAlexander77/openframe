@@ -216,7 +216,7 @@ describe("locked tracks", () => {
       try { return run(p, [name, a]) !== p; } catch (e) { if (!(e instanceof LockedTrackError)) throw new Error(`${name}: ${(e as Error).message}`); return false; }
     });
     expect(through.map(([name]) => name)).toEqual([]);
-    expect(() => run(p, ["set_speed", { clip_id: id, speed: 2 }])).toThrow(`update_track {track_id: "${track}", locked: false}`);
+    expect(() => run(p, ["set_speed", { clip_id: id, speed: 2 }])).toThrow(`edit_track {action: "update", track_id: "${track}", locked: false}`);
   });
 
   it("let a clip land elsewhere, a batch unlock them, and a frame rate change", () => {

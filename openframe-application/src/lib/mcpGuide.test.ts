@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { validate, type JsonSchema } from "./commands";
 import { guide, handleMcp, instructions, listTools, type McpHost } from "./mcp";
-import { agentPlaybook, DESIGN, EXAMPLES, fullCatalog, groupOf, helpText, HELP_TOPICS, promptMessages, PROMPTS, TOOL_GROUPS, toolReference } from "./mcpGuide";
+import { agentPlaybook, DESIGN, EXAMPLES, UNLISTED, fullCatalog, groupOf, helpText, HELP_TOPICS, promptMessages, PROMPTS, TOOL_GROUPS, toolReference } from "./mcpGuide";
 
 const tools = listTools();
 // The docs live beside the app, at the repository root.
@@ -41,7 +41,22 @@ describe("the MCP guide", () => {
     expect(bare).toEqual([]);
   });
 
-  it("has examples that pass their tool's own schema", () => {
+  it("names only listed tools, or shows the call_tool that runs one: in the guide, the playbooks and what the checks say", () => {
+    const names = new RegExp(`(call_tool |command )?\\b(${Object.keys(UNLISTED).filter((n) => n.includes("_")).join("|")})\\b`, "g");
+    // highlight_words is set_caption_look's parameter now.
+    const old = (text: string) => [...text.matchAll(names)].filter((m) => !m[1] && m[2] !== "highlight_words").map((m) => m[2]);
+    for (const topic of HELP_TOPICS) if (topic !== "overview") expect(old(helpText(topic, tools, guide())), topic).toEqual([]);
+    expect(old(guide())).toEqual([]);
+    // Findings and errors: the words a model acts on next. Comments are ours.
+    for (const f of ["designCheck", "analysis/edges", "voiceReview", "behind", "animatable", "musicCut", "epic", "jobs", "overlays", "project/splitEdit"])
+      expect(old(readFileSync(`src/lib/${f}.ts`, "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n")), f).toEqual([]);
+    // Listed tools' own words, and their parameters'.
+    const said = tools.filter((t) => !(t.name in UNLISTED)).flatMap((t) => old(JSON.stringify([t.description, t.inputSchema])).map((n) => `${t.name}: ${n}`));
+    expect(said).toEqual([]);
+  });
+
+  it("has examples that pass their tool's own schema, one for every listed tool that takes something", () => {
+    expect(tools.filter((t) => !(t.name in UNLISTED) && (t.inputSchema.required ?? []).length && !EXAMPLES[t.name]).map((t) => t.name)).toEqual([]);
     for (const [name, args] of Object.entries(EXAMPLES)) {
       const t = tools.find((x) => x.name === name);
       expect(t, name).toBeDefined();
@@ -88,7 +103,7 @@ describe("the MCP guide", () => {
   it("fills a prompt with the user's details, and asks for what it needs", () => {
     const m = promptMessages("make_ad", { product: "A steel water bottle, 20% off", shape: "9:16" });
     expect(m.messages[0].content.text).toContain("- product: A steel water bottle, 20% off");
-    expect(m.messages[0].content.text).toContain("End card");
+    expect(m.messages[0].content.text).toContain("end_card");
     expect(() => promptMessages("make_ad", {})).toThrow("needs product");
     expect(PROMPTS.map((p) => p.name)).toEqual(["make_ad", "epic_edit", "documentary", "social_short"]);
     // The documentary prompt carries its playbook: the cut is made on the transcript, the joins with jl_cut.
@@ -105,7 +120,7 @@ describe("the MCP guide", () => {
     const got = (await call("prompts/get", { name: "epic_edit", arguments: { theme: "a ski season" } })) as { result: { messages: { content: { text: string } }[] } };
     expect(got.result.messages[0].content.text).toContain("analyze_music");
     const guide = (await call("resources/read", { uri: "guide://ad" })) as { result: { contents: { text: string }[] } };
-    expect(guide.result.contents[0].text).toContain("End card");
+    expect(guide.result.contents[0].text).toContain("end_card");
     const help = (await call("tools/call", { name: "help", arguments: { topic: "set_fades" } })) as { result: { content: { text: string }[] } };
     expect(help.result.content[0].text).toContain("fade_in");
   });

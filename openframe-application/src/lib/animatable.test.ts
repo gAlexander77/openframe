@@ -39,9 +39,9 @@ describe("which paths animate", () => {
 
   it("says what a key needs before it shows", () => {
     const p = project();
-    expect(keyframeProblem(title(p), "transform.scaleY")).toMatch(/set_uniform_scale/);
+    expect(keyframeProblem(title(p), "transform.scaleY")).toMatch(/set_picture uniform_scale false/);
     expect(keyframeProblem(title(p), "mask.x")).toMatch(/set_mask first/);
-    expect(keyframeProblem(music(p), "reverb.mix")).toMatch(/set_reverb first/);
+    expect(keyframeProblem(music(p), "reverb.mix")).toMatch(/set_sound reverb first/);
     const q = runCommand(p, "set_reverb", { clip_ids: [music(p).id], preset: "hall" });
     expect(keyframeProblem(music(q), "reverb.mix")).toBeNull();
     const s = runCommand(p, "add_shape", { kind: "rectangle", start: 0, duration: 1 });
@@ -61,7 +61,7 @@ describe("add_keyframe and set_param", () => {
   it("refuses set_param writing a key into dead keys left from before", () => {
     const p = project();
     const dead = { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.type === "text" ? ({ ...c, keyframes: { "style.lineHeight": [{ f: 0, v: 1 }, { f: 30, v: 2 }] } } as Clip) : c)) })) };
-    expect(() => runCommand(dead, "set_param", { clip_ids: [title(p).id], path: "style.lineHeight", value: 1.5, at: 0.5 })).toThrow(/remove_keyframes/);
+    expect(() => runCommand(dead, "set_param", { clip_ids: [title(p).id], path: "style.lineHeight", value: 1.5, at: 0.5 })).toThrow(/set_keyframes path .* clear true/);
     // Without keys, set_param sets the value for the whole clip, at or not.
     const q = runCommand(p, "set_param", { clip_ids: [title(p).id], path: "style.lineHeight", value: 1.5, at: 0.5 });
     expect((title(q) as Clip & { style: { lineHeight: number } }).style.lineHeight).toBe(1.5);

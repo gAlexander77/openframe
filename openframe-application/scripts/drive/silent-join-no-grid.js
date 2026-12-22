@@ -39,8 +39,8 @@ async (page) => {
       const before = await call("preview_audio", { start: 0.5, end: 3.5, audio: false });
       const edge = before.edges?.find(e => e.kind === "join"), fix = edge?.fix;
       const target = fix?.args?.to;
-      const details = { noGrid: { ok: ve.project().markers.length === 0 && ve.project().assets.every(a => !a.musicGrid) }, hint: { ok: fix?.tool === "roll_edit" && target >= 2.2 && target <= 2.45 && /nearby silent stretch/.test(edge.verdict), edge } };
-      if (fix?.tool === "roll_edit") {
+      const details = { noGrid: { ok: ve.project().markers.length === 0 && ve.project().assets.every(a => !a.musicGrid) }, hint: { ok: fix?.tool === "trim_clip" && fix.args.mode === "roll" && target >= 2.2 && target <= 2.45 && /nearby silent stretch/.test(edge.verdict), edge } };
+      if (fix?.tool === "trim_clip") {
         await call(fix.tool, fix.args);
         const after = await call("preview_audio", { start: 0.5, end: 3.5, audio: false });
         details.rolled = { ok: !after.edges?.some(e => e.kind === "join" && /hole|click|dropout/.test(e.verdict)), edges: after.edges };

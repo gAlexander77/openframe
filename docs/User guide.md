@@ -40,8 +40,8 @@ and describes the source again. Logs survive app restarts without changing
 your timeline or undo history. The browser build explains why analysis needs
 the desktop app.
 
-Agents use `analyze_footage`, `get_shot_log`, `find_shots`,
-`suggest_edit_points` and `describe_moment`. Cut suggestions include reasons
+Agents use `analyze_footage`, `get_shot_log` (which also searches every
+log and looks closer at one moment) and `suggest_edit_points`. Cut suggestions include reasons
 and join options, rather than editing the timeline. Speech appears only for
 source windows already heard by the transcript; agents can request
 `analyze_footage { speech: true }` to hear them too (default false).
@@ -93,7 +93,7 @@ selected**. Choose a desktop folder (blank uses the usual export folder),
 loudness (default -14 LUFS), and an optional additional shape. Original
 shapes are always included. Browser export uses a save dialog per file;
 it cannot write to a named desktop folder. Agents use `create_clips` and
-`export_projects`; `help` topic `stream_clips` explains the full pipeline.
+`export_video` with `project_ids`; `help` topic `stream_clips` explains the full pipeline.
 Credit the streamer in each clip, keep shorts around 15-60 seconds, and
 add deliberate framing, captions and a hook. Use 16:9 compilations for
 long-form videos. Credit and editing do not guarantee monetization.
@@ -377,7 +377,7 @@ only for this session and has no effect on exports or Undo.
 
 Agents can call `match_color` with `reference_clip_id`, target `clip_ids`,
 `strength` and `match_saturation`. For an ungraded preview without an edit,
-use `preview_frame` or `preview_frames` with `before: true`; optional
+use `preview_frames` with `before: true`; optional
 `before_clip_ids` limits the bypass to those clips, otherwise every visible
 look, including adjustment layers, is bypassed.
 
@@ -595,13 +595,12 @@ sampling coverage if its 75-second scene budget runs out.
 45 seconds (or immediately with `wait: 0`). Call `job_status` with
 `job_id` until `state` is `done`, then read `result` as the tool's original
 answer; `failed` includes an error, and `canceled` stays canceled. Without
-an ID, `job_status` lists running and recent jobs. `cancel_job` stops a
-specific ID. Text results remain up to 30 minutes within a 32 MiB budget
+an ID, `job_status` lists running and recent jobs and the last export;
+with one, `cancel: true` stops that job. Text results remain up to 30 minutes within a 32 MiB budget
 and 128 recent jobs. Image/audio payloads are released after delivery; ask
 for another preview to receive them again. Switching projects cancels
 running jobs and releases cached answers. `elapsed_seconds` and
 `quiet_seconds` show total time and time since the last progress update.
-The existing `export_status` also keeps following the latest export.
 
 **Long editing sessions:** thumbnails and analysis features are cached within
 byte budgets. Older entries regenerate when needed. Speech and background
@@ -688,8 +687,9 @@ the bottom. Every change it makes is undoable like your own.
 
 External agents connect only after the user enables "Allow AI agents".
 [[Automation]] explains the controls, MCP connection (with step-by-step
-Codex CLI and Claude Code setup), headless rendering, and the `openframe`
-command line. [[AI tools]] records the algorithms and limits.
+Codex CLI and Claude Code setup, and a shorter or a full tool list for
+clients that want one), headless rendering, and the `openframe`
+command line. An agent's older tool names keep working after an update. [[AI tools]] records the algorithms and limits.
 
 ## Make a short in one step
 
@@ -1049,7 +1049,7 @@ On the web, **Collect files** downloads only the JSON. Media remains in this
 browser profile. Opening that JSON elsewhere does not transfer its media;
 relink the original files there. Automation's `collect_project` is desktop
 only, and can name the destination folder itself (`folder`) instead of
-asking; `open_project_file` accepts a path only on desktop.
+asking; `open_project` accepts a `file` path only on desktop.
 
 An AI agent exporting over MCP writes into your Videos folder, in a folder
 named OpenFrame, or into a folder it names. It never replaces a file: a
@@ -1085,8 +1085,7 @@ The export result names each saved file and any format limitations.
 Keep the original source files available: these exports do not collect
 or render media. Other editors' interpretation still needs checking.
 
-Agents use `import_timeline` with an absolute desktop `file` path (omit it
-for the picker), and `export_timeline` with `format` (`otio`, `fcpxml`,
+Agents use `open_project` with an absolute desktop `file` path, and `export_timeline` with `format` (`otio`, `fcpxml`,
 `edl`) and an optional absolute desktop `folder`. Each answer includes the
 import or export report. On the web, export uses the save picker or download.
 
@@ -1096,7 +1095,7 @@ Ask `preview_audio` to hear up to 30 seconds of the mix or one stem. MP3
 is the default; if its encoder cannot run, the preview uses M4A or WAV and
 names the actual `format`. You can request `format: "wav"` directly.
 If a join fades into silence and there is no grid or Bar marker, its
-measurements can suggest a `roll_edit` target within half a second where
+measurements can suggest a target for `trim_clip` with `mode: roll`, within half a second, where
 both source files are silent. Apply that target to move the handoff while
 keeping the two clips' outer edges.
 `audio: false` returns measurements alone. Flat-range advice names pauses

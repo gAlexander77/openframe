@@ -59,7 +59,9 @@ async (page) => {
     const highlights = await collect(await call("find_highlights", { asset_id: asset.id, times: [190], count: 1, scenes: false, transcribe: false, wait: 0 }));
     details.highlights = { ok: highlights.asset_id === asset.id && highlights.highlights.length > 0, result: highlights };
     const all = await call("job_status");
-    details.retained = { ok: all.some(j => j.job_id === running.job_id && j.state === "done" && j.result?.count === result.count), jobs: all.map(({ result, ...job }) => job) };
+    // The list names the jobs; each answer stays with its own job_id.
+    const kept = await call("job_status", { job_id: running.job_id });
+    details.retained = { ok: all.some(j => j.job_id === running.job_id && j.state === "done" && j.result === undefined) && kept.result?.count === result.count, jobs: all };
     return { ok: Object.values(details).every(d => d.ok), details };
   });
 };

@@ -86,7 +86,7 @@ export function cutMusic(p: Project, o: MusicCut): { project: Project; from: num
   if (c.speed !== 1 || c.speedCurve || c.reverse || c.freeze) throw new MusicCutError("cut_music needs the song at its own speed, forward");
   const asset = p.assets.find((a) => a.id === c.assetId);
   const snap = o.snap ?? "bar";
-  if (snap !== "none" && !asset?.musicGrid) throw new MusicCutError("the song has no grid to cut on: set_music_grid first (bpm and a bar's first beat, in the file's seconds; analyze_music reads them), or snap none");
+  if (snap !== "none" && !asset?.musicGrid) throw new MusicCutError("the song has no grid to cut on: analyze_music it first, or give it one with correct true (bpm and a bar's first beat, in the file's seconds; analyze_music reads them), or snap none");
   const line = (t: number) => (snap === "none" ? t : nearestLine(asset!.musicGrid!, t, snap));
   const out = c.in + framesToSeconds(c.duration, p.fps);
   const from = Math.max(c.in, line(o.from)), to = Math.min(out, line(o.to));
@@ -139,7 +139,7 @@ export function repeatMusic(p: Project, o: MusicCut & { times: number }): { proj
   if (!(Number.isInteger(o.times) && o.times >= 1 && o.times <= 16)) throw new MusicCutError("repeat is a whole number of times, 1 to 16");
   const asset = p.assets.find((a) => a.id === c.assetId);
   const snap = o.snap ?? "bar";
-  if (snap !== "none" && !asset?.musicGrid) throw new MusicCutError("the song has no grid to repeat on: set_music_grid first (bpm and a bar's first beat, in the file's seconds; analyze_music reads them), or snap none");
+  if (snap !== "none" && !asset?.musicGrid) throw new MusicCutError("the song has no grid to repeat on: analyze_music it first, or give it one with correct true (bpm and a bar's first beat, in the file's seconds; analyze_music reads them), or snap none");
   const line = (t: number) => (snap === "none" ? t : nearestLine(asset!.musicGrid!, t, snap));
   const rate = p.fps.num / p.fps.den;
   const out = c.in + framesToSeconds(c.duration, p.fps);

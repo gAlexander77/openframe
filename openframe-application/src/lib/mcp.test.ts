@@ -165,15 +165,14 @@ describe("MCP", () => {
   it("offers a short list on request, under a quarter of the size, and call_tool for every tool it leaves out", async () => {
     const list = async (tools?: string) => ((await handleMcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, host(), tools))!.result as { tools: { name: string; description: string; inputSchema: { properties?: Record<string, { properties?: object }> } }[] }).tools;
     const all = await list(), core = await list("core");
-    expect(all.map((t) => t.name)).toEqual(listTools().map((t) => t.name));
     expect(core.map((t) => t.name)).toEqual([CORE_TOOLS[0], "call_tool", ...CORE_TOOLS.slice(1)]);
     const said = async (tools?: string) => ((await handleMcp({ jsonrpc: "2.0", id: 1, method: "initialize" }, host(), tools))!.result as { instructions: string }).instructions;
     expect(await said("core")).toContain("call_tool");
-    expect(await said()).not.toContain("call_tool");
+    expect(await said()).toContain("call_tool");
     const bytes = (l: unknown) => JSON.stringify(l).length;
     expect(bytes(core)).toBeLessThan(bytes(listTools()) / 4);
     // The budget: a description is its opening sentences, the rest help's.
-    for (const [l, cap] of [[all, 900], [core, 300]] as const) for (const t of l) expect(t.description.length, t.name).toBeLessThanOrEqual(cap * 2 + 60);
+    for (const [l, cap] of [[all, 500], [core, 300]] as const) for (const t of l) expect(t.description.length, t.name).toBeLessThanOrEqual(cap * 2 + 60);
     const long = core.find((t) => t.name === "duck_under_speech")!;
     expect(long.description).toMatch(/\. More: help topic duck_under_speech\.$/);
     expect(text(await call(host(), "tools/call", { name: "help", arguments: { topic: "duck_under_speech" } }))).toContain(listTools().find((t) => t.name === "duck_under_speech")!.description);
@@ -190,7 +189,7 @@ describe("MCP", () => {
     }
     const bad = await call(host(), "tools/call", { name: "call_tool", arguments: { name: "add_media_clip", arguments: { asset: "a1" } } });
     expect(JSON.stringify(bad!.result)).toContain("args.asset is not a known argument; did you mean asset_id?");
-    expect((await call(host(), "tools/call", { name: "call_tool", arguments: { name: "set_blnd" } }))!.error!.message).toContain("did you mean set_blend?");
+    expect((await call(host(), "tools/call", { name: "call_tool", arguments: { name: "set_pictur" } }))!.error!.message).toContain("did you mean set_picture?");
   });
 
   it("runs a command and reports tool errors as results the model can read", async () => {
@@ -222,7 +221,7 @@ describe("MCP AI tools", () => {
   it("routes to the app's AI tools with only the options given", async () => {
     const h = host() as ReturnType<typeof host> & { aiCalls: unknown[][] };
     const r = await call(h, "tools/call", { name: "remove_silences", arguments: { clip_id: "c1", padding: 0.2 } });
-    expect(r?.result).toMatchObject({ content: [{ type: "text", text: JSON.stringify({ removed: 2 }) }] });
+    expect(JSON.parse(text(r))).toMatchObject({ removed: 2 });
     await call(h, "tools/call", { name: "normalize_loudness", arguments: { clip_ids: ["c1", "c2"] } });
     await call(h, "tools/call", { name: "remove_background", arguments: { clip_id: "c3" } });
     await call(h, "tools/call", { name: "sync_audio", arguments: { clip_id: "c4", video_clip_id: "c1", mute_camera: true } });
@@ -1017,7 +1016,9 @@ it("returns a running job, reuses retries, and collects the complete finished an
   // Let registry completion and the original MCP answer settle.
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(await invoke("job_status", { job_id: first.job_id })).toMatchObject({ state: "done", result: answer });
-  expect(await invoke("job_status", {})).toEqual([expect.objectContaining({ job_id: first.job_id, state: "done" })]);
+  const [row] = (await invoke("job_status", {})) as Record<string, unknown>[];
+  expect(row).toMatchObject({ job_id: first.job_id, state: "done", note: expect.stringContaining("has its answer") });
+  expect(row.result).toBeUndefined();
 });
 
 it("cancel_job aborts the host work and job_status never publishes its late answer", async () => {

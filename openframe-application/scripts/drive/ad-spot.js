@@ -94,9 +94,17 @@ async (page) => {
   const big = added(await call("add_text", { text: "ROAST", start: 4.7, duration: 2.4, y: -0.02, style: { size: 360, letterSpacing: 12, color: "#ffffff", shadow: { color: "#00000066", blur: 30, y: 6 } } }))[0].id;
   await call("set_animation", { clip_id: big, slot: "in", type: "letterRise", duration: 0.8 });
   await call("set_animation", { clip_id: big, slot: "out", type: "fade", duration: 0.3 });
-  const behind = await rpc("text_behind_subject", { clip_id: shotB, text_clip_ids: [big] });
+  let behind = await rpc("text_behind_subject", { clip_id: shotB, text_clip_ids: [big] });
+  // Without a GPU the matte outlasts one answer: follow its job.
+  for (let job; !behind.result.isError && (job = JSON.parse(behind.result.content[0].text)).job_id && !job.result; ) {
+    if (job.state !== "running") throw new Error(`text_behind_subject: ${job.error ?? job.state}`);
+    behind = await rpc("job_status", { job_id: job.job_id, wait: 45 });
+  }
   if (behind.result.isError) details.textBehind = { ok: /download|internet|network|fetch/i.test(behind.result.content[0].text), skipped: behind.result.content[0].text };
-  else details.textBehind = { ok: !!JSON.parse(behind.result.content[0].text).subject_clip_id };
+  else {
+    const answer = JSON.parse(behind.result.content[0].text);
+    details.textBehind = { ok: !!(answer.result ?? answer).subject_clip_id };
+  }
   await call("add_ad_element", { element: "lower_third", start: 7.2, duration: 2.2, headline: "Mia Chen", subline: "Head roaster" });
 
   // ---- the offer -------------------------------------------------------------------------

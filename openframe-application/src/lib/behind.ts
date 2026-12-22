@@ -103,6 +103,6 @@ export function hiddenNote(p: Project, h: Hidden, text: string, master?: number)
   const at = +framesToSeconds(h.frame, p.fps).toFixed(2);
   return {
     message: `"${text.replace(/\s+/g, " ").slice(0, 24)}" is ${pct(h.share)} hidden behind the subject (${h.subjectId}) at ${at} s${master !== undefined ? `, against ${pct(master)} in the master` : ""}: past ${pct(HIDDEN_LIMIT)} its words no longer read`,
-    fix: `move the title where the subject is not (set_param transform.y, or an export_versions override {clip_id: "${h.titleId}", y}), make it larger, or show it in front: set_clip_enabled ${h.subjectId} false (an override {clip_id: "${h.subjectId}", hidden: true} in a version)`,
+    fix: `move the title where the subject is not (set_param transform.y, or an export_versions override {clip_id: "${h.titleId}", y}), make it larger, or show it in front: set_clip ${h.subjectId} enabled false (an override {clip_id: "${h.subjectId}", hidden: true} in a version)`,
   };
 }

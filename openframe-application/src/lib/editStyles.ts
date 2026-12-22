@@ -14,6 +14,8 @@ export interface EditStyle {
   label: string;
   /** What it looks like and what it suits, one line. */
   blurb: string;
+  /** What it is for, in a few words: the tool list has room for no more. */
+  suits: string;
   /** The caption look (lib/captionLooks.ts), which styles key words too, and how many words show at once. */
   captions: { look: string; words: number };
   /** The shortest pause cut out, seconds. */
@@ -41,6 +43,7 @@ export const EDIT_STYLES = {
   boldPunch: {
     label: "Bold punch",
     blurb: "Big capitals one to three words at a time, punch-ins on the key words, no pauses. Business, motivation, podcast clips.",
+    suits: "business, motivation",
     captions: { look: "boldPunch", words: 3 },
     pause: 0.25,
     jump: 1.15,
@@ -54,6 +57,7 @@ export const EDIT_STYLES = {
   pill: {
     label: "Moving pill",
     blurb: "Sentence-case captions with a colored pill moving to the word being said, cutaways and cards. Tutorials, tech, explainers.",
+    suits: "tutorials, tech",
     captions: { look: "pill", words: 4 },
     pause: 0.4,
     jump: 1.15,
@@ -66,6 +70,7 @@ export const EDIT_STYLES = {
   serifAccent: {
     label: "Serif accent",
     blurb: "Quiet captions with the key word in an italic serif, a slow push on every shot, film grade. Stories, essays, interviews.",
+    suits: "stories, essays",
     captions: { look: "serifAccent", words: 5 },
     pause: 0.6,
     jump: 1.12,
@@ -78,6 +83,7 @@ export const EDIT_STYLES = {
   quiet: {
     label: "Quiet word",
     blurb: "One small word at a time, no zooms, soft matte picture. Calm, reflective, premium brands.",
+    suits: "calm, premium",
     captions: { look: "quiet", words: 1 },
     pause: 0.6,
     jump: 1,
@@ -89,6 +95,7 @@ export const EDIT_STYLES = {
   stack: {
     label: "Split stack",
     blurb: "The speaker over a second video (gameplay, a process, a demo), huge captions on the seam, fast cuts. Needs second_asset_id.",
+    suits: "over a second video",
     captions: { look: "stack", words: 2 },
     pause: 0.2,
     jump: 1.12,
@@ -101,6 +108,7 @@ export const EDIT_STYLES = {
   marker: {
     label: "Paper and marker",
     blurb: "Handwritten captions on paper strips, vintage color, shutter clicks on cutaways. History, true stories, commentary.",
+    suits: "history",
     captions: { look: "marker", words: 4 },
     pause: 0.4,
     jump: 1.15,
@@ -113,6 +121,7 @@ export const EDIT_STYLES = {
   clean: {
     label: "Clean",
     blurb: "Readable captions, tight pauses, gentle punch-ins at the cuts, no effects. A safe default for any speaker.",
+    suits: "any speaker",
     captions: { look: "clean", words: 5 },
     pause: 0.4,
     jump: 1.12,

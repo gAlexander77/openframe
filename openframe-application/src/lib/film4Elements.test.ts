@@ -242,14 +242,14 @@ describe("a join into a file's silence (I)", () => {
     const r = heard(mix(0.03), edge({ silentBefore: { seconds: 0.25, in: 8 }, rollTo: 3 }));
     expect(r.dip_db).toBeLessThanOrEqual(-10);
     expect(r.silent_before).toBe(0.25);
-    expect(r.verdict).toMatch(/c_m2's file is silent for 0\.25 s just before its in-point \(7\.75-8 s of the file\), so the crossfade fades into that silence and a longer one deepens the hole: move the join where both files sound, e\.g\. a bar later \(roll_edit to 3 s\)/);
-    expect(r.fix).toEqual({ tool: "roll_edit", args: { clip_id: "c_m1", to: 3 } });
+    expect(r.verdict).toMatch(/c_m2's file is silent for 0\.25 s just before its in-point \(7\.75-8 s of the file\), so the crossfade fades into that silence and a longer one deepens the hole: move the join where both files sound, e\.g\. a bar later \(trim_clip mode roll to 3 s\)/);
+    expect(r.fix).toEqual({ tool: "trim_clip", args: { clip_id: "c_m1", mode: "roll", to: 3 } });
     // A longer crossfade, as the tester tried: the same diagnosis.
-    expect(heard(mix(0.1), edge({ faded: 0.1, silentBefore: { seconds: 0.25, in: 8 }, rollTo: 3 })).fix?.tool).toBe("roll_edit");
+    expect(heard(mix(0.1), edge({ faded: 0.1, silentBefore: { seconds: 0.25, in: 8 }, rollTo: 3 })).fix?.args.mode).toBe("roll");
     // With no bar to move to, the verdict says where, and no fix is guessed.
     const bare = heard(mix(0.03), edge({ silentBefore: { seconds: 0.25, in: 8 } }));
     expect(bare.fix).toBeUndefined();
-    expect(bare.verdict).toMatch(/roll_edit it to a bar line where the incoming file sounds/);
+    expect(bare.verdict).toMatch(/trim_clip mode roll, to a bar line where the incoming file sounds/);
   });
 
   it("never suggests a crossfade the join already has", () => {
@@ -258,7 +258,7 @@ describe("a join into a file's silence (I)", () => {
     for (let i = N - 96; i < N + 96; i++) x[i] = 0;
     const r = heard(x, edge({}));
     expect(r.fix).toBeUndefined();
-    expect(r.verdict).toMatch(/the 0\.03 s crossfade is already set: move the join \(roll_edit\)/);
+    expect(r.verdict).toMatch(/the 0\.03 s crossfade is already set: move the join \(trim_clip mode roll\)/);
     // A butt cut still gets its crossfade.
     expect(heard(x, edge({ faded: 0 })).fix).toEqual({ tool: "set_crossfade", args: { clip_id: "c_m1", seconds: 0.03 } });
   });
@@ -276,13 +276,13 @@ describe("a join into a file's silence (I)", () => {
     const join = { ...heard(mix(0.03), edge({ clips: [m1, m2], silentBefore: { seconds: 0.25, in: 8 }, rollTo: 12 })), at: 10 };
     const f = checkProject(p, "any", { joins: [join] }).findings.find((x) => x.rule === "click_at_join")!;
     expect(f.message).toMatch(/file is silent for 0\.25 s just before its in-point/);
-    expect(f.fix).toBe(`roll_edit clip_id ${m1} to 12 (a bar later), where both files sound`);
+    expect(f.fix).toBe(`trim_clip mode roll clip_id ${m1} to 12 (a bar later), where both files sound`);
     const words = personFindings(p, [f])[0];
     expect(words.detail).toMatch(/silent for 0\.25 s just before where it starts/);
     expect(words.action).toMatch(/Roll tool/);
     // Without a measured silence, a crossfade already set is not asked for again.
     const plain = { ...heard(mix(0.03), edge({ clips: [m1, m2] })), at: 10, dip_db: -13 };
-    expect(checkProject(p, "any", { joins: [plain] }).findings.find((x) => x.rule === "click_at_join")!.fix).toMatch(/^roll_edit the join .+ a 0\.03 s crossfade is already set/);
+    expect(checkProject(p, "any", { joins: [plain] }).findings.find((x) => x.rule === "click_at_join")!.fix).toMatch(/^trim_clip mode roll the join .+ a 0\.03 s crossfade is already set/);
   });
 });
 

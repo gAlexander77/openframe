@@ -64,7 +64,7 @@ async (page) => {
     drums: clipsById[drums],
   };
   const listed = await page.evaluate(async () => (await window.videoEditor.mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools.map((t) => t.name));
-  details.listed = { ok: ["set_audio_filter", "set_reverb", "set_echo", "set_tape_stop", "measure_loudness"].every((n) => listed.includes(n)) };
+  details.listed = { ok: ["set_sound", "measure_loudness"].every((n) => listed.includes(n)) };
 
   // ---- analysis helpers in the page ---------------------------------------------
   await page.evaluate(() => {

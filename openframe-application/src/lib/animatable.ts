@@ -34,22 +34,22 @@ const ROWS: Row[] = [
   { path: "transform.y", on: visual },
   { path: "transform.scale", on: visual },
   // The vertical scale is drawn only once the scale is not uniform.
-  { path: "transform.scaleY", on: visual, needs: (c) => ("transform" in c && c.transform.scaleY === undefined ? "its scale is uniform: set_uniform_scale with uniform false first, or key transform.scale" : null) },
+  { path: "transform.scaleY", on: visual, needs: (c) => ("transform" in c && c.transform.scaleY === undefined ? "its scale is uniform: set_picture uniform_scale false first, or key transform.scale" : null) },
   { path: "transform.rotation", on: visual },
   { path: "transform.anchorX", on: visual },
   { path: "transform.anchorY", on: visual },
   // Perspective tilt (ADR-069 to ADR-071's render work).
   { path: `transform.${any(TILT_PARAMS)}`, on: visual },
-  { path: `shadow.${any(SHADOW_PARAMS)}`, on: visual, needs: (c) => ("shadow" in c && c.shadow ? null : "it has no drop shadow: set_shadow first") },
-  { path: `border.${any(BORDER_PARAMS)}`, on: visual, needs: (c) => ("border" in c && c.border ? null : "it has no border: set_border first") },
+  { path: `shadow.${any(SHADOW_PARAMS)}`, on: visual, needs: (c) => ("shadow" in c && c.shadow ? null : "it has no drop shadow: set_picture shadow first") },
+  { path: `border.${any(BORDER_PARAMS)}`, on: visual, needs: (c) => ("border" in c && c.border ? null : "it has no border: set_picture border first") },
   { path: "opacity", on: (c) => "opacity" in c },
   { path: "volume", on: sound },
   { path: "pan", on: sound },
   { path: `adjust.${any(Object.keys(DEFAULT_ADJUST))}`, on: graded },
   { path: `adjust.hsl.${any(HSL_BANDS)}.<hue|saturation|lightness>`, on: graded },
   { path: `adjust.wheels.${any(WHEELS)}.<r|g|b|y>`, on: graded },
-  { path: "adjust.lut.intensity", on: graded, needs: (c) => ("adjust" in c && c.adjust.lut ? null : "it has no LUT: apply_lut first") },
-  { path: "adjust.colorize.amount", on: graded, needs: (c) => ("adjust" in c && c.adjust.colorize ? null : "it is not colorized: set_colorize first") },
+  { path: "adjust.lut.intensity", on: graded, needs: (c) => ("adjust" in c && c.adjust.lut ? null : "it has no LUT: set_color lut first") },
+  { path: "adjust.colorize.amount", on: graded, needs: (c) => ("adjust" in c && c.adjust.colorize ? null : "it is not colorized: set_color colorize first") },
   { path: "effects.<index|id|type>.<param>", on: (c) => "effects" in c },
   { path: "mask.<x|y|width|height|rotation|feather|radius>", on: visual, needs: (c) => ("mask" in c && c.mask ? null : "it has no mask: set_mask first") },
   { path: `shape.${any(SHAPE_PARAMS)}`, on: (c) => c.type === "color" && !!c.shape },
@@ -59,13 +59,13 @@ const ROWS: Row[] = [
     on: visual,
     needs: (c, path) => {
       const target = path.split(".")[1] as WiggleTarget;
-      return "wiggle" in c && c.wiggle?.[target] ? null : `it has no ${target} wiggle: set_wiggle target ${target} first`;
+      return "wiggle" in c && c.wiggle?.[target] ? null : `it has no ${target} wiggle: set_picture wiggle target ${target} first`;
     },
   },
-  { path: "lowpass.cutoff", on: sound, needs: (c) => ("lowpass" in c && c.lowpass ? null : "it has no low-pass filter: set_audio_filter type lowpass first") },
-  { path: "highpass.cutoff", on: sound, needs: (c) => ("highpass" in c && c.highpass ? null : "it has no high-pass filter: set_audio_filter type highpass first") },
-  { path: "reverb.mix", on: sound, needs: (c) => ("reverb" in c && c.reverb ? null : "it has no reverb: set_reverb first") },
-  { path: "echo.mix", on: sound, needs: (c) => ("echo" in c && c.echo ? null : "it has no echo: set_echo first") },
+  { path: "lowpass.cutoff", on: sound, needs: (c) => ("lowpass" in c && c.lowpass ? null : "it has no low-pass filter: set_sound filter type lowpass first") },
+  { path: "highpass.cutoff", on: sound, needs: (c) => ("highpass" in c && c.highpass ? null : "it has no high-pass filter: set_sound filter type highpass first") },
+  { path: "reverb.mix", on: sound, needs: (c) => ("reverb" in c && c.reverb ? null : "it has no reverb: set_sound reverb first") },
+  { path: "echo.mix", on: sound, needs: (c) => ("echo" in c && c.echo ? null : "it has no echo: set_sound echo first") },
   // Titles: the type's size, tracking and color, drawn per frame once the
   // text renderer interpolates them (the 2026-10-18 render work).
   { path: "style.size", on: (c) => c.type === "text" },
@@ -80,8 +80,8 @@ const patterns = ROWS.map((r) => new RegExp(`^${r.path.replace(/\./g, "\\.").rep
 /** Shape keys that only draw when the shape has the part they shape. */
 function shapeNeeds(c: Clip, path: string): string | null {
   if (c.type !== "color" || !c.shape) return null;
-  if (path === "shape.stroke.width" && !c.shape.stroke) return "the shape has no outline: set_shape stroke_width first";
-  if (path === "shape.gradient.angle" && !c.shape.gradient) return "the shape has no gradient: set_shape gradient first";
+  if (path === "shape.stroke.width" && !c.shape.stroke) return "the shape has no outline: set_picture shape stroke_width first";
+  if (path === "shape.gradient.angle" && !c.shape.gradient) return "the shape has no gradient: set_picture shape gradient first";
   if (path === "shape.height" && c.shape.kind === "line") return "a line has no height: key shape.stroke.width for its thickness";
   return null;
 }
@@ -98,7 +98,7 @@ export function animatablePaths(c: Clip): string[] {
 export const ANIMATABLE_PATHS = ROWS.map((r) => r.path);
 
 /** What this clip lacks before `path` shows on it ("it has no border:
- * set_border first"), or null: set_param refuses a part a clip lacks with
+ * set_picture border first"), or null: set_param refuses a part a clip lacks with
  * it (ADR-108). */
 export function partNeeds(c: Clip, path: string): string | null {
   const i = patterns.findIndex((re, j) => ROWS[j].on(c) && re.test(path));

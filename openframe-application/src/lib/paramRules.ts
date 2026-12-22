@@ -23,16 +23,16 @@ interface Look {
 const OWNED: [RegExp, string][] = [
   [/^start$/, "move_clip"],
   [/^duration$/, "trim_clip"],
-  [/^(in|imageIn)$/, "slip_clip"],
+  [/^(in|imageIn)$/, "trim_clip mode slip"],
   [/^speed$/, "set_speed"],
-  [/^speedCurve\./, "set_speed_curve"],
+  [/^speedCurve\./, "set_speed curve"],
   [/^transitionOut\./, "set_transition"],
   [/^anim(In|Out|Loop)\./, "set_animation"],
   [/^crossfade$/, "set_crossfade"],
-  [/^anchor\./, "set_anchor"],
-  [/^keyframes\./, "add_keyframe"],
-  [/^counter\./, "set_counter"],
-  [/^cutout\./, "set_background_removal"],
+  [/^anchor\./, "pin_to_footage"],
+  [/^keyframes\./, "set_keyframes"],
+  [/^counter\./, "set_text counter"],
+  [/^cutout\./, "remove_background"],
 ];
 
 /** The command that sets this field and what must move with it, if any. */

@@ -336,12 +336,12 @@ export function joinTargets(p: Project): { trackId: Id; at: number; clips: [Id, 
  * to change first where none fits (crossfadeJoin's rules). */
 function joinFix(p: Project, a: Id, b: Id, seconds: number, heard?: EdgeReport): string {
   // A join into silence, or one with the crossfade already: move it (ADR-125).
-  if (heard?.fix?.tool === "roll_edit") return `roll_edit clip_id ${a} to ${heard.fix.args.to} (a bar ${Number(heard.fix.args.to) > heard.at ? "later" : "earlier"}), where both files sound`;
-  if (heard?.silent_before !== undefined) return `roll_edit the join (clip_id ${a}) to a bar line where ${b}'s file sounds before its in-point (set_music_grid gives the bars)`;
+  if (heard?.fix?.args.mode === "roll") return `trim_clip mode roll clip_id ${a} to ${heard.fix.args.to} (a bar ${Number(heard.fix.args.to) > heard.at ? "later" : "earlier"}), where both files sound`;
+  if (heard?.silent_before !== undefined) return `trim_clip mode roll the join (clip_id ${a}) to a bar line where ${b}'s file sounds before its in-point (analyze_music gives the bars)`;
   const j = crossfadeJoin(p, a);
   if (j?.why && /own speed/.test(j.why)) return `set_fades fade_out ${seconds} on ${a} and fade_in ${seconds} on ${b} (a crossfade needs both at their own speed)`;
   if (j?.why && /very start of its file/.test(j.why)) return `trim_clip the start of ${b} later (it starts at its file's start, so nothing can rise before the cut), then set_crossfade clip_id ${a} seconds ${seconds}`;
-  if (j && j.plays >= seconds - 1e-3) return `roll_edit the join (clip_id ${a}) where both files sound: a ${j.plays} s crossfade is already set`;
+  if (j && j.plays >= seconds - 1e-3) return `trim_clip mode roll the join (clip_id ${a}) where both files sound: a ${j.plays} s crossfade is already set`;
   return `set_crossfade clip_id ${a} seconds ${seconds}`;
 }
 
@@ -657,7 +657,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
     if (c.caption && c.wordTimes?.length === 1 && wordByWord.has(track.id)) {
       // Up for as long as it is said; its run is judged below as the line it makes.
     } else if (c.caption && inRun.has(c.id)) {
-      if (seconds < CHUNK_MIN) add({ rule: "caption_too_fast", level: "warning", ...where0, at: sec(s.start), message: `A caption of a line shown a few words at a time flashes by: "${c.text}" for ${seconds.toFixed(2)} s (each chunk at least ${CHUNK_MIN} s)`, fix: "join it to the chunk before or after (fewer, longer chunks), or trim_clip it longer" });
+      if (seconds < CHUNK_MIN) add({ rule: "caption_too_fast", level: "warning", ...where0, at: sec(s.start), message: `A caption of a line shown a few words at a time flashes by: "${c.text}" for ${seconds.toFixed(2)} s (each chunk at least ${CHUNK_MIN} s)`, fix: "longer chunks: auto_captions words_per_caption 3 (or add_voiceover caption_words 3); a single one can stay" });
     } else if (c.caption) {
       const { cps, met } = captionReading({ start: 0, end: seconds, text: c.text });
       if (!met) {
@@ -729,7 +729,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   for (const { finding } of textOverlaps(p, texts)) add(finding);
 
   if (kind === "ad") for (const { clip_id, at, message } of upscaledShots(p)) {
-    add({ rule: "source_upscaled", level: "tip", clip_id, at, message, fix: "Inspect the detail with preview_frame. Try a wider frame_region and add_callout, or use a higher-resolution recording." });
+    add({ rule: "source_upscaled", level: "tip", clip_id, at, message, fix: "Inspect the detail with preview_frames at. Try a wider frame_region and add_callout, or use a higher-resolution recording." });
   }
 
   // Callouts that ride their footage off the frame (ADR-125), measured as
@@ -788,7 +788,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
     const uses = mediaUsage(p.tracks, p.compounds);
     for (const id of measured.mediaMissing) {
       const on = uses.get(id);
-      if (on) add({ rule: "media_missing", level: "error", clip_id: on[0].clipId, clip_ids: on.map((u) => u.clipId), at: sec(on[0].start), message: `${getAsset(p, id)?.name ?? id} can't be read: its file was moved, renamed or deleted, or its drive or address is not there`, fix: "put the file back, or import_media the file from where it is now and relink_media to it" });
+      if (on) add({ rule: "media_missing", level: "error", clip_id: on[0].clipId, clip_ids: on.map((u) => u.clipId), at: sec(on[0].start), message: `${getAsset(p, id)?.name ?? id} can't be read: its file was moved, renamed or deleted, or its drive or address is not there`, fix: "put the file back, or import_media the file from where it is now and point the clips at it: call_tool relink_media" });
     }
   }
 

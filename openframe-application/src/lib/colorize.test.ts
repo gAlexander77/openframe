@@ -50,7 +50,7 @@ describe("colorize (ADR-105)", () => {
 
   it("keyframes the amount, keys at `at` once keyed, and off removes it with its keys", () => {
     const { p, id } = sprite();
-    expect(keyframeProblem(clipOf(p, id), "adjust.colorize.amount")).toContain("set_colorize first");
+    expect(keyframeProblem(clipOf(p, id), "adjust.colorize.amount")).toContain("set_color colorize first");
     let q = runCommand(p, "set_colorize", { clip_ids: [id], color: "#ffb347", amount: 0 });
     expect(keyframeProblem(clipOf(q, id), "adjust.colorize.amount")).toBeNull();
     q = runCommand(q, "add_keyframe", { clip_id: id, path: "adjust.colorize.amount", at: 0, value: 0 });

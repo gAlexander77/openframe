@@ -460,7 +460,7 @@ export function verdict(m: LineMeasure, medianLufs: number | null): Fix[] {
     fixes.push({ problem: `${db > 0 ? "quieter" : "louder"} than the other lines by ${round(Math.abs(db), 1)} LU`, tool: "set_param", args: { clip_ids: [m.clipId], path: "volume", value: round(Math.min(4, m.volume * Math.pow(10, db / 20)), 3) } });
   }
   if (m.truePeak !== null && m.truePeak > R.truePeakMax)
-    fixes.push(m.compressed ? { problem: `peaks at ${m.truePeak} dBTP`, tool: "set_param", args: { clip_ids: [m.clipId], path: "volume", value: round(m.volume * Math.pow(10, (R.truePeakMax - 0.5 - m.truePeak) / 20), 3) } } : { problem: `peaks at ${m.truePeak} dBTP`, tool: "set_compressor", args: { clip_ids: [m.clipId], preset: "voice" } });
+    fixes.push(m.compressed ? { problem: `peaks at ${m.truePeak} dBTP`, tool: "set_param", args: { clip_ids: [m.clipId], path: "volume", value: round(m.volume * Math.pow(10, (R.truePeakMax - 0.5 - m.truePeak) / 20), 3) } } : { problem: `peaks at ${m.truePeak} dBTP`, tool: "set_sound", args: { clip_ids: [m.clipId], compressor: { preset: "voice" } } });
   // The margin is this line's alone (the line window): duck_under_speech's
   // min_line_lu holds every line to a minimum, each dipping as deep as it
   // needs, the music's present dip kept as the least.

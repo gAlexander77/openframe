@@ -21,7 +21,7 @@ function setup() {
 describe("what set_param takes (ADR-152)", () => {
   it("sends the fields that move other clips to their own commands", () => {
     const { video, set } = setup();
-    for (const [path, command] of [["start", "move_clip"], ["duration", "trim_clip"], ["in", "slip_clip"], ["speed", "set_speed"], ["speedCurve.points", "set_speed_curve"], ["transitionOut.duration", "set_transition"], ["animIn.duration", "set_animation"]])
+    for (const [path, command] of [["start", "move_clip"], ["duration", "trim_clip"], ["in", "trim_clip mode slip"], ["speed", "set_speed"], ["speedCurve.points", "set_speed curve"], ["transitionOut.duration", "set_transition"], ["animIn.duration", "set_animation"]])
       expect(set(video, path, 1), path).toThrow(`use ${command}`);
   });
 

@@ -87,7 +87,7 @@ function soundOf(p: Project, videoId: Id): { project: Project; id: Id } {
   if (getAsset(p, v.assetId)?.hasAudio === false) throw new Error(`${videoId} has no sound (its file is silent)`);
   if (v.muted) {
     const mate = soundMate(p, v);
-    if (!mate) throw new Error(`${videoId} is muted and no detached sound of it is in sync with it on the timeline (sync_to_clip lines one up again)`);
+    if (!mate) throw new Error(`${videoId} is muted and no detached sound of it is in sync with it on the timeline (sync_audio lines one up again)`);
     return { project: p, id: mate.id };
   }
   const before = new Set(p.tracks.flatMap((t) => t.clips.map((c) => c.id)));
@@ -113,7 +113,7 @@ export function splitEdit(p: Project, leftId: Id, rightId: Id, by: number): Spli
   let q = b.project;
   // Both sounds on one track, so the cut between them can roll.
   const la = findClip(q, a.id)!, ra = findClip(q, b.id)!;
-  const apart = `the sounds of ${leftId} and ${rightId} (${a.id}, ${b.id}) no longer meet: roll_edit or trim_clip them by hand`;
+  const apart = `the sounds of ${leftId} and ${rightId} (${a.id}, ${b.id}) no longer meet: trim_clip them by hand`;
   if (clipEnd(la.clip) !== ra.clip.start) throw new Error(apart);
   if (la.track.id !== ra.track.id) {
     const from = la.clip.start, len = clipEnd(ra.clip) - from;

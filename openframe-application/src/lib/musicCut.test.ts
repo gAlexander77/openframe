@@ -71,7 +71,7 @@ describe("cut_music", () => {
     expect(nearestLine({ bpm: 120, firstDownbeat: 0 }, 14.3, "beat")).toBe(14.5);
     expect(nearestLine({ bpm: 120, firstDownbeat: 0 }, 14.3, "bar")).toBe(14);
     const bare = withSong({ ...song(), musicGrid: undefined });
-    expect(() => runCommand(bare.p, "cut_music", { clip_id: bare.id, from: 14, to: 30 })).toThrow(/no grid.*set_music_grid/);
+    expect(() => runCommand(bare.p, "cut_music", { clip_id: bare.id, from: 14, to: 30 })).toThrow(/no grid.*analyze_music/);
     const q = runCommand(bare.p, "cut_music", { clip_id: bare.id, from: 14.3, to: 30.3, snap: "none", crossfade: 0 });
     const [a, b] = clipsOf(q, bare.track);
     expect(b.in - (a.in + a.duration / 30)).toBeCloseTo(16, 6);

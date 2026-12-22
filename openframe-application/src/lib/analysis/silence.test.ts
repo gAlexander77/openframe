@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectSilences, findSilences, levelsDb, percentile, totalLength } from "./silence";
+import { detectSilences, findSilences, levelsDb, percentile, totalLength, union } from "./silence";
 
 const RATE = 16000;
 
@@ -124,6 +124,12 @@ describe("findSilences", () => {
     expect(res.ranges).toEqual([]);
     const noHyst = detectSilences(lv, 0.02, 4, { ...fixed, minSilence: 0.02, hysteresisDb: 0 });
     expect(noHyst.ranges.length).toBe(100);
+  });
+
+  it("joins silences with filler words, so nothing is cut twice", () => {
+    const silences = [{ start: 1, end: 2 }, { start: 5, end: 6 }], fillers = [{ start: 1.8, end: 2.3 }, { start: 4, end: 4.2 }, { start: 5.2, end: 5.5 }];
+    expect(union([...silences, ...fillers])).toEqual([{ start: 1, end: 2.3 }, { start: 4, end: 4.2 }, { start: 5, end: 6 }]);
+    expect(silences[0].end).toBe(2);
   });
 
   it("padding wider than a pause leaves nothing to cut", () => {

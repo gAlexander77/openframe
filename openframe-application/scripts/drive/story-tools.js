@@ -31,7 +31,7 @@ async (page) => {
 
   // ---- the tools are listed, and the playbook names them --------------------
   const listed = (await rpc("tools/list", {})).result.tools.map((t) => t.name);
-  const added = ["jl_cut", "add_counter", "set_counter", "add_credits", "highlight_words", "add_progress_bar", "export_frame"];
+  const added = ["jl_cut", "add_text", "set_text", "add_credits", "set_caption_look", "add_progress_bar", "export_video"];
   details.listed = { ok: added.every((n) => listed.includes(n)), missing: added.filter((n) => !listed.includes(n)) };
   const book = text(await call("help", { topic: "documentary" }));
   details.playbook = { ok: /get_transcript/.test(book) && /jl_cut/.test(book) && /add_credits/.test(book), length: book.length };

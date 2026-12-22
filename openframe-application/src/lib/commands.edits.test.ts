@@ -44,6 +44,11 @@ describe("numbers sent as strings", () => {
     const schema = { type: "object" as const, properties: { at: { type: "number" as const }, name: { type: "string" as const }, points: { type: "array" as const, items: { type: "number" as const } } } };
     expect(coerceNumbers({ at: "-2.5e1", name: "7", points: ["1", ".5", "x"] }, schema)).toEqual({ at: -25, name: "7", points: [1, 0.5, "x"] });
   });
+  it("reads a number as the string a choice spells it with: fps 30", () => {
+    const p = shots([0, 2]);
+    expect(runCommand(p, "set_project", { fps: 30 }).fps).toEqual(runCommand(p, "set_project", { fps: "30" }).fps);
+    expect(() => runCommand(p, "set_project", { fps: 31 })).toThrow("args.fps must be one of");
+  });
 });
 
 describe("roll_edit", () => {

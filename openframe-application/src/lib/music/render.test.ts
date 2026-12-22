@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { planMusic, type MusicRequest } from "./arrange";
 import { renderMusic } from "./render";
-import { balance, monoAt, stats } from "./measure";
-import { musicStructure } from "../analysis/beats";
+import { stats } from "./measure";
 import { TruePeakMeter, toDbtp } from "../analysis/truePeak";
 import { renderEvent, VOICED } from "./instruments";
-import { STEM_OF, STEMS, STYLE_IDS, type Part } from "./styles";
+import { RATE, short } from "./shortPlan";
+import { STEM_OF, STEMS, type Part } from "./styles";
 
 // Renders are seconds of work each: these stay short. The headless drive
 // (scripts/drive/generate-music.js) renders every style at full length.
-const RATE = 24000;
-const short = (style: MusicRequest["style"], extra: Partial<MusicRequest> = {}) => planMusic({ style, seed: 11, sections: [{ name: "intro", bars: 2 }, { name: "build", bars: 2 }, { name: "drop", bars: 4 }, { name: "outro", bars: 2 }], ...extra });
 
 describe("rendering", { timeout: 60000 }, () => {
   it("masters to -14 LUFS under -1 dBTP, clean: no clipping, no DC, silent at the end", () => {
@@ -70,60 +67,5 @@ describe("rendering", { timeout: 60000 }, () => {
       // No step bigger than the note's own peak at its first sample.
       expect(Math.abs(out.L[Math.round(0.5 * RATE)]), part).toBeLessThan(0.6 * peak + 1e-6);
     }
-  });
-});
-
-describe("what analyze_music hears", { timeout: 60000 }, () => {
-  it("finds the tempo, the drop and the sections the plan wrote", () => {
-    const p = planMusic({ style: "launch", seed: 4, sections: [{ name: "intro", bars: 4 }, { name: "build", bars: 4 }, { name: "drop", bars: 8 }, { name: "outro", bars: 2 }] });
-    const r = renderMusic(p, { rate: 22050 });
-    const m = musicStructure(monoAt(r.mix[0], r.mix[1], r.rate, 22050), 22050);
-    expect(Math.abs(m.bpm - p.bpm)).toBeLessThan(1);
-    expect(m.drops.length).toBe(1);
-    expect(Math.abs(m.drops[0] - p.drops[0])).toBeLessThanOrEqual(p.bar);
-    // (A ring-out outro has no onsets for the beat tracker: analyze_music
-    // hears it as the end of the drop before it.)
-    for (const s of p.sections.slice(1, -1)) expect(m.sections.some((x) => Math.abs(x.start - s.start) <= p.bar), `${s.name} at ${s.start}`).toBe(true);
-  });
-});
-
-describe("balance", { timeout: 90000 }, () => {
-  it("measures each style's spectrum in a plausible range", () => {
-    for (const style of STYLE_IDS) {
-      const r = renderMusic(short(style), { rate: RATE });
-      const b = balance(r.mix[0], r.mix[1], r.rate);
-      expect(b.low + b.mid + b.high).toBeCloseTo(1, 3);
-      expect(b.low, style).toBeGreaterThan(0.25);
-      expect(b.mid, style).toBeGreaterThan(0.03);
-      expect(b.slope, style).toBeLessThan(1);
-      expect(b.slope, style).toBeGreaterThan(-8);
-    }
-  });
-});
-
-describe("brightness", { timeout: 120000 }, () => {
-  it("tilts the balance both ways, the loudness and true peak held, the stems still adding up", () => {
-    const plan = short("corporate");
-    const at = (b: number) => renderMusic(plan, { rate: RATE, brightness: b, stems: b === 1 });
-    const [dark, plain, bright] = [at(-1), at(0), at(1)];
-    const bal = (r: ReturnType<typeof at>) => balance(r.mix[0], r.mix[1], RATE);
-    const [d, p, b] = [bal(dark), bal(plain), bal(bright)];
-    expect(b.high).toBeGreaterThan(p.high * 2);
-    expect(d.high).toBeLessThan(p.high / 2);
-    expect(b.low).toBeLessThan(p.low);
-    expect(b.slope).toBeGreaterThan(p.slope);
-    for (const r of [dark, plain, bright]) {
-      expect(Math.abs(r.master.lufs + 14)).toBeLessThan(0.3);
-      expect(r.master.true_peak_dbtp).toBeLessThanOrEqual(-0.95);
-    }
-    let worst = 0;
-    for (let i = 0; i < bright.mix[0].length; i += 7) worst = Math.max(worst, Math.abs(STEMS.reduce((a, s) => a + bright.stems![s][0][i], 0) - bright.mix[0][i]));
-    expect(worst).toBeLessThan(1e-5);
-  });
-
-  it("brightens the launch style by default, as measured against its reference", () => {
-    const plan = short("launch");
-    const def = renderMusic(plan, { rate: RATE }), set = renderMusic(plan, { rate: RATE, brightness: 0.4 });
-    expect(Array.from(def.mix[0].subarray(0, 4000))).toEqual(Array.from(set.mix[0].subarray(0, 4000)));
   });
 });

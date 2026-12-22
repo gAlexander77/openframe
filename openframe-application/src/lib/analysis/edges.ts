@@ -182,7 +182,7 @@ export function edgeReport(L: Float32Array, R: Float32Array, rate: number, t0: n
         const quiet = e.silentBefore && r.dip_db <= DIP_DB ? e.silentBefore : undefined;
         if (quiet) {
           r.silent_before = quiet.seconds;
-          const where = e.rollIntoSilence ? `, or into the nearby silent stretch (roll_edit to ${e.rollTo} s)` : e.rollTo !== undefined ? `, e.g. a bar ${e.rollTo > e.at ? "later" : "earlier"} (roll_edit to ${e.rollTo} s)` : " (roll_edit it to a bar line where the incoming file sounds)";
+          const where = e.rollIntoSilence ? `, or into the nearby silent stretch (trim_clip mode roll to ${e.rollTo} s)` : e.rollTo !== undefined ? `, e.g. a bar ${e.rollTo > e.at ? "later" : "earlier"} (trim_clip mode roll to ${e.rollTo} s)` : " (trim_clip mode roll, to a bar line where the incoming file sounds)";
           problems.push(`a ${-r.dip_db} dB hole at the cut: ${e.clips[1]}'s file is silent for ${quiet.seconds} s just before its in-point (${+(quiet.in - quiet.seconds).toFixed(3)}-${+quiet.in.toFixed(3)} s of the file), so ${e.faded ? "the crossfade fades" : "a crossfade would fade"} into that silence and a longer one deepens the hole: move the join where both files sound${where}`);
         } else if (r.dip_db <= -40) problems.push("silence for a few milliseconds at the cut, heard as a dropout");
         else if (r.dip_db <= DIP_DB) problems.push(`a ${-r.dip_db} dB hole for a few milliseconds at the cut (${e.faded ? `under the ${e.faded} s crossfade` : "a butt cut's click guard"}), heard as a tick`);
@@ -236,9 +236,9 @@ export function edgeReport(L: Float32Array, R: Float32Array, rate: number, t0: n
       const seconds = ringStep || (r.tail_cut_db !== undefined && r.tail_cut_db >= TAIL_DB) ? 0.25 : 0.03;
       // Never the crossfade the join has already: move the join instead.
       const elsewhere = r.silent_before !== undefined || e.faded >= seconds - 1e-3;
-      if (real && e.kind === "join" && elsewhere && e.rollTo !== undefined) r.fix = { tool: "roll_edit", args: { clip_id: e.clips[0], to: e.rollTo } };
+      if (real && e.kind === "join" && elsewhere && e.rollTo !== undefined) r.fix = { tool: "trim_clip", args: { clip_id: e.clips[0], mode: "roll", to: e.rollTo } };
       else if (real && e.kind === "join" && elsewhere) {
-        if (r.silent_before === undefined) r.verdict += `; the ${e.faded} s crossfade is already set: move the join (roll_edit) where both files sound`;
+        if (r.silent_before === undefined) r.verdict += `; the ${e.faded} s crossfade is already set: move the join (trim_clip mode roll) where both files sound`;
       } else if (real && e.kind === "join") r.fix = { tool: "set_crossfade", args: { clip_id: e.clips[0], seconds } };
       else if (real && e.kind === "end") r.fix = { tool: "set_fades", args: { clip_ids: [e.clips[0]], fade_out: 0.3 } };
       else if (real && e.kind === "start") r.fix = { tool: "set_fades", args: { clip_ids: [e.clips[0]], fade_in: 0.05 } };

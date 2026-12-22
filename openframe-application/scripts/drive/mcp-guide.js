@@ -3,7 +3,8 @@
 // hints; help answers a playbook and a tool; list_catalog has an index and
 // sections; a prompt comes back filled in; guide and catalog resources
 // read; and the new commands work over MCP (set_fades in seconds,
-// set_blend, duplicate_clips).
+// set_picture, duplicate_clips). The list is short, and every tool that is
+// not in it still runs, by its own name or through call_tool (ADR-157).
 async (page) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.reload();
@@ -30,8 +31,8 @@ async (page) => {
   const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
   details.hints = { ok: tools.every((t) => t.title && t.annotations) && byName.preview_frames.annotations.readOnlyHint && byName.delete_clips.annotations.destructiveHint, count: tools.length };
   const ad = await call("help", { topic: "ad" });
-  const tool = await call("help", { topic: "set_canvas_fill" });
-  details.help = { ok: /End card/.test(ad) && /fill/.test(tool) && /Example/.test(tool) };
+  const tool = await call("help", { topic: "set_picture" }), older = await call("help", { topic: "set_canvas_fill" });
+  details.help = { ok: /end_card/.test(ad) && /canvas_fill/.test(tool) && /Example/.test(tool) && /set_picture/.test(older) };
   const index = await call("list_catalog");
   const effects = await call("list_catalog", { section: "effects" });
   details.catalog = { ok: index.sections.includes("sound_effects") && index.text_templates.includes("lowerThird") && effects.some((e) => e.id === "glow" && e.params.threshold), sections: index.sections.length };
@@ -48,14 +49,15 @@ async (page) => {
   const music = added.added_clips.find((c) => c.type === "audio");
   const faded = await call("set_fades", { clip_ids: [music.id], fade_in: 0.5, fade_out: 1.5 });
   const color = (await call("describe_project")).tracks.flatMap((t) => t.clips).find((c) => c.type === "color");
-  await call("set_blend", { clip_ids: [color.id], mode: "screen" });
+  await call("set_picture", { clip_ids: [color.id], blend: "screen" });
   const dup = await call("duplicate_clips", { clip_ids: [color.id] });
-  // The short list (ADR-149): a client that asks for it is offered the tools
-  // that make a video, and call_tool runs one it was not offered.
-  const core = (await page.evaluate(() => window.videoEditor.mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, "core"))).result.tools;
+  // Three lists: the usual one, a shorter one for a small model (ADR-149)
+  // and every tool (ADR-157). call_tool runs one that was not offered.
+  const offered = (set) => page.evaluate((set) => window.videoEditor.mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" }, set).then((r) => r.result.tools), set);
+  const [core, full] = [await offered("core"), await offered("full")];
   const size = (list) => JSON.stringify(list).length;
   const through = await call("call_tool", { name: "set_blend", arguments: { clip_ids: [dup.added_clips[0].id], mode: "multiply" } });
-  details.short = { ok: core.length < 60 && core.some((t) => t.name === "call_tool") && !core.some((t) => t.name === "set_blend") && size(core) < size(tools) / 3 && through.changed_clips[0].blend === "multiply", tools: core.length, bytes: size(core), all: tools.length, all_bytes: size(tools) };
+  details.short = { ok: core.length < 60 && core.some((t) => t.name === "call_tool") && !core.some((t) => t.name === "set_blend") && size(core) < size(tools) * 0.6 && tools.length < 110 && !byName.set_blend && size(tools) < size(full) * 0.7 && full.some((t) => t.name === "set_blend") && through.changed_clips[0].blend === "multiply", tools: core.length, bytes: size(core), listed: tools.length, listed_bytes: size(tools), all: full.length, all_bytes: size(full) };
   details.commands = { ok: faded.changed_clips[0].fade_in === 0.5 && faded.changed_clips[0].fade_out === 1.5 && dup.added_clips[0].start === 4 && dup.added_clips[0].blend === "screen", name: proj.name };
   // A variant to work by hand: the copy opens, the original stays saved.
   const copy = await call("save_project_copy", { name: `${proj.name} 16x9` });

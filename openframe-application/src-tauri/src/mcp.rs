@@ -67,13 +67,13 @@ pub struct McpInfo {
 struct McpRequest {
     id: u64,
     body: String,
-    /// "core" when the client asked for the short tool list.
+    /// "core" or "full" when the client asked for that tool list.
     tools: Option<String>,
 }
 
-/// Which tool list a request path asks for: `/mcp` every tool,
-/// `/mcp?tools=core` the short one (src/lib/mcp.ts offeredTools). `None`
-/// for any other path.
+/// Which tool list a request path asks for: `/mcp` the usual one,
+/// `/mcp?tools=core` a shorter one, `/mcp?tools=full` every tool
+/// (src/lib/mcp.ts offeredTools). `None` for any other path.
 pub fn tools_for(path: &str) -> Option<Option<String>> {
     let (route, query) = path.split_once('?').unwrap_or((path, ""));
     (route == "/mcp").then(|| {
@@ -417,14 +417,20 @@ pub fn tools_changed(last: &mut Option<String>, reply: &str) -> bool {
     changed
 }
 
+/// The path the stdio bridge posts to: `--core-tools` offers its client
+/// the short tool list, `--full-tools` every tool.
+fn bridge_path(mut args: impl Iterator<Item = String>) -> &'static str {
+    args.find_map(|a| match a.as_str() {
+        "--core-tools" => Some("/mcp?tools=core"),
+        "--full-tools" => Some("/mcp?tools=full"),
+        _ => None,
+    })
+    .unwrap_or("/mcp")
+}
+
 /// `openframe --mcp-stdio`: one JSON-RPC message per line in, one out.
-/// With `--core-tools` the client is offered the short tool list.
 pub fn run_stdio_bridge() {
-    let path = if std::env::args().any(|a| a == "--core-tools") {
-        "/mcp?tools=core"
-    } else {
-        "/mcp"
-    };
+    let path = bridge_path(std::env::args());
     let token = config_dir_for_bridge()
         .and_then(|d| std::fs::read_to_string(token_path(&d)).ok())
         .unwrap_or_default();
@@ -527,6 +533,12 @@ mod tests {
         assert_eq!(tools_for("/mcp?x=1&tools=core"), Some(Some("core".into())));
         assert_eq!(tools_for("/mcpx"), None);
         assert_eq!(tools_for("/other?tools=core"), None);
+        let path = |flags: &[&str]| bridge_path(flags.iter().map(|f| f.to_string()));
+        assert_eq!(path(&["openframe", "--mcp-stdio"]), "/mcp");
+        for set in ["core", "full"] {
+            let asked = path(&["openframe", "--mcp-stdio", &format!("--{set}-tools")]);
+            assert_eq!(tools_for(asked), Some(Some(set.into())));
+        }
     }
 
     #[test]

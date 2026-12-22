@@ -9,7 +9,8 @@
 // --images also writes every image a tool returns to that folder and adds
 // its path to the answer as text, for clients that cannot show images.
 // A client that posts to /mcp?tools=core is offered the short tool list
-// (about 50 tools and call_tool for the rest): for a small model.
+// (about 50 tools and call_tool for the rest), for a small model; one that
+// posts to /mcp?tools=full is offered every tool.
 // Media: import_media takes the dev server's URLs, e.g.
 // http://localhost:1420/fixtures/media/music-30s.mp3.
 
@@ -39,7 +40,7 @@ http
     for await (const chunk of req) body += chunk;
     let out;
     try {
-      // /mcp?tools=core asks for the short tool list, as on the desktop server.
+      // ?tools=core or ?tools=full picks the tool list, as on the desktop server.
       const tools = new URL(req.url, "http://localhost").searchParams.get("tools") ?? undefined;
       out = await page.evaluate(([m, t]) => window.videoEditor.mcp(m, t), [JSON.parse(body), tools]);
     } catch (e) {

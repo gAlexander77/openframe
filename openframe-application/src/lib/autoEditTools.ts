@@ -18,7 +18,7 @@ const bool = (description: string): JsonSchema => ({ type: "boolean", descriptio
 const obj = (properties: Record<string, JsonSchema>, required: string[] = [], description?: string): JsonSchema => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false, ...(description ? { description } : {}) });
 const list = (items: JsonSchema, description: string): JsonSchema => ({ type: "array", items, description });
 
-const style = str(`The look: ${EDIT_STYLE_IDS.map((id) => `${id} (${EDIT_STYLES[id].blurb})`).join("; ")} Default ${DEFAULT_EDIT_STYLE}`, { enum: EDIT_STYLE_IDS });
+const style = str(`The look, default ${DEFAULT_EDIT_STYLE}: ${EDIT_STYLE_IDS.map((id) => `${id} (${EDIT_STYLES[id].suits})`).join(", ")}`, { enum: EDIT_STYLE_IDS });
 const music: JsonSchema = { anyOf: [bool("false: no music"), obj({ asset_id: str("Your own song"), style: str("A bed made here in this style", { enum: STYLE_IDS }) })], description: "false for none; {asset_id} for your own; {style} for one made here. Default: the music already there, else the look's own quiet bed" };
 
 /** What apply_edit_style and make_short both take. */
@@ -133,7 +133,7 @@ export const autoEditTools: AppTool[] = [
   },
   {
     name: "apply_edit_style",
-    description: "Put a named short-form look on the talking video already on the timeline, in one undo step: punch-ins on cuts and key words, cutaways and titles on spoken phrases, captions, hook, color, sound effects, music under the voice, levels, then the check. Applying another look takes the last one away first, so looks can be tried in turn. Cut the pauses first (remove_silences). make_short does all of it from a recording. Answers what was added, the check's findings and six frames.",
+    description: "Put a named short-form look on the talking video already on the timeline, in one undo step: punch-ins on cuts and key words, cutaways and titles on spoken phrases, captions, hook, color, sound effects, music under the voice, levels, then the check. Applying another look takes the last one away first, so looks can be tried in turn. Cut the pauses first (remove_silences). make_short does all of it from a recording. Answers what was added, the check's findings and six frames.\n\nThe looks: " + EDIT_STYLE_IDS.map((id) => `${id}: ${EDIT_STYLES[id].blurb}`).join(" "),
     inputSchema: obj(styling),
     call: run("apply_edit_style"),
   },

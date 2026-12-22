@@ -274,7 +274,7 @@ export async function previewAudio(req: AuditionRequest): Promise<AuditionAnswer
   const solo = req.solo ?? "mix";
   const stems = stemsOf(p);
   const ids = solo === "mix" ? p.tracks.map((t) => t.id) : stems[ROLE[solo]];
-  if (!ids.length) throw new Error(`No ${ROLE[solo as Exclude<Solo, "mix">]} tracks to hear. describe_project names each audio track's role; update_track role sets one.`);
+  if (!ids.length) throw new Error(`No ${ROLE[solo as Exclude<Solo, "mix">]} tracks to hear. describe_project names each audio track's role; edit_track update role sets one.`);
   const heard = solo === "mix" ? p : isolateTracks(p, ids);
   const signal = projectWork.capture();
   const tid = toast("Rendering the sound", "progress");
