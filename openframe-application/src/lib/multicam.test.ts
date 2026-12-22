@@ -4,6 +4,7 @@ import { runCommand, type CommandReport } from "./commands";
 import { createProject, createTrack } from "./project/defaults";
 import { findClip } from "./project/ops";
 import { layerAt } from "./render/plan";
+import { angleAt, anglesAt, programOf, showAngle } from "./multicam";
 import type { Project, VideoClip, VisualClip } from "./project/types";
 
 const fps = { num: 30, den: 1 };
@@ -72,5 +73,39 @@ describe("switch_angles", () => {
     expect(() => runCommand(p, "switch_angles", { angles: [w, c], cuts: [{ at: 4, angle: r }] })).toThrow("is not one of the angles");
     expect(() => runCommand(p, "switch_angles", { angles: [w, r], cuts: [] })).toThrow("an angle is a picture");
     expect(() => runCommand(p, "switch_angles", { angles: [w], cuts: [] })).toThrow("two or more");
+  });
+});
+
+// The AI tools' Angle switch card (ADR-156): one button per angle.
+describe("switching from the playhead", () => {
+  const angles = (p: Project) => anglesAt(p, [], 30);
+  it("finds the angles stacked at the playhead, or the picked ones", () => {
+    const { p, w, c, r } = shoot();
+    expect(angles(p).map((x) => x.id).sort()).toEqual([w, c].sort());
+    expect(anglesAt(p, [w, c, r], 9999)).toHaveLength(2);
+    expect(anglesAt(p, [], 9999)).toEqual([]);
+  });
+  it("shows an angle until the next switch, one press at a time", () => {
+    const { p } = shoot();
+    const [top, under] = angles(p).map((x) => x.id);
+    expect(programOf(angles(p))).toEqual([{ at: 0, angle: top }]);
+    let q = showAngle(p, angles(p), under, 90);
+    q = showAngle(q, angles(q), top, 180);
+    q = showAngle(q, angles(q), under, 30);
+    expect(programOf(angles(q))).toEqual([{ at: 0, angle: top }, { at: 30, angle: under }, { at: 180, angle: top }]);
+    expect(angleAt(programOf(angles(q)), 100)).toBe(under);
+    q = showAngle(q, angles(q), under, 0);
+    expect(programOf(angles(q))[0]).toEqual({ at: 0, angle: under });
+  });
+  it("hands back when an angle is shorter than the others", () => {
+    let { p } = shoot();
+    const [top, under] = angles(p).map((x) => x.id);
+    p = { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((x) => (x.id === top ? { ...x, start: 60, duration: 120 } : x)) })) };
+    const at = (q: Project) => anglesAt(q, [], 90);
+    expect(programOf(at(p))).toEqual([{ at: 0, angle: under }, { at: 60, angle: top }, { at: 180, angle: under }]);
+    let q = showAngle(p, at(p), under, 90);
+    expect(programOf(at(q))).toEqual([{ at: 0, angle: under }, { at: 60, angle: top }, { at: 90, angle: under }]);
+    q = showAngle(q, at(q), top, 120);
+    expect(programOf(at(q)).slice(-2)).toEqual([{ at: 120, angle: top }, { at: 180, angle: under }]);
   });
 });

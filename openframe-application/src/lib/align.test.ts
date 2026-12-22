@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { hitClipAt, alignClips, distributeClips, frameClips, frameRegion, groupBoxes, otherBoxes, scaleClips, snapBox, snapLines, type Box } from "./align";
+import { hitClipAt, alignClips, distributeClips, frameClips, frameRegion, framingOf, groupBoxes, otherBoxes, scaleClips, snapBox, snapLines, type Box } from "./align";
 import { clipForAsset, createColorClip, createProject, createTrack } from "./project/defaults";
 import type { Clip, Project } from "./project/types";
 import { layerAt } from "./render/plan";
@@ -245,4 +245,19 @@ it("hit-tests a rotated cropped box, not its enclosing rectangle", () => {
   c.transform.rotation = 0; c.crop.left = .5;
   expect(hitClipAt(p, 0, 800, 540)).toBeUndefined();
   expect(hitClipAt(p, 0, 1100, 540)?.id).toBe(c.id);
+});
+
+it("names the framing a clip has, for the inspector's Fit, Fill and Blur", () => {
+  const p = createProject({ width: 1080, height: 1920 });
+  p.assets = [{ id: "a", kind: "video", name: "a.mp4", src: "a", duration: 5, width: 1920, height: 1080, hasVideo: true, hasAudio: false }];
+  const c = clipForAsset(p.assets[0], 0, p.fps);
+  p.tracks[0].clips = [c];
+  const now = (q: Project) => framingOf(q, at(q, c.id) as never);
+  expect(now(p)).toBe("fit");
+  const filled = frameClips(p, [c.id], "fill", 0);
+  expect(now(filled)).toBe("fill");
+  (at(p, c.id) as { canvas?: unknown }).canvas = { type: "blur", amount: 50 };
+  expect(now(p)).toBe("blur");
+  at(p, c.id).transform.x = 0.2;
+  expect(now(p)).toBeNull();
 });

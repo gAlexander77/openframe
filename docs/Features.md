@@ -62,8 +62,8 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   without starting speech recognition. Find highlights uses an existing log
   as supporting picture evidence: reactions, changed text/people and motion
   spikes, with reasons labeled "picture"; sound keeps the larger weight
-  ([[ADR-146 The shot log supports highlight ranking and paired analysis]]). The browser build explains that shot
-  logs need the desktop app ([[ADR-145 The shot log is a second transcript written locally]]).
+  ([[ADR-146 The shot log supports highlight ranking and paired analysis]]). The browser build does not list the
+  tab: shot logs need the desktop app ([[ADR-145 The shot log is a second transcript written locally]]).
 - Import from the picker, by dropping files anywhere in the window, or on
   the timeline (which also places them).
 - **Web build: imports by address are kept** in the browser's storage, as
@@ -144,7 +144,7 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
 
 ## Timeline
 
-- **Timeline index:** the library's Timeline tab lists the open timeline's
+- **Timeline index:** the library's More > Timeline index lists the open timeline's
   clips, including a compound's contents while editing it. Search clip or
   media names, any line of a title or caption, or a kind; filter by kind
   and sort by start, name or track. Each row shows its track, timecode,
@@ -213,16 +213,22 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   take meet with something cut out between them, every other piece is
   drawn a little larger (default 1.15) about where a framed face sits, so
   the cut reads as a change of shot size. Calling again never compounds;
-  `off` removes them. Agents and the assistant only
+  `off` removes them. For a person: the Punch-in cuts card in AI tools, and
+  a button in Remove silences' notice (ADR-156)
   ([[ADR-148 Punch-ins keep what they applied, angles switch by held opacity, a slideshow is ordinary clips]]).
 - **Multicam** (`switch_angles`): camera angles stacked on tracks and in
   sync (`sync_audio` now lines up a second camera by its sound) are cut
   between with opacity keys that hold, so nothing is split, sync cannot
   slip and a second call replaces the program; `sound_from` keeps one
-  sound. Hard cuts only. Agents and the assistant only (ADR-148).
+  sound. Hard cuts only (ADR-148). For a person: Sync audio takes two
+  selected videos, and the Angle switch card in AI tools has a button for
+  each camera at the playhead (ADR-156).
 - **Slideshow** (`add_slideshow`): pictures or clips end to end, each
   filling the frame with a slow steady move and a transition at every
-  cut, as ordinary clips. Agents and the assistant only (ADR-148).
+  cut, as ordinary clips (ADR-148). For a person: check two or more
+  pictures in Media, right-click, Make a slideshow.
+- **J cut / L cut into next clip** in the clip menu, for two videos with
+  sound of their own: `split_edit` at half a second, one undo step.
 - **For agents, after a blind test** (ADR-148): `move_clip` with
   `mode: "insert"` reorders (the gap closes, room is made where the clip
   lands); `preview_media` with `shots: true` reads a video file as a shot
@@ -520,9 +526,10 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   picture through scale, rotation and flips, and scales with delivery size;
   zero preserves the hard edge. `set_crop` accepts `feather`, including
   alongside a ratio.
-- **Fit / Fill / Stretch** under Transform (Resolve's and Premiere's
-  framing; `frame_clips`): fit shows the whole picture, fill covers the
-  canvas and crops the overflow, stretch covers it exactly; each centers.
+- **Fit / Fill / Blur** at the top of the Video tab, Stretch under Advanced
+  (Resolve's and Premiere's framing; `frame_clips`): fit shows the whole
+  picture, fill covers the canvas and crops the overflow, blur fits it over
+  a blurred copy of itself, stretch covers the canvas exactly; each centers.
 - **Motion path** (Premiere's): a selected picture whose position is
   keyframed shows the dashed line its center travels, with a dot at each
   position key, so a tracked or reframed path reads at a glance.
@@ -684,12 +691,15 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   removal controls, top-to-bottom reordering, reset including effect keys,
   Enable/Disable all, and undoable Remove all. Text/captions are supported.
   Tabs wrap at narrow widths so none are hidden offscreen.
+- **The tab stays** from one clip to the next of the same kind, and adding
+  an effect opens Effects at the new one (ADR-156).
+- **Advanced** (closed until used) holds Stretch, Tilt X/Y and the anchor.
 - **Copy/Paste effects** between visual clips (including text/captions and
   adjustment layers), or onto a multi-selection in one undo step. Appends
   independent effect instances and animation; preserves existing effects
   and other clip settings. A session clipboard keeps normal clip/keyframe
   copying separate ([[ADR-038 Copied effects preserve animation and get new identities]]).
-- **Anchor point** (Premiere's): Anchor X/Y under Transform, as shares of
+- **Anchor point** (Premiere's): Anchor X/Y under Advanced, as shares of
   the picture's size from its center. The anchor sits at the position, and
   scale and rotation (inspector, handles, keyframes) turn about it; the
   viewer marks it with a crosshair. Align still lines up the picture.
@@ -1037,20 +1047,25 @@ element rows stay private, and captions stay on top.
   generator, After Effects' Numbers): a title whose `{n}` runs from one
   number to another and then holds: a statistic counting up, a price, a
   countdown or a stopwatch (`format` number, plain or time). It is an
-  ordinary title in every other way. Agents and the assistant only; no
-  button yet ([[ADR-147 Story tools reuse the title, the roll and the detached sound]]).
+  ordinary title in every other way. Text > Templates has a Counter; its
+  start, end and seconds are in the Text tab ([[ADR-147 Story tools reuse the title, the roll and the detached sound]]).
 - **Credits roll** (`add_credits`; Premiere's roll, Resolve's scroll): lines
   travel up the frame at one steady speed, each crossing in `line_seconds`
   (default 6) or the whole roll in `duration`. It is made of grouped
   titles of up to eight lines, each on screen only while it crosses.
-  Check does not judge a roll by its time on screen. Agents and the
-  assistant only.
+  Check does not judge a roll by its time on screen. Text > Templates has
+  Credits, and a Progress bar (`add_progress_bar`).
 - **Caption keywords** (`highlight_words`; CapCut's keyword highlight):
   chosen words take a color, font, weight, italics or size in every caption
   at once, whole words in any case; what is left out comes from the caption
   look (Serif accent's keywords are Instrument Serif italic at 135%);
-  `clear` takes it off. Agents and the assistant
-  only.
+  `clear` takes it off. For a person: Highlight
+  words, under the looks in the Captions tab.
+- **A look before the captions**: the Captions tab opens on its looks; the
+  one picked is what Generate captions makes.
+- **Titles sized to the frame**: a new title on a tall canvas starts in the
+  upper third, fitted to the width, and a sticker lands clear of titles
+  (`src/lib/titleSpot.ts`).
 
 ## Generated music
 
@@ -1132,6 +1147,9 @@ makes a 13 s one). Times are timeline seconds.
   up, or a shot's own count. One long clip gives many shots (each reads on
   from where the last stopped); a source window past the file's end slides
   back, and a file too short for its slot ends on an earlier beat.
+  For a person: **Cut clips to beat** on the Beat markers card, from the
+  clips selected on the timeline (which keep their looks) or the files
+  checked in Media; **Add beat hits** beside it replaces its own hits.
 - **Hits on the beat** (`add_beat_hits`): flash (blown out to white),
   zoom punch, camera shake, RGB split, glow or zoom blur, several as one
   hit, on beats, bars, the main track's cuts or given times. Each is a
@@ -1221,7 +1239,7 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   reading-time limits it could not meet; its existing Accurate model option
   can help with recognizer errors, which still need editorial review.
 
-- **Remove silences**, **Split scenes**, **Beat markers**, **Normalize
+- **Remove silences** (every piece left is selected), **Split scenes**, **Beat markers**, **Normalize
   loudness** (EBU R128, to −14/−16/−23/−24 LUFS, the true peak under
   its ceiling, −2 dBTP for ATSC's −24; `spec` names one; a mono clip
   is measured as it plays through the mix's equal-power center pan, -3 dB
@@ -1542,9 +1560,9 @@ A quiet recording need not leave the music nearly silent.
   desktop app saves `<name>.srt` beside the export; the web build
   downloads it. Agents get its path as `captions_file`
   ([[ADR-080 MP3 by LAME in WebAssembly, captions leave an export four ways]]).
-- **Save frame as PNG** from the player (the camera button, File menu,
-  Mod+Shift+E, Premiere's Export Frame key): the frame under the playhead
-  at the project's size, without the export dialog. Agents write any
+- **Save frame** as PNG or JPEG from the player (the camera button's menu),
+  the File menu and the Export dialog; Mod+Shift+E (Premiere's Export Frame
+  key) writes the PNG: the frame under the playhead at the project's size. Agents write any
   frame as a PNG or JPEG with `export_frame` (a cover or thumbnail), to
   the Videos folder or a folder they name, in the desktop app (ADR-147).
 - Frame-exact and sample-synced (the export drive reads the framecode
@@ -1559,6 +1577,9 @@ A quiet recording need not leave the music nearly silent.
   limiter held: reaching the target shows as success (green, a check);
   a mix held short of it is a warning, with how far under it landed. Gain alone stopped the RacePulse promo at -17 LUFS of -14;
   with the limiter it measures -14.3 in ffmpeg, peaks at -0.9 dBTP.
+- **Defaults that follow the canvas**: a 9:16 project opens on TikTok, Reels
+  and Shorts, and Check on Social short; a person's own choice is kept, for
+  9:16 and for the other shapes apart (ADR-156).
 - **Presets** at the top of the dialog: YouTube 1080p and 4K, TikTok,
   Reels and Shorts, Small file (720p), High quality master (HEVC),
   Animated GIF and Audio only (WAV); changed settings read Custom and can
@@ -1610,9 +1631,13 @@ A quiet recording need not leave the music nearly silent.
 - **Solid color** in the Adjustment tab (CapCut's color background): a
   white layer on a new top track at the playhead, its color set in the
   inspector; drag it to place it.
-- CapCut's tabs: Media, Audio, Text, Stickers, Effects, Transitions,
-  Captions, Filters, Adjustment, with category sub-navigation; then AI
-  tools, Markers, Timeline and Check.
+- **One row of named tabs**, as in CapCut: Media, Audio, Text, Captions, AI
+  tools, Effects, Transitions, Stickers, Filters, Adjustment, with category
+  sub-navigation. What does not fit waits in **More**, with Check, Markers,
+  Timeline index and Layouts (Shot log too in the desktop app)
+  ([[ADR-156 The library is one row of names, and defaults follow the canvas]]).
+- **Media** shows its filters past a dozen files or once a folder exists,
+  and a card's checkbox on hover, focus or while something is checked.
 - **Check** (also File > Check project, and the Export dialog's Check
   row): the agent's `check_project`, run for a person on request, with
   the same measuring (each title's contrast on the rendered picture, the
@@ -1783,10 +1808,9 @@ results include an icon, title and next-step hint. See [[Icons]] for the mapping
 
 ### Compact layouts and keyboard controls
 
-Library tabs lay out in balanced rows (all twelve in one row at 2560 px, six
-and six below), keeping every destination visible; where labels would need a
-third row or a quarter of a short panel, the tabs show icons alone, named by
-tooltips (`src/lib/libraryLayout.ts`). Below 300 px the catalog categories
+Library tabs keep to one labeled row at every width: the main ones that fit,
+in order, then More, whose menu names the rest; an open tab is always in the
+row (`src/lib/libraryLayout.ts`). Below 300 px the catalog categories
 move above the cards as wrapping chips, so cards keep two columns. The media
 browser's folder filter sits with the others and Favorites only is a heart
 toggle beside the views; AI tool cards tile two across in a wide library.

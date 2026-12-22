@@ -15,7 +15,8 @@ import * as ops from "../lib/project/ops";
 import { framesToSeconds } from "../lib/time";
 import { hearClip, speechClips } from "./transcript";
 import { withScripts } from "../lib/scriptWords";
-import type { TextStyle } from "../lib/project/types";
+import { CAPTION_LOOKS } from "../lib/captionLooks";
+import type { Project, TextStyle } from "../lib/project/types";
 import { platform } from "../platform";
 import { store } from "./store";
 import { dismiss, toast, updateToast } from "./toast";
@@ -25,10 +26,33 @@ export { captionClips, currentCaptions } from "../lib/captions";
 
 let running: AbortController | null = null;
 
+const LOOK_KEY = "ve.captionLook";
+
+/** The look generated captions get: the last one picked in the Captions
+ * tab, a per-viewer preference; Classic is how add_captions makes them. */
+function captionLook(): string {
+  try {
+    const id = localStorage.getItem(LOOK_KEY);
+    if (id && CAPTION_LOOKS[id]) return id;
+  } catch {
+    /* storage blocked: the default */
+  }
+  return "classic";
+}
+
+export function setCaptionLook(look: string) {
+  setCaptionsUi({ look });
+  try {
+    localStorage.setItem(LOOK_KEY, look);
+  } catch {
+    /* storage blocked: the choice lasts until the app closes */
+  }
+}
+
 /** The Captions tab's choices, and its job while one runs: here rather than
  * in the tab, which is gone while another one shows. */
-interface CaptionsUi { language: string; model: string; replace: boolean; oneWord: boolean; busy: TranscribeProgress | null }
-let ui: CaptionsUi = { language: "english", model: ASR_MODELS[1].id, replace: true, oneWord: false, busy: null };
+interface CaptionsUi { language: string; model: string; replace: boolean; oneWord: boolean; look: string; busy: TranscribeProgress | null }
+let ui: CaptionsUi = { language: "english", model: ASR_MODELS[1].id, replace: true, oneWord: false, look: captionLook(), busy: null };
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -50,7 +74,18 @@ const STAGE: Record<TranscribeProgress["stage"], string> = {
   transcribing: "Recognizing speech",
 };
 
-export async function generateCaptions(opts: { model: string; language: string | null; replace: boolean; oneWord?: boolean }) {
+/** Add captions and give a look, or any of set_caption_look's settings, to
+ * the new ones only: captions already there keep theirs. */
+function addStyled(p: Project, captions: Caption[], replace: boolean, args: Record<string, unknown>): Project {
+  const old = new Set(p.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+  const next = runCommand(p, "add_captions", { captions, replace });
+  if (!Object.keys(args).length) return next;
+  const styled = runCommand({ ...next, tracks: next.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => !old.has(c.id)) })) }, "set_caption_look", args);
+  const made = new Map(styled.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
+  return { ...next, tracks: next.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => made.get(c.id) ?? c) })) };
+}
+
+export async function generateCaptions(opts: { model: string; language: string | null; replace: boolean; oneWord?: boolean; look?: string }) {
   if (running) return;
   running = new AbortController();
   setCaptionsUi({ busy: { stage: "mixing", progress: 0 } });
@@ -83,7 +118,7 @@ export async function generateCaptions(opts: { model: string; language: string |
       toast(said.length ? "The speech that was heard is no longer on the timeline" : "No speech found in the timeline's audio", "info");
       return;
     }
-    store.edit("Auto captions", (p) => runCommand(p, "add_captions", { captions: caps, replace: opts.replace }));
+    store.edit("Auto captions", (p) => addStyled(p, caps, opts.replace, opts.look && opts.look !== "classic" ? { look: opts.look } : {}));
     toast(`Added ${caps.length} captions`);
   } catch (e) {
     if ((e as Error).name !== "AbortError") toast(captionsError(e), "error");
@@ -178,17 +213,7 @@ export async function autoCaptions(_target: string, opts: { replace?: boolean; w
     // Whole-line cues take the reading time the next piece's first breath leaves them.
     if (!perCaption) caps.splice(0, caps.length, ...growToRead(caps, end));
     const old =new Set(p.tracks.flatMap((t) => t.clips.map((c) => c.id)));
-    store.edit("Auto captions", (q) => {
-      let next = runCommand(q, "add_captions", { captions: caps, replace: opts.replace !== false });
-      const fresh = { ...next, tracks: next.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => !old.has(c.id)) })) };
-      const args = { ...(opts.look ? { look: opts.look } : {}), ...(opts.style ? { style: opts.style } : {}), ...(opts.y !== undefined ? { y: opts.y } : {}) };
-      if (Object.keys(args).length) {
-        const styled = runCommand(fresh, "set_caption_look", args);
-        const made = new Map(styled.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
-        next = { ...next, tracks: next.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => made.get(c.id) ?? c) })) };
-      }
-      return next;
-    });
+    store.edit("Auto captions", (q) => addStyled(q, caps, opts.replace !== false, { ...(opts.look ? { look: opts.look } : {}), ...(opts.style ? { style: opts.style } : {}), ...(opts.y !== undefined ? { y: opts.y } : {}) }));
     const made = store.get().project.tracks.flatMap((t) => t.clips.filter((c) => !old.has(c.id) && c.type === "text" && c.caption).map((c) => ({ id: c.id, track_id: t.id, text: c.type === "text" ? c.text : "", start: framesToSeconds(c.start, p.fps), end: framesToSeconds(c.start + c.duration, p.fps) }))).sort((a, b) => a.start - b.start);
     const brief = ({ text, start, end }: typeof made[number]) => ({ text, start: +start.toFixed(3), end: +end.toFixed(3) });
     const unreadable = made.filter(c => !captionReading(c).met).map(c => ({ ...brief(c), characters_per_second: +captionReading(c).cps.toFixed(1) }));

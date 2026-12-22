@@ -18,6 +18,12 @@ async (page) => {
     ]);
   });
   await page.waitForFunction(() => document.querySelectorAll(".media-card").length === 4);
+  // Four files need no filters; folders (or a longer list) bring them (ADR-156).
+  const filters = () => page.locator(".media-filters").count();
+  const before = await filters();
+  await page.evaluate(() => window.videoEditor.exec("edit_media_folder", { action: "create", name: "Drive" }));
+  await page.locator(".media-filters").waitFor();
+  details.filtersWait = { ok: before === 0 && await filters() === 1 };
   const original = await page.evaluate(() => ({ project: JSON.stringify(window.videoEditor.project()), revision: window.videoEditor.state().revision }));
   details.importOrder = { ok: JSON.stringify(await names()) === JSON.stringify(["Shot10.mp4", "shot2.mp4", "Music.mp3", "Cover.png"]) };
   await choose("Sort media", "name");

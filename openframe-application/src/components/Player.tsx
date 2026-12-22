@@ -9,9 +9,12 @@ import { canvasSize, ratioOf, RATIOS } from "../lib/canvas";
 import { expandGroups } from "../lib/project/groups";
 import { projectDuration } from "../lib/project/ops";
 import { formatTimecode, parseJump } from "../lib/time";
+import { withCanvas } from "../lib/versions";
 import { provide, run, tipFor } from "../state/actions";
 import { store, useEditor } from "../state/store";
+import { MenuList, useDismiss, type MenuItem } from "./Menu";
 import { MonitorMute } from "./MonitorMute";
+import { saveFrame } from "../state/export";
 import { Meter } from "./Meter";
 import { CropBar } from "./CropOverlay";
 import { TransformOverlay } from "./TransformOverlay";
@@ -247,14 +250,48 @@ function Transport() {
         <ViewerZoom />
         <CanvasRatio />
         <PreviewQuality />
-        <button className="icon-btn" aria-label="Save frame as PNG" data-tip={tipFor("saveFrame")} onClick={() => run("saveFrame")}>
-          <ImageDown />
-        </button>
+        <SaveFrame />
         <button className="icon-btn" aria-label="Full screen" data-tip={tipFor("fullscreenPreview", "Full screen")} onClick={() => run("fullscreenPreview")}>
           <Maximize2 />
         </button>
       </div>
     </div>
+  );
+}
+
+/** The frame under the playhead as a picture: exact, or small enough for a
+ * thumbnail upload. */
+function SaveFrame() {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
+  useDismiss(!!menu, box, () => setMenu(null));
+  const items: MenuItem[] = [
+    { action: "saveFrame" },
+    { label: "Save frame as JPEG", hint: "Small file", onSelect: () => void saveFrame("jpg") },
+  ];
+  return (
+    <>
+      <button
+        ref={button}
+        className="icon-btn"
+        aria-label="Save frame"
+        aria-haspopup="menu"
+        aria-expanded={!!menu}
+        data-tip="Save frame as a picture"
+        onPointerDown={(e) => menu && e.stopPropagation()}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setMenu(menu ? null : { x: r.left, y: r.bottom + 4 });
+        }}
+      >
+        <ImageDown />
+      </button>
+      {menu && (
+        <div className="ctx-anchor" ref={box} style={{ left: menu.x, top: menu.y }}>
+          <MenuList items={items} anchor={button.current} autoFocus onDone={() => { setMenu(null); button.current?.focus(); }} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -339,7 +376,7 @@ function CanvasRatio() {
       onChange={(e) => {
         const r = RATIOS.find((r) => r.label === e.target.value)!;
         const [nw, nh] = canvasSize(r.w, r.h, Math.min(w, h));
-        store.edit("Canvas size", (q) => ({ ...q, width: nw, height: nh, canvasFixed: true }));
+        store.edit("Canvas size", (q) => withCanvas(q, nw, nh));
       }}
     >
       {!ratio && <option value="">{w}×{h}</option>}

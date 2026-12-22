@@ -1,4 +1,4 @@
-﻿// Read tools and the real panel with a deterministic log; inference is desktop-only.
+// Read tools and the real panel with a deterministic log; inference is desktop-only.
 async (page) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.reload(); await page.waitForFunction(() => !!window.videoEditor);
@@ -7,7 +7,15 @@ async (page) => {
   // The tab on a project with no video yet (it once read a speech choice that did not exist).
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.getByRole("tab", { name: "Shot log", exact: true }).click();
+  // Only the desktop app can fill a shot log, so only it lists the tab (ADR-156); the panel itself is the same here.
+  await page.locator(".lib-more").click();
+  details.notListedOnTheWeb = { ok: !(await page.locator(".lib-tabs").allTextContents()).concat(await page.locator(".menu .menu-item").allTextContents()).join().includes("Shot log") };
+  await page.keyboard.press("Escape");
+  const openPanel = () => page.evaluate(async () => {
+    const url = performance.getEntriesByType("resource").map((r) => r.name).find((u) => new URL(u).pathname.endsWith("/src/state/store.ts"));
+    (await import(url)).store.set({ leftTab: "shotlog" });
+  });
+  await openPanel();
   await page.locator(".shotlog-tab").waitFor();
   details.emptyProject = { ok: !errors.length && await page.getByRole("combobox", { name: "Shot log video" }).isVisible(), errors };
   await page.getByRole("tab", { name: "Media", exact: true }).click();
@@ -45,7 +53,7 @@ async (page) => {
   details.synonymSearch = { ok: synonyms.some(m => m.start === 8 && m.matched_words.includes("cheer")), synonyms };
   const highlights = await call("find_highlights", { asset_id: assetId, count: 1, scenes: false, min_length: 1, max_length: 2 });
   details.pictureHighlights = { ok: highlights.signals.includes("shot_log") && highlights.highlights.some(h => h.reasons.some(r => r.includes("picture:") && r.includes("shot log"))), highlights };
-  await page.getByRole("tab", { name: "Shot log", exact: true }).click();
+  await openPanel();
   await page.locator(".shotlog-moment").first().waitFor();
   details.panelMoments = { ok: await page.locator(".shotlog-moment").count() === 3 };
   await page.getByRole("textbox", { name: "Search shot log" }).fill("scoreboard");

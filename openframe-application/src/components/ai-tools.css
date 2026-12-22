@@ -107,6 +107,13 @@
 .ai-run { min-width: 76px; }
 .ai-run:disabled { background: var(--bg-3); border-color: transparent; color: var(--text-3); opacity: 1; }
 
+/* What a tool's result is for, under its own button. */
+.ai-more { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ai-more .btn { flex: 1 1 auto; }
+.ai-more .ai-hint { flex: 1 0 100%; margin: 0; }
+.ai-angle { flex: 1 1 0; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-angle.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+
 .ai-progress { flex: 1; height: 4px; border-radius: 4px; background: var(--bg-3); overflow: hidden; }
 .ai-progress span {
   display: block; height: 100%; border-radius: 4px; transform-origin: left;

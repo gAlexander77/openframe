@@ -59,7 +59,8 @@ async (page) => {
     check(`${w}: preview_audio hears the butt cut, and check_project finds it`, !!heard && heard.verdict !== "clean" && heard.dip_db <= -10 && !!found && found.clip_id === ids.a && found.at === 4 && found.fix === `set_crossfade clip_id ${ids.a} seconds 0.03`, { heard, found });
 
     // The Check tab finds the same, in a person's words.
-    await page.getByRole("tab", { name: "Check" }).click();
+    await page.locator(".lib-more").click();
+    await page.locator(".menu-item", { hasText: "Check" }).click();
     await tab.getByRole("button", { name: /^Check (project|again)$/ }).click();
     await done();
     const rows = await tab.locator(".check-row").evaluateAll((els) => els.map((e) => e.dataset.rule));

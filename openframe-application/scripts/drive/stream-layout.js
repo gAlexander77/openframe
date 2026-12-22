@@ -51,7 +51,8 @@ async (page) => {
   details.undo = { ok: before === await snapshot() };
   // The human entry uses the viewer's existing crop handles before applying.
   await page.evaluate(id => window.videoEditor.select([id]), id);
-  await page.getByRole("tab", { name: "Layouts", exact: true }).click();
+  await page.locator(".lib-more").click();
+  await page.locator(".menu-item", { hasText: "Layouts" }).click();
   await page.getByRole("button", { name: "Stream: facecam over gameplay", exact: true }).click();
   await page.locator(".crop-rect").waitFor();
   details.facecamPicker = { ok: await page.getByRole("button", { name: "Apply stream layout", exact: true }).isVisible() };

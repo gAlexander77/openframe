@@ -25,7 +25,8 @@ async (page) => {
     window.videoEditor.seek(40);
     window.videoEditor.action("playInToOut");
   });
-  await page.waitForTimeout(900);
+  // Longer than the range: the first sound waits for the audio device.
+  await page.waitForFunction(() => !window.videoEditor.state().playing, null, { timeout: 10000 }).catch(() => null);
   const once = await state();
   details.inToOut = { ok: !once.playing && once.playhead === 20, ...once };
 

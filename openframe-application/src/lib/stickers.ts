@@ -5,8 +5,10 @@
 // asset, so the project file stays plain media and looks the same on a
 // machine with other fonts (ADR-025).
 
+import { boxesAt, titleZone } from "./align";
 import { placeOnTop } from "./overlays";
 import { clipForAsset } from "./project/defaults";
+import { fittedSize, textPad } from "./render/size";
 import type { Asset, Id, ImageClip, Project } from "./project/types";
 import { secondsToFrames } from "./time";
 
@@ -322,17 +324,54 @@ export interface StickerPlacement {
   scale?: number;
 }
 
+/** Where a new sticker lands: the middle, or the nearest place inside the
+ * frame's safe area where it covers no title or caption shown with it,
+ * drawn smaller when that is what it takes (a short's hook and captions
+ * leave a narrow band between them). */
+function clearSpot(p: Project, clip: ImageClip): { x: number; y: number; scale: number } {
+  const end = clip.start + clip.duration;
+  const texts = p.tracks.flatMap((t) => (t.hidden ? [] : t.clips.filter((c) => c.type === "text" && !c.disabled && c.start < end && clip.start < c.start + c.duration)));
+  let best = { x: 0, y: 0, scale: STICKER_SCALE, over: Infinity };
+  if (!texts.length) return best;
+  // boxesAt leaves out locked tracks (theirs do not move); they show all the same.
+  const boxes = boxesAt({ ...p, tracks: p.tracks.map((t) => ({ ...t, locked: false })) }, texts.map((c) => c.id), clip.start).map(({ clip: c, box }) => {
+    const pad = c.type === "text" ? textPad(p, c) * c.transform.scale : 0;
+    return { cx: box.cx, cy: box.cy, hw: box.hw - pad, hh: box.hh - pad };
+  });
+  const z = titleZone(p), size = fittedSize(p, clip), W = p.width, H = p.height;
+  for (const scale of [STICKER_SCALE, 0.2, 0.14]) {
+    const hw = (size.w * scale) / 2, hh = (size.h * scale) / 2;
+    const spots: { x: number; y: number; far: number }[] = [];
+    for (let x = -45; x <= 45; x++)
+      for (let y = -45; y <= 45; y++) {
+        const cx = (0.5 + x / 100) * W, cy = (0.5 + y / 100) * H;
+        if (cx - hw >= z.left * W && cx + hw <= (1 - z.right) * W && cy - hh >= z.top * H && cy + hh <= (1 - z.bottom) * H) spots.push({ x: x / 100, y: y / 100, far: (cx - W / 2) ** 2 + (cy - H / 2) ** 2 });
+      }
+    spots.push({ x: 0, y: 0, far: 0 });
+    for (const s of spots.sort((a, b) => a.far - b.far)) {
+      const cx = (0.5 + s.x) * W, cy = (0.5 + s.y) * H;
+      const over = boxes.reduce((sum, b) => sum + Math.max(0, Math.min(cx + hw, b.cx + b.hw) - Math.max(cx - hw, b.cx - b.hw)) * Math.max(0, Math.min(cy + hh, b.cy + b.hh) - Math.max(cy - hh, b.cy - b.hh)), 0);
+      if (over < best.over) best = { x: s.x, y: s.y, scale, over };
+      if (!over) return best;
+    }
+  }
+  return best;
+}
+
 /** Put a sticker's image on the timeline above everything at that time,
- * adding its asset if this project does not have it yet. */
+ * adding its asset if this project does not have it yet. With no place
+ * given it lands clear of the text there (clearSpot). */
 export function addStickerClip(p: Project, asset: Asset, at: StickerPlacement): { project: Project; clipId: Id } {
   const base = clipForAsset(asset, at.start, p.fps) as ImageClip;
   const motion = STICKER_MOTIONS[at.motion ?? DEFAULT_STICKER_MOTION] ?? STICKER_MOTIONS.still;
+  const q = withAsset(p, asset), duration = Math.max(1, at.duration ?? secondsToFrames(STICKER_SECONDS, p.fps));
+  const spot = at.x === undefined && at.y === undefined && at.scale === undefined ? clearSpot(q, { ...base, duration }) : { x: 0, y: 0, scale: STICKER_SCALE };
   const clip: ImageClip = {
     ...base,
-    duration: Math.max(1, at.duration ?? secondsToFrames(STICKER_SECONDS, p.fps)),
-    transform: { ...base.transform, x: at.x ?? 0, y: at.y ?? 0, scale: at.scale ?? STICKER_SCALE },
+    duration,
+    transform: { ...base.transform, x: at.x ?? spot.x, y: at.y ?? spot.y, scale: at.scale ?? spot.scale },
     ...(motion.in ? { animIn: { type: motion.in, duration: secondsToFrames(0.4, p.fps) } } : {}),
     ...(motion.loop ? { animLoop: { type: motion.loop[0], duration: secondsToFrames(motion.loop[1], p.fps) } } : {}),
   };
-  return { project: placeOnTop(withAsset(p, asset), clip, "Sticker"), clipId: clip.id };
+  return { project: placeOnTop(q, clip, "Sticker"), clipId: clip.id };
 }

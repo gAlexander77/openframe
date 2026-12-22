@@ -7,6 +7,8 @@ export interface Toast {
   id: number;
   text: string;
   kind: "info" | "error" | "progress";
+  /** More about it, in a tooltip. */
+  tip?: string;
   /** 0..1 for progress toasts. */
   progress?: number;
   /** A button on the toast (Undo); pressing it dismisses the toast. */

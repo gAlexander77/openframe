@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { ASR_MODELS, type TranscribeProgress } from "../engine/transcribe";
-import { Captions, Download, Search, Upload, WandSparkles } from "../icons";
+import { Captions, Download, Search, Type, Upload, WandSparkles } from "../icons";
 import { replaceText } from "../lib/captions";
 import { CAPTION_LOOKS } from "../lib/captionLooks";
 import { runCommand } from "../lib/commands";
-import { cancelCaptions, captionClips, exportCaptions, generateCaptions, importCaptions, setCaptionsUi, useCaptionsUi } from "../state/captions";
+import { cancelCaptions, captionClips, exportCaptions, generateCaptions, importCaptions, setCaptionLook, setCaptionsUi, useCaptionsUi } from "../state/captions";
+import { sayRefused } from "../state/lockNotice";
 import { store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { Toggle } from "./inspector/controls";
@@ -34,22 +35,63 @@ const STAGE: Record<TranscribeProgress["stage"], string> = {
   transcribing: "Recognizing speech",
 };
 
-/** CapCut's caption templates: every caption takes a look in one click. */
-function CaptionLooks() {
+/** CapCut's caption templates, there before any caption is: the one picked
+ * is what Generate captions makes, and captions already on the timeline
+ * take it in the same click. */
+function CaptionLooks({ picked, onPick, count }: { picked: string; onPick: (id: string) => void; count: number }) {
   return (
     <div className="cap-card">
       <header className="cap-head">
-        <strong>Looks</strong>
+        <Type size={16} />
+        <strong>Look</strong>
       </header>
       <div className="cap-looks">
         {Object.entries(CAPTION_LOOKS).map(([id, look]) => (
-            <button key={id} className="cap-look" aria-label={`${look.label} captions`} data-tip={`Give every caption the ${look.label} look`} onClick={() => store.edit(`Caption look ${look.label}`, (p) => runCommand(p, "set_caption_look", { look: id }))}>
+            <button
+              key={id}
+              className="cap-look"
+              aria-label={`${look.label} captions`}
+              aria-pressed={picked === id}
+              data-tip={count ? `Give every caption the ${look.label} look` : `Make captions in the ${look.label} look`}
+              onClick={() => {
+                onPick(id);
+                if (count) store.edit(`Caption look ${look.label}`, (p) => runCommand(p, "set_caption_look", { look: id }));
+              }}
+            >
               <LookSample look={id} />
               <span className="cap-look-name">{look.label}</span>
             </button>
         ))}
       </div>
+      {count > 0 && <HighlightWords />}
     </div>
+  );
+}
+
+/** CapCut's keyword highlight: the words that carry the point, colored in
+ * every caption that says them (highlight_words). */
+function HighlightWords() {
+  const [text, setText] = useState("");
+  const words = text.split(",").map((w) => w.trim()).filter(Boolean);
+  const run = (clear: boolean) => {
+    if (!words.length) return;
+    try {
+      store.edit(clear ? "Clear highlighted words" : "Highlight words", (p) => runCommand(p, "highlight_words", { words, ...(clear ? { clear } : {}) }));
+    } catch (e) {
+      sayRefused(e, `No caption says ${words.join(" or ")}`);
+    }
+  };
+  return (
+    <>
+      <label className="cap-field">
+        <span>Highlight words</span>
+        <input className="field" placeholder="free, today" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run(false)} />
+      </label>
+      <div className="cap-actions">
+        <button className="btn" disabled={!words.length} onClick={() => run(false)}>Highlight</button>
+        <button className="btn ghost" disabled={!words.length} onClick={() => run(true)}>Clear</button>
+      </div>
+    </>
   );
 }
 
@@ -58,23 +100,30 @@ function CaptionLooks() {
 export function CaptionsTab() {
   const count = useEditor((s) => captionClips(s.project).length);
   const empty = useEditor((s) => s.project.tracks.every((t) => t.clips.length === 0));
-  const { language, model, replace, oneWord, busy } = useCaptionsUi();
+  const { language, model, replace, oneWord, look, busy } = useCaptionsUi();
   const file = useRef<HTMLInputElement>(null);
 
   const english = language === "english";
   const models = ASR_MODELS.filter((m) => (english ? true : !m.englishOnly));
   const chosen = models.find((m) => m.id === model) ?? models[0];
 
-  const run = () => generateCaptions({ model: chosen.id, language: chosen.englishOnly ? null : language || null, replace, oneWord });
+  const run = () => generateCaptions({ model: chosen.id, language: chosen.englishOnly ? null : language || null, replace, oneWord, look });
 
   return (
-    <div className="lib-content captions-tab">
+    <div className="cap-panel">
+      <div className="lib-content captions-tab">
+      <CaptionLooks
+        picked={look}
+        count={count}
+        onPick={setCaptionLook}
+      />
       <div className="cap-card">
         <header className="cap-head">
           <WandSparkles size={16} />
           <strong>Auto captions</strong>
         </header>
         <p className="lib-hint">Recognizes speech in your timeline and adds editable captions. Runs on this computer — no upload, no limit.</p>
+        <div className="cap-pair">
         <label className="cap-field">
           <span>Spoken language</span>
           <select className="field" value={language} onChange={(e) => setCaptionsUi({ language: e.target.value })} disabled={!!busy}>
@@ -95,6 +144,7 @@ export function CaptionsTab() {
             ))}
           </select>
         </label>
+        </div>
         <label className="cap-field row">
           <span>One word at a time</span>
           <Toggle label="One word at a time" on={oneWord} onChange={(v) => setCaptionsUi({ oneWord: v })} />
@@ -105,26 +155,6 @@ export function CaptionsTab() {
             <Toggle label="Replace existing captions" on={replace} onChange={(v) => setCaptionsUi({ replace: v })} />
           </label>
         )}
-        {busy ? (
-          <div className="cap-progress">
-            <div className="cap-progress-text">
-              <span>{STAGE[busy.stage]}…</span>
-              <span className="num">{Math.round(busy.progress * 100)}%</span>
-            </div>
-            <div className="cap-bar">
-              <span style={{ transform: `scaleX(${busy.stage === "mixing" ? 0.05 : busy.progress})` }} />
-            </div>
-            <button className="btn ghost" onClick={cancelCaptions}>
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button className="btn primary cap-go" disabled={empty} onClick={() => void run()}>
-            <Captions size={15} /> Generate captions
-          </button>
-        )}
-        {/* Said in the card, not a tooltip: a disabled button gets no hover. */}
-        {empty && !busy && <p className="lib-hint">Add a clip with speech to the timeline first.</p>}
         <p className="lib-hint">The first run downloads the speech model ({chosen.size}); after that it works offline.</p>
       </div>
 
@@ -158,10 +188,33 @@ export function CaptionsTab() {
         <p className="lib-hint">Select any caption on the timeline to edit its words, or restyle every caption at once from its Text tab.</p>
       </div>
 
-      {count > 0 && <CaptionLooks />}
       {count > 0 && <FindReplace />}
 
       <TranscriptCard />
+      </div>
+      {/* Under the scroller: the looks above it push a button in the card off a short panel. */}
+      <div className="cap-foot">
+        {busy ? (
+          <div className="cap-progress">
+            <div className="cap-progress-text">
+              <span>{STAGE[busy.stage]}…</span>
+              <span className="num">{Math.round(busy.progress * 100)}%</span>
+            </div>
+            <div className="cap-bar">
+              <span style={{ transform: `scaleX(${busy.stage === "mixing" ? 0.05 : busy.progress})` }} />
+            </div>
+            <button className="btn ghost" onClick={cancelCaptions}>
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button className="btn primary cap-go" disabled={empty} onClick={() => void run()}>
+            <Captions size={15} /> Generate captions
+          </button>
+        )}
+        {/* Said beside it, not in a tooltip: a disabled button gets no hover. */}
+        {empty && !busy && <p className="lib-hint">Add a clip with speech to the timeline first.</p>}
+      </div>
     </div>
   );
 }

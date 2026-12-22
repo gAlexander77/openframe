@@ -409,6 +409,21 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   { id: "mp3", label: "Audio only (MP3)", settings: { video: false, audio: true, audioFormat: "mp3" } },
 ];
 
+/** What the export dialog opens with: what was last chosen for a canvas of
+ * this shape (`saved`), and until then the settings most videos of the
+ * shape are for: a 9:16 one starts as the TikTok, Reels and Shorts preset. */
+export function openingSettings(p: Project, saved: Partial<ExportSettings>): ExportSettings {
+  const social = socialPreset(p);
+  if (!social) return { ...defaultExportSettings(p), ...saved };
+  const s = { ...defaultExportSettings(p), ...social.settings, ...saved };
+  // The frame rate is not remembered, but it is part of the preset.
+  const as = { ...s, fps: social.settings.fps ?? s.fps };
+  return presetMatches(as, social) ? as : { ...s, fps: p.fps };
+}
+
+/** The preset for phone video, when the canvas has its shape. */
+export const socialPreset = (canvas: { width: number; height: number }) => EXPORT_PRESETS.find((x) => x.id === "social" && fitsShape(x, canvas));
+
 /** Whether the settings are the preset's. */
 export const presetMatches = (s: ExportSettings, pr: ExportPreset) =>
   (Object.entries(pr.settings) as [keyof PresetSettings, unknown][]).every(([k, v]) => JSON.stringify(s[k]) === JSON.stringify(v));

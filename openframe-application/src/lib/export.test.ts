@@ -11,6 +11,7 @@ import {
   EXPORT_PRESETS,
   gifDelays,
   matchingPreset,
+  openingSettings,
   shapeWarning,
   presetOf,
   exportRange,
@@ -269,5 +270,17 @@ describe("MP3 and captions on export", () => {
     // Sound alone has no picture to burn into.
     expect(captionPlan({ ...s, video: false, captions: "both" })).toEqual({ burn: false, sidecar: true });
     expect(CAPTION_EXPORTS.map((c) => c.id)).toEqual(["burn", "srt", "both", "none"]);
+  });
+});
+
+describe("what the export dialog opens with", () => {
+  const tall = createProject({ width: 1080, height: 1920, fps: { num: 60, den: 1 } }), wide = createProject();
+  it("is the phone preset on 9:16 and the plain defaults elsewhere", () => {
+    expect(matchingPreset(openingSettings(tall, {}), EXPORT_PRESETS, tall)?.id).toBe("social");
+    expect(openingSettings(wide, {})).toEqual(defaultExportSettings(wide));
+  });
+  it("keeps what was chosen for that shape, at the project's own rate", () => {
+    const s = openingSettings(tall, { resolution: "720p", quality: "lower" });
+    expect(s).toMatchObject({ resolution: "720p", quality: "lower", fps: tall.fps });
   });
 });

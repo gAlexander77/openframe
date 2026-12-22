@@ -7,7 +7,7 @@
 // replaces the program instead of cutting pieces of pieces.
 
 import { clipEnd, findClip, getAsset, updateClip } from "./project/ops";
-import type { Clip, Id, Keyframe, Project, VisualClip } from "./project/types";
+import type { Clip, Id, Keyframe, Project, VideoClip, VisualClip } from "./project/types";
 import { framesToSeconds } from "./time";
 
 export class AngleError extends Error {}
@@ -83,4 +83,41 @@ export function switchAngles(p: Project, angles: Id[], cuts: AngleCut[], soundFr
     for (const c of clips) if (c.type === "video" || c.type === "compound") q = updateClip(q, c.id, (x) => ({ ...x, muted: c.id !== soundFrom }) as Clip);
   }
   return { project: q, program, sounding: angles.filter((id) => sounds(q, findClip(q, id)!.clip)) };
+}
+
+/** The angles there are to switch between: the picked videos on different
+ * tracks (fewer than two picked: the videos stacked at `at`), top first. */
+export function anglesAt(p: Project, picked: Id[], at: number): VideoClip[] {
+  const each = (want: (c: VideoClip) => boolean) => p.tracks.flatMap((t) => (t.locked || t.hidden ? [] : t.clips.filter((c): c is VideoClip => c.type === "video" && !c.disabled && want(c)).slice(0, 1)));
+  const chosen = each((c) => picked.includes(c.id));
+  return chosen.length > 1 ? chosen : each((c) => c.start <= at && at < clipEnd(c));
+}
+
+/** What shows from which frame now: the top angle that is there and not
+ * switched off, at each place one begins, ends or is switched. */
+export function programOf(angles: VideoClip[]): AngleCut[] {
+  const on = (c: VideoClip, at: number) => {
+    const keys = c.keyframes?.opacity;
+    return c.start <= at && at < clipEnd(c) && (keys?.length ? (keys.findLast((k) => c.start + k.f <= at) ?? keys[0]).v : c.opacity) > 0;
+  };
+  const edges = [...new Set(angles.flatMap((c) => [c.start, clipEnd(c), ...(c.keyframes?.opacity ?? []).map((k) => c.start + k.f)]))].sort((a, b) => a - b);
+  const out: AngleCut[] = [];
+  for (const at of edges) {
+    const angle = angles.find((c) => on(c, at))?.id;
+    if (angle && out[out.length - 1]?.angle !== angle) out.push({ at, angle });
+  }
+  return out;
+}
+
+/** The angle a program shows at a frame. */
+export const angleAt = (program: AngleCut[], at: number): Id | undefined => program.findLast((c) => c.at <= at)?.angle;
+
+/** Show `angle` from `at` until the program's next switch; an angle that
+ * ends before it hands back to what showed there. */
+export function showAngle(p: Project, angles: VideoClip[], angle: Id, at: number): Project {
+  const program = programOf(angles), clip = angles.find((c) => c.id === angle)!;
+  const next = program.find((c) => c.at > at)?.at ?? Infinity, end = clipEnd(clip), back = angleAt(program, end);
+  const cuts = [...program.filter((c) => c.at !== at), { at, angle }, ...(end < next && back && back !== angle ? [{ at: end, angle: back }] : [])];
+  const first = at <= Math.min(...angles.map((c) => c.start)) ? angle : program[0].angle;
+  return switchAngles(p, [first, ...angles.map((c) => c.id).filter((id) => id !== first)], cuts).project;
 }

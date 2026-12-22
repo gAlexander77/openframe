@@ -479,8 +479,10 @@ export async function openWith(name: string, assetIds: (Id | undefined)[]): Prom
   const source = store.document();
   const wanted = new Set([...assetIds, ...Object.values(source.brand?.logos ?? {})]);
   const carried = source.assets.filter((x) => wanted.has(x.id));
-  const remember = keepHeard(carried.map((x) => x.id));
+  const remember = keepHeard(carried.map((x) => x.id)), { leftTab } = store.get();
   if (!(await newProject({ name }))) throw new Error("A new project could not be started; the app shows why.");
+  // It brings its media along: whoever pressed the button stays where it is.
+  store.set({ leftTab });
   remember();
   if (!carried.length && !source.brand) return;
   store.edit("Media", (p) => ({ ...p, assets: carried, ...(source.brand ? { brand: structuredClone(source.brand) } : {}) }));

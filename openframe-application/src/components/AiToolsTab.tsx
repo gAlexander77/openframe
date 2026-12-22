@@ -5,9 +5,12 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { thumbs } from "../engine/thumbs";
-import { AudioLines, AudioWaveform, Captions, Check, Clapperboard, Drum, Eraser, Film, Gauge, Merge, Funnel, Focus, Volume1, Loader2, MousePointerClick, Ratio, SlidersHorizontal, Speech, X } from "../icons";
+import { AudioLines, AudioWaveform, Captions, Check, Clapperboard, Drum, Eraser, Film, Gauge, Merge, Funnel, Focus, Volume1, Loader2, MousePointerClick, Ratio, SlidersHorizontal, Speech, Video, X, ZoomIn } from "../icons";
 import { formatDuration, framesToSeconds } from "../lib/time";
-import { aiStore, duckUnderSpeech, markBeats, NEEDS, normalizeLoudness, reduceNoise, reframeClip, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, syncAudio, targetFor, useAi, type AiSettings, type ToolId } from "../state/ai";
+import { angleAt, anglesAt, programOf } from "../lib/multicam";
+import { punchInCuts } from "../lib/punchIn";
+import { hasBeats } from "../lib/montage";
+import { aiStore, anglesNow, cutToBeat, hitTheBeats, montageSources, punchIn, punchScope, switchAngle, duckUnderSpeech, markBeats, NEEDS, normalizeLoudness, reduceNoise, reframeClip, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, syncAudio, targetFor, useAi, type AiSettings, type ToolId } from "../state/ai";
 import { LEVELS, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { store, useEditor } from "../state/store";
 import "./ai-tools.css";
@@ -38,22 +41,58 @@ export function AiToolsTab() {
     <div className="lib-content ai-tab">
       <TargetBanner />
       <div className="ai-cards">
-        <HighlightsCard />
         <ToolCard tool="silences" icon={AudioWaveform} title="Remove silences" blurb="Cut the pauses out of speech and close the gaps." action="Remove" settings={<SilenceSettings />} />
+        <PunchCard />
         <ToolCard tool="fillers" icon={Speech} title="Remove filler words" blurb="Cut the ums out of speech and close the gaps." action="Remove" settings={<FillerSettings />} />
         <ToolCard tool="scenes" icon={Clapperboard} title="Split scenes" blurb="Find every shot change in a video." action={scenesOut === "markers" ? "Mark" : "Split"} settings={<SceneSettings />} />
-        <ToolCard tool="beats" icon={Drum} title="Beat markers" blurb="Drop a marker on the beat of a music track." action="Mark" settings={<BeatSettings />} />
+        <ToolCard tool="beats" icon={Drum} title="Beat markers" blurb="Drop a marker on the beat of a music track." action="Mark" settings={<BeatSettings />} more={<BeatActions />} />
         <ToolCard tool="loudness" icon={Gauge} title="Normalize loudness" blurb="Even out the volume of the selected clips." action="Normalize" settings={<LoudnessSettings />} />
         <ToolCard tool="ducking" icon={Volume1} title="Auto ducking" blurb="Lower the selected music while people talk." action="Duck" settings={<DuckSettings />} />
         <ToolCard tool="stabilize" icon={Focus} title="Stabilize" blurb="Smooth out a shaky handheld shot." action="Stabilize" settings={<StabilizeSettings />} />
         <ToolCard tool="denoise" icon={Funnel} title="Reduce noise" blurb="Take steady hiss, hum and room noise out of speech." action="Reduce" settings={<DenoiseSettings />} />
         <ToolCard tool="sync" icon={Merge} title="Sync audio" blurb="Line up a separately recorded sound with the camera's, by waveform." action="Sync" settings={<SyncSettings />} />
+        <AngleCard />
         <ToolCard tool="cutout" icon={Eraser} title="Remove background" blurb="Keep the person or main subject, drop the background." action="Remove" />
         <LinkCard icon={Captions} title="Auto captions" blurb="Turn speech into captions, on your computer." action="Open Captions" onClick={() => store.set({ leftTab: "captions" })} />
         <ToolCard tool="reframe" icon={Ratio} title="Auto reframe" blurb="Follow the subject into 9:16, 1:1 or 4:5." action="Reframe" settings={<ReframeSettings />} />
+        <HighlightsCard />
       </div>
       <p className="ai-foot">Everything runs on this computer. Nothing is uploaded.</p>
     </div>
+  );
+}
+
+/** Punch-in cuts: instant, so no progress; it acts on the selected pieces
+ * or the whole main track. */
+function PunchCard() {
+  const p = store.get().project, ids = punchScope();
+  const { cuts } = punchInCuts(p, { ids });
+  const on = p.tracks.some((t) => t.clips.some((c) => c.type === "video" && c.punch && (!ids || ids.includes(c.id))));
+  return (
+    <ActionCard icon={ZoomIn} title="Punch-in cuts" blurb="Show every other piece a little larger, so jump cuts look meant." status={cuts ? `${cuts} jump ${cuts === 1 ? "cut" : "cuts"}` : "Remove silences first: it makes the cuts"}>
+      {on && <button className="btn ghost" onClick={() => punchIn(ids, true)}>Remove</button>}
+      <button className="btn primary ai-run" disabled={!cuts} onClick={() => punchIn(ids)}>Punch in</button>
+    </ActionCard>
+  );
+}
+
+/** Angle switch: the cameras stacked at the playhead, one press each. */
+function AngleCard() {
+  // Re-render as the playhead crosses an angle, not on every frame.
+  useEditor((s) => {
+    const angles = anglesAt(s.project, s.selection, s.playhead);
+    return angles.map((c) => c.id).join() + angleAt(programOf(angles), s.playhead);
+  });
+  const s = store.get(), angles = anglesNow();
+  const now = angleAt(programOf(angles), s.playhead);
+  const ready = angles.length > 1;
+  return (
+    <ActionCard icon={Video} title="Angle switch" blurb="Cut between synced cameras: pick the one to show from the playhead on." status={ready ? "" : "Put two synced cameras on separate tracks"}>
+      {ready && angles.map((c) => {
+        const name = s.project.assets.find((a) => a.id === c.assetId)?.name ?? "Missing media";
+        return <button key={c.id} className={`btn ai-angle${now === c.id ? " on" : ""}`} aria-pressed={now === c.id} data-tip={name} onClick={() => switchAngle(c.id)}>{name}</button>;
+      })}
+    </ActionCard>
   );
 }
 
@@ -86,7 +125,7 @@ function TargetBanner() {
   );
 }
 
-function ToolCard(props: { tool: ToolId; icon: Icon; title: string; blurb: string; action: string; settings?: ReactNode }) {
+function ToolCard(props: { tool: ToolId; icon: Icon; title: string; blurb: string; action: string; settings?: ReactNode; more?: ReactNode }) {
   const { tool } = props;
   const job = useAi((s) => s.jobs[tool]);
   const result = useAi((s) => s.results[tool]);
@@ -143,6 +182,28 @@ function ToolCard(props: { tool: ToolId; icon: Icon; title: string; blurb: strin
             </button>
           </>
         )}
+      </div>
+      {props.more}
+    </section>
+  );
+}
+
+/** A tool that acts at once: what it would act on, and its buttons. */
+function ActionCard(props: { icon: Icon; title: string; blurb: string; status: string; children: ReactNode }) {
+  return (
+    <section className="ai-card" aria-label={props.title}>
+      <div className="ai-card-head">
+        <div className="ai-icon">
+          <props.icon size={20} strokeWidth={1.7} />
+        </div>
+        <div className="ai-card-text">
+          <h3>{props.title}</h3>
+          <p>{props.blurb}</p>
+        </div>
+      </div>
+      <div className="ai-card-foot">
+        {props.status && <span className="ai-status"><span className="ai-status-text" data-cut>{props.status}</span></span>}
+        {props.children}
       </div>
     </section>
   );
@@ -313,7 +374,28 @@ function SceneSettings() {
 
 function BeatSettings() {
   const [s, set] = useSettings("beats");
-  return <Segmented label="Marker on" value={s.every} options={[[1, "Every beat"], [2, "Every 2"], [4, "Every 4"]]} onChange={(v) => set({ every: v })} />;
+  return (
+    <>
+      <Segmented label="Marker on" value={s.every} options={[[1, "Every beat"], [2, "Every 2"], [4, "Every 4"]]} onChange={(v) => set({ every: v })} />
+      <Segmented label="Cut clips every" value={s.cut} options={[[1, "Beat"], [2, "2 beats"], [4, "4 beats"]]} onChange={(v) => set({ cut: v })} />
+      <Segmented label="Beat hit" value={s.hit} options={[["zoom", "Zoom"], ["flash", "Flash"], ["shake", "Shake"]]} onChange={(v) => set({ hit: v })} />
+    </>
+  );
+}
+
+/** What the marked beats are for: a montage, and hits. */
+function BeatActions() {
+  useEditor((s) => s.mediaBrowser.selected);
+  const beats = hasBeats(store.get().project), from = montageSources();
+  const n = from.clips?.length ?? from.assets?.length ?? 0;
+  const why = !beats ? "Mark the beats of your music first" : n ? null : "Select clips on the timeline, or tick videos and pictures in Media";
+  return (
+    <div className="ai-more">
+      <button className="btn" disabled={!!why} data-tip={why ?? `${n} ${n === 1 ? "shot" : "shots"}, one after another on the beat`} onClick={() => cutToBeat(from)}>Cut clips to beat</button>
+      <button className="btn" disabled={!beats} data-tip={beats ? "An effect on every marked beat" : why!} onClick={hitTheBeats}>Add beat hits</button>
+      {why && beats && <p className="ai-hint">{why}.</p>}
+    </div>
+  );
 }
 
 function LoudnessSettings() {

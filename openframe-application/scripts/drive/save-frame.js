@@ -1,6 +1,6 @@
 // Save the frame under the playhead from the player (Premiere's Export
-// Frame, CapCut's still frame): the camera button and Mod+Shift+E write a
-// PNG at the project's own size without the export dialog. The browser's
+// Frame, CapCut's still frame): the camera button's menu and Mod+Shift+E
+// write a PNG at the project's own size without the export dialog. The browser's
 // save picker is replaced by one that keeps the bytes, so the drive reads
 // the PNG's header.
 async (page) => {
@@ -31,7 +31,10 @@ async (page) => {
   });
   const saved = () => page.evaluate(() => window.__saved);
   const details = {};
-  await page.getByRole("button", { name: "Save frame as PNG" }).click();
+  await page.getByRole("button", { name: "Save frame", exact: true }).click();
+  const item = page.locator(".menu-item", { hasText: "Save frame as PNG" });
+  const chord = await item.textContent();
+  await item.click();
   await page.waitForFunction(() => window.__saved.length === 1);
   const [first] = await saved();
   details.button = { ok: first.png && first.width === 1080 && first.height === 1920 && / frame\.png$/.test(first.name), first };
@@ -39,6 +42,6 @@ async (page) => {
   await page.keyboard.press("Control+Shift+E");
   await page.waitForFunction(() => window.__saved.length === 2, null, { timeout: 10000 }).catch(() => {});
   details.key = { ok: (await saved()).length === 2 };
-  details.tip = { ok: /\(Ctrl\+Shift\+E\)$/.test(await page.getByRole("button", { name: "Save frame as PNG" }).getAttribute("data-tip")) };
+  details.chord = { ok: /Ctrl\+Shift\+E$/.test(chord), chord };
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

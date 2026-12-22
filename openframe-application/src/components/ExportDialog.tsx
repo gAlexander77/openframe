@@ -17,10 +17,11 @@ import {
   QUALITY_LEVELS,
   RESOLUTIONS,
   VIDEO_FORMATS,
-  defaultExportSettings,
   EXPORT_PRESETS,
   exportBlocker,
   matchingPreset,
+  openingSettings,
+  socialPreset,
   presetMatches,
   presetOf,
   shapeWarning,
@@ -46,9 +47,10 @@ import {
 import type { Project } from "../lib/project/types";
 import { captionClips } from "../lib/captions";
 import { canvasSize } from "../lib/canvas";
+import { withCanvas } from "../lib/versions";
 import { formatDuration } from "../lib/time";
 import { platform } from "../platform";
-import { backToSettings, cancelExport, closeExportDialog, saveStill, startExport, stillToUrl, useExportView, type ExportView } from "../state/export";
+import { backToSettings, cancelExport, closeExportDialog, saveStill, startExport, STILL_NAMES, STILL_TIPS, stillToUrl, type StillFormat, useExportView, type ExportView } from "../state/export";
 import { documentOf, rootInPoint, rootOutPoint, store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { chordFor } from "../state/actions";
@@ -68,20 +70,24 @@ const markKey = (id: "markIn" | "markOut") => {
  * belong to the project). */
 const REMEMBERED = ["video", "format", "codec", "resolution", "quality", "customMbps", "audio", "audioFormat", "loudness", "captions"] as const;
 
+/** A phone video's choices are remembered apart from the others': picking
+ * YouTube 4K for one film must not undo the 9:16 default. */
+const settingsKey = (p: Project) => (socialPreset(p) ? "export.settings.9x16" : "export.settings");
+
 function loadSettings(p: Project): ExportSettings {
-  const base = defaultExportSettings(p);
+  let saved: Partial<ExportSettings> = {};
   try {
-    const saved = JSON.parse(localStorage.getItem("export.settings") ?? "{}");
-    for (const k of REMEMBERED) if (k in saved) (base as unknown as Record<string, unknown>)[k] = saved[k];
+    const all = JSON.parse(localStorage.getItem(settingsKey(p)) ?? "{}");
+    saved = Object.fromEntries(REMEMBERED.filter((k) => k in all).map((k) => [k, all[k]]));
   } catch {
     /* private window or a bad value: defaults */
   }
-  return base;
+  return openingSettings(p, saved);
 }
 
-function saveSettings(s: ExportSettings) {
+function saveSettings(p: Project, s: ExportSettings) {
   try {
-    localStorage.setItem("export.settings", JSON.stringify(Object.fromEntries(REMEMBERED.map((k) => [k, s[k]]))));
+    localStorage.setItem(settingsKey(p), JSON.stringify(Object.fromEntries(REMEMBERED.map((k) => [k, s[k]]))));
   } catch {
     /* not remembered, no harm */
   }
@@ -187,7 +193,7 @@ function SettingsView() {
   const set = (patch: Partial<ExportSettings>) =>
     setS((prev) => {
       const next = { ...prev, ...patch };
-      saveSettings(next);
+      saveSettings(project, next);
       return next;
     });
   const inOut = { inPoint, outPoint };
@@ -238,7 +244,7 @@ function SettingsView() {
   // its short side, one undo step, as Details > Canvas does.
   const reshape = (shape: { w: number; h: number }) => {
     const [width, height] = canvasSize(shape.w, shape.h, Math.min(project.width, project.height));
-    store.editDocument("Canvas size", (q) => ({ ...q, width, height, canvasFixed: true }));
+    store.editDocument("Canvas size", (q) => withCanvas(q, width, height));
   };
   const keepPreset = (label: string) => {
     const next = [...own, { id: `own-${Date.now()}`, label, settings: presetOf(s), own: true }];
@@ -268,9 +274,9 @@ function SettingsView() {
     if (blocker) return;
     void startExport({ ...s, codec: formatCodecs.includes(s.codec) ? s.codec : formatCodecs[0] });
   };
-  const saveFrame = async () => {
+  const saveFrame = async (format: StillFormat) => {
     try {
-      const name = await saveStill(s.name, s.resolution);
+      const name = await saveStill(s.name, s.resolution, format);
       if (name) toast(`Saved ${name}`);
     } catch (e) {
       toast(`Couldn't save the frame: ${e instanceof Error ? e.message : e}`, "error");
@@ -282,9 +288,12 @@ function SettingsView() {
       <div className="export-body">
         <aside className="export-cover">
           <Cover project={project} />
-          <button className="btn ghost" onClick={saveFrame} disabled={!project.tracks.some((t) => t.clips.length)}>
-            <ImageDown size={14} /> Save frame as PNG
-          </button>
+          <div className="export-still" role="group" aria-label="Save frame">
+            <span><ImageDown size={14} /> Save frame</span>
+            {(["png", "jpg"] as const).map((f) => (
+              <button key={f} className="btn ghost" aria-label={`Save frame as ${STILL_NAMES[f]}`} data-tip={STILL_TIPS[f]} onClick={() => void saveFrame(f)} disabled={!project.tracks.some((t) => t.clips.length)}>{STILL_NAMES[f]}</button>
+            ))}
+          </div>
         </aside>
 
         <div className="export-fields">

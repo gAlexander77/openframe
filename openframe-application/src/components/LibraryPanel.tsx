@@ -10,6 +10,7 @@ import {
   Bookmark,
   Captions,
   Clapperboard,
+  Ellipsis,
   Film,
   Heart,
   Image,
@@ -39,11 +40,13 @@ import { formatBytes } from "../lib/export";
 import { libraryLayout, type LibraryLayout } from "../lib/libraryLayout";
 import { filterMedia, mediaUsage, type MediaBrowser, type MediaUse } from "../lib/mediaLibrary";
 import { organizeMedia, removeMedia } from "../lib/project/mediaOrganization";
-import type { Asset } from "../lib/project/types";
+import type { Asset, Clip } from "../lib/project/types";
 import { formatDuration } from "../lib/time";
-import { TEXT_TEMPLATES, templateClips } from "../lib/templates";
+import { runCommand } from "../lib/commands";
+import { createProject } from "../lib/project/defaults";
+import { addTemplate, TEXT_TEMPLATES, templateClips } from "../lib/templates";
 import { ELEMENT_CARDS, elementPreview } from "../lib/elementCards";
-import { addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, applyTransition, presetClip, TEXT_PRESETS } from "../state/apply";
+import { addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, applyTransition, MADE_TEXT, madeText, presetClip, TEXT_PRESETS } from "../state/apply";
 import { beginDrag, type DragPayload } from "../state/drag";
 import { prefsStore, usePrefs } from "../state/prefs";
 import { edit } from "../state/actions";
@@ -55,6 +58,7 @@ import { addSoundEffect, auditionSoundEffect } from "../state/sfx";
 import { SFX } from "../lib/sfx";
 import { addAmbience, auditionAmbience } from "../state/ambience";
 import { AMBIENCE } from "../lib/ambience";
+import { platform } from "../platform";
 import { store, useEditor, type LeftTab } from "../state/store";
 import { CaptionsTab } from "./CaptionsTab";
 import { StylesTab } from "./StylesTab";
@@ -72,25 +76,41 @@ import { SourceMonitor } from "./SourceMonitor";
 import { RenameField } from "./RenameField";
 import { renameMedia } from "../state/rename";
 
-const TABS: { id: LeftTab; label: string; icon: typeof Film }[] = [
-  { id: "shotlog", label: "Shot log", icon: Clapperboard },
+type TabDef = { id: LeftTab; label: string; icon: typeof Film };
+
+/** The labeled row, one line a tab. A narrow panel moves them into More
+ * from the end, so what most videos need comes first (ADR-156). */
+const MAIN_TABS: TabDef[] = [
   { id: "media", label: "Media", icon: Film },
-  { id: "layouts", label: "Layouts", icon: LayoutGrid },
   { id: "audio", label: "Audio", icon: Music },
   { id: "text", label: "Text", icon: Type },
-  { id: "stickers", label: "Stickers", icon: Sticker },
-  { id: "effects", label: "Effects", icon: Sparkles },
-  { id: "transitions", label: "Transitions", icon: Blend },
   { id: "captions", label: "Captions", icon: Captions },
-  { id: "filters", label: "Filters", icon: Palette },
-  { id: "adjustment", label: "Adjustment", icon: SlidersHorizontal },
   { id: "styles", label: "Styles", icon: Zap },
   { id: "ai", label: "AI tools", icon: WandSparkles },
-  { id: "markers", label: "Markers", icon: Bookmark },
-  { id: "timeline", label: "Timeline", icon: ListVideo },
-  { id: "check", label: "Check", icon: ListChecks },
+  { id: "effects", label: "Effects", icon: Sparkles },
+  { id: "transitions", label: "Transitions", icon: Blend },
+  { id: "stickers", label: "Stickers", icon: Sticker },
+  { id: "filters", label: "Filters", icon: Palette },
+  { id: "adjustment", label: "Adjustment", icon: SlidersHorizontal },
 ];
+/** Always under More. */
+const MORE_TABS: TabDef[] = [
+  { id: "check", label: "Check", icon: ListChecks },
+  { id: "markers", label: "Markers", icon: Bookmark },
+  { id: "timeline", label: "Timeline index", icon: ListVideo },
+  { id: "layouts", label: "Layouts", icon: LayoutGrid },
+  // Its measuring runs in the desktop app; the web build has nothing to show.
+  ...(platform.shotlog ? [{ id: "shotlog" as const, label: "Shot log", icon: Clapperboard }] : []),
+];
+const TABS = [...MAIN_TABS, ...MORE_TABS];
 
+/** Each label's width in the strip's own font, with a tab's padding. */
+function tabWidths(strip: HTMLElement): number[] {
+  const g = document.createElement("canvas").getContext("2d")!;
+  const s = getComputedStyle(strip);
+  g.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+  return [...TABS, { label: "More" }].map((t) => Math.max(26, Math.ceil(g.measureText(t.label).width) + 9));
+}
 /** Text cut short by its ellipsis or line clamp (marked data-cut) names
  * itself in full in a tooltip, and only then. The tip is set as the pointer
  * arrives: React's root sees the event before the tooltip layer, which
@@ -105,39 +125,90 @@ function tipIfCut(e: React.PointerEvent) {
 export function LibraryPanel() {
   const tab = useEditor((s) => s.leftTab);
   const ref = useRef<HTMLElement>(null);
-  // The panel's size picks the tab rows and where category lists go
+  const strip = useRef<HTMLElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; byKey: boolean } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useDismiss(!!menu, menuRef, () => {
+    if (menuRef.current?.contains(document.activeElement)) more.current?.focus();
+    setMenu(null);
+  });
+  // The panel's size picks the tabs in the row and where category lists go
   // (lib/libraryLayout.ts); state changes only when that layout does, so a
   // splitter drag does not re-render the cards on every frame.
   const [layout, setLayout] = useState<LibraryLayout | null>(null);
   useLayoutEffect(() => {
     const el = ref.current!;
+    const widths = tabWidths(strip.current!);
     const measure = () => {
-      const next = libraryLayout(TABS.length, el.clientWidth, el.clientHeight);
-      setLayout((l) => (l && l.columns === next.columns && l.labels === next.labels && l.narrow === next.narrow ? l : next));
+      const open = Math.max(0, TABS.findIndex((t) => t.id === tab));
+      const next = libraryLayout(widths, MAIN_TABS.length, widths[TABS.length], el.clientWidth - 8, open);
+      setLayout((l) => (l && String(l.row) === String(next.row) && l.fits === next.fits && l.narrow === next.narrow ? l : next));
     };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     return () => watch.disconnect();
-  }, []);
-  const icons = layout?.labels === false;
+  }, [tab]);
+  const open = (id: LeftTab) => store.set({ leftTab: id });
+  const items = (): MenuItem[] => {
+    const item = (t: TabDef) => ({
+      label: t.label,
+      checked: tab === t.id,
+      onSelect: () => {
+        open(t.id);
+        // The tab it became, once the row shows it: the menu held the focus.
+        requestAnimationFrame(() => strip.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus());
+      },
+    });
+    const hidden = MAIN_TABS.slice(layout?.fits ?? 0);
+    return [...hidden.map(item), ...(hidden.length ? ["-" as const] : []), ...MORE_TABS.map(item)];
+  };
   return (
     <section ref={ref} className={`panel library-panel${layout?.narrow ? " narrow" : ""}`} aria-label="Library" onPointerOver={tipIfCut}>
-      <nav className={`lib-tabs${icons ? " icons" : ""}`} role="tablist" style={layout ? { gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))` } : undefined}>
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            aria-label={t.label}
-            data-tip={icons ? t.label : undefined}
-            className={`lib-tab${tab === t.id ? " on" : ""}`}
-            onClick={() => store.set({ leftTab: t.id })}
-          >
-            <t.icon size={18} strokeWidth={1.6} />
-            <span>{t.label}</span>
-          </button>
-        ))}
+      <nav ref={strip} className="lib-tabs">
+        <div
+          role="tablist"
+          aria-label="Library"
+          onKeyDown={(e) => {
+            const tabs = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")];
+            const at = tabs.indexOf(e.target as HTMLElement);
+            const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+            if (to === undefined || at < 0) return;
+            e.preventDefault();
+            e.stopPropagation(); // the timeline's Left and Right step frames
+            const next = tabs[(to + tabs.length) % tabs.length];
+            next.focus();
+            next.click();
+          }}
+        >
+          {(layout?.row ?? MAIN_TABS.map((_, i) => i)).map((i) => TABS[i]).map((t) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={`lib-tab${tab === t.id ? " on" : ""}`} onClick={() => open(t.id)}>
+              <t.icon size={18} strokeWidth={1.6} />
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+        <button
+          ref={more}
+          className="lib-tab lib-more"
+          aria-haspopup="menu"
+          aria-expanded={!!menu}
+          onPointerDown={(e) => menu && e.stopPropagation()}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            // A click from the keyboard has no press count.
+            setMenu(menu ? null : { x: r.left, y: r.bottom + 2, byKey: e.detail === 0 });
+          }}
+        >
+          <Ellipsis size={18} strokeWidth={1.6} />
+          <span>More</span>
+        </button>
+        {menu && (
+          <div className="ctx-anchor" ref={menuRef} style={{ left: menu.x, top: menu.y }}>
+            <MenuList items={items()} onDone={() => setMenu(null)} autoFocus={menu.byKey} anchor={more.current} />
+          </div>
+        )}
       </nav>
       <div className="lib-body" key={tab}>
         {tab === "shotlog" && <ShotLogTab />}
@@ -169,8 +240,11 @@ function useThumbs() {
 
 /** Media lists every import, as CapCut's Media › Import does (an imported
  * MP3 used to vanish into Audio); Audio shows just the sound files. */
+/** A list this long, or one with folders, is worth filtering and sorting;
+ * a shorter one shows whole. */
+const FILTERS_FROM = 12;
+
 function MediaTab({ kind }: { kind: "all" | "audio" }) {
-  const [selectedMedia, setSelectedMedia] = useState<string[]>([]);
   const [clipAsset, setClipAsset] = useState<Asset | null>(null);
   useProxies();
   const managing = useManagingMedia();
@@ -184,6 +258,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
   const tracks = useEditor((s) => s.project.tracks);
   const compounds = useEditor((s) => s.project.compounds);
   const options = useEditor((s) => s.mediaBrowser);
+  const selectedMedia = options.selected.filter((id) => assets.some((a) => a.id === id));
   const folders = useEditor((s) => s.project.mediaFolders);
   useEffect(() => {
     if (options.folder && !folders?.includes(options.folder)) store.set({ mediaBrowser: { ...store.get().mediaBrowser, folder: null } });
@@ -215,7 +290,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
           toggle beside the views: a row of its own each pushed the first
           cards below a short panel's edge. */}
       {total > 0 && (<>
-        <div className="media-filters">
+        {(assets.filter((a) => !a.sticker).length > FILTERS_FROM || !!folders?.length || options.kind !== "all" || options.usage !== "all" || options.sort !== "import") && <div className="media-filters">
           {kind === "all" && <select className="field" aria-label="Media type" value={options.kind} onChange={(e) => change({ kind: e.target.value as MediaBrowser["kind"] })}>
             <option value="all">All types</option><option value="video">Video</option><option value="audio">Audio</option><option value="image">Images</option>
           </select>}
@@ -227,7 +302,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
             <option value="import">Import order</option><option value="name">Name A–Z</option><option value="name-desc">Name Z–A</option>
             <option value="duration">Shortest first</option><option value="duration-desc">Longest first</option>
           </select>
-        </div>
+        </div>}
         <div className="media-results">
           <button className="media-clear" onClick={() => manageMedia(true)}>Manage media</button>
           <span role="status">{list.length} of {total} {kind === "audio" ? "audio files" : "media files"}</span>
@@ -250,7 +325,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
       ) : list.length === 0 ? (
         <EmptyState icon={<Search size={24} />} title="No media matches" hint="Clear the search or filters to see more media." />
       ) : (
-        <div className={options.view === "list" ? "media-list" : "card-grid"}>
+        <div className={`${options.view === "list" ? "media-list" : "card-grid"}${selectedMedia.length ? " picking" : ""}`}>
           {list.map((a) => (
             <MediaCard
               key={a.id}
@@ -258,7 +333,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
               uses={usage.get(a.id) ?? []}
               list={options.view === "list"}
               selected={selectedMedia.includes(a.id)}
-              onSelect={(checked) => setSelectedMedia((ids) => checked ? [...ids, a.id] : ids.filter((id) => id !== a.id))}
+              onSelect={(checked) => change({ selected: checked ? [...selectedMedia, a.id] : selectedMedia.filter((id) => id !== a.id) })}
               onPreview={() => setSource(a)}
               onMenu={(e) => {
                 e.preventDefault();
@@ -387,9 +462,12 @@ function mediaMenu(asset: Asset, uses: number, preview: () => void, rename: () =
       toast(e instanceof Error ? e.message : String(e), "error");
     }
   };
+  const pictures = assetIds.filter((id) => store.document().assets.find((a) => a.id === id)?.kind === "image");
   return [
     { label: "Add to timeline", onSelect: () => addToTimeline(asset) },
     { label: "Preview", onSelect: preview },
+    // More than one picture ticked (add_slideshow; each a clip after).
+    ...(pictures.length > 1 ? [{ label: `Make a slideshow (${pictures.length})`, onSelect: () => edit("Slideshow", (p) => runCommand(p, "add_slideshow", { asset_ids: pictures })) }] : []),
     { label: "Make clips from markers", disabled: asset.kind !== "video", onSelect: makeClips },
     { label: assetIds.length > 1 ? `Create proxies (${assetIds.length})` : "Create proxy", disabled: assetIds.some((id) => store.document().assets.find((a) => a.id === id)?.kind !== "video"), children: [
       ...(["half", "quarter", "720p"] as const).map((size) => ({ label: size === "half" ? "Half (default)" : size === "quarter" ? "Quarter" : "720p", onSelect: () => proxyAction(Promise.resolve().then(() => createProxies(assetIds, size))) })),
@@ -639,6 +717,16 @@ function FiltersTab() {
 
 const PREVIEW_FPS = { num: 30, den: 1 };
 
+/** What a command-made card adds, over three seconds of picture (the
+ * progress bar runs along what is there). */
+function madeClips(key: string): Clip[] {
+  const p = addTemplate(createProject({ fps: PREVIEW_FPS }), TEXT_TEMPLATES[Object.keys(TEXT_TEMPLATES)[0]], 0).project;
+  // A thumbnail is a hundred pixels tall: the bar is drawn thicker there.
+  if (key === "progress") return runCommand(p, "add_progress_bar", { thickness: 80 }).tracks.flatMap((t) => t.clips).filter((c) => c.name === "Progress bar");
+  const r = madeText(p, key, 0)!;
+  return r.project.tracks.flatMap((t) => t.clips).filter((c) => r.clipIds.includes(c.id));
+}
+
 /** Basic presets add a text clip; word art and templates come from
  * src/lib/templates.ts. Each card's preview renders the exact clips it adds. */
 function TextTab() {
@@ -646,6 +734,7 @@ function TextTab() {
     ...Object.fromEntries(Object.entries(TEXT_PRESETS).map(([k, v]) => [`preset:${k}`, { category: "Basic", label: v.label }])),
     ...Object.fromEntries(Object.entries(TEXT_TEMPLATES).map(([k, v]) => [`template:${k}`, { category: v.category, label: v.label }])),
     ...Object.fromEntries(Object.entries(ELEMENT_CARDS).map(([k, v]) => [`element:${k}`, { category: "Social", label: v.label }])),
+    ...Object.fromEntries(Object.entries(MADE_TEXT).map(([k, v]) => [`made:${k}`, { category: "Templates", label: v.label }])),
   };
   const elements = useMemo(() => Object.fromEntries(Object.keys(ELEMENT_CARDS).map((k) => [k, elementPreview(k)])), []);
   return (
@@ -678,14 +767,14 @@ function TextTab() {
           );
         }
         const t = TEXT_TEMPLATES[k];
-        const titles = t.category === "Templates";
+        const titles = !t || t.category === "Templates";
         return (
           <CatalogCard
             key={id}
             label={d.label}
             payload={{ kind: "template", id: k, label: d.label }}
             onAdd={() => applyTemplate(k)}
-            preview={<EnginePreview spec={{ kind: "text", id, clips: templateClips(t, 0, PREVIEW_FPS), scene: titles }} shape={titles ? "wide" : "square"} />}
+            preview={<EnginePreview spec={{ kind: "text", id, clips: t ? templateClips(t, 0, PREVIEW_FPS) : madeClips(k), scene: titles }} shape={titles ? "wide" : "square"} />}
           />
         );
       }}

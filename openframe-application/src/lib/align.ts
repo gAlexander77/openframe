@@ -7,7 +7,7 @@
 import { framesToSeconds } from "./time";
 import { paramAt } from "./keyframes";
 import { findClip, getAsset, setParam, setUniformScale, updateClip } from "./project/ops";
-import type { Clip, Ease, Id, Project, VisualClip, AdjustmentClip } from "./project/types";
+import type { Clip, Ease, Id, ImageClip, Project, VideoClip, VisualClip, AdjustmentClip } from "./project/types";
 import { anchorShift, layerAt, type Layer } from "./render/plan";
 
 export type Align = "left" | "center" | "right" | "top" | "middle" | "bottom";
@@ -313,6 +313,18 @@ export function frameClips(p: Project, ids: Id[], mode: Frame, frame: number): P
     p = alignClips(p, [clip.id], "middle", frame);
   }
   return p;
+}
+
+/** Which one-press framing a clip has now, or null: a framing of its own. */
+export function framingOf(p: Project, clip: VideoClip | ImageClip): "fit" | "fill" | "blur" | null {
+  const keys = clip.keyframes ?? {}, t = clip.transform;
+  if (["scale", "scaleY", "x", "y"].some((k) => keys[`transform.${k}`]) || t.scaleY !== undefined) return null;
+  const is = (mode: Frame) => {
+    const c = findClip(frameClips(p, [clip.id], mode, clip.start), clip.id)?.clip as VisualClip | undefined;
+    return !!c && Math.abs(c.transform.scale - t.scale) < 2e-3 && Math.abs(c.transform.x - t.x) < 2e-3 && Math.abs(c.transform.y - t.y) < 2e-3;
+  };
+  // A picture of the canvas's own shape is both: Fit, the plainer word.
+  return is("fit") ? (clip.canvas?.type === "blur" ? "blur" : "fit") : is("fill") ? "fill" : null;
 }
 
 /** A rectangle in fractions of a picture: x, y its top-left corner. */

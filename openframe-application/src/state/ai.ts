@@ -17,6 +17,7 @@ import { denoise } from "../lib/analysis/denoise";
 import { replaceClip } from "../lib/project/replace";
 import type { Region } from "../lib/align";
 import { canvasSize } from "../lib/canvas";
+import { withCanvas } from "../lib/versions";
 import { applyTrack, centerRegion, trackPath } from "./tracking";
 import { encodeWav } from "../lib/wav";
 import { adoptAndImport } from "./media";
@@ -25,7 +26,10 @@ import { SFX } from "../lib/sfx";
 import { BEATS_PER_BAR, detectBeats, musicStructure, type MusicStructure } from "../lib/analysis/beats";
 import { confidenceNote, gridHints, mapMusic, readMusicHints, sourceToTimeline, type MappedMusic } from "../lib/analysis/musicMap";
 import type { StructureHints } from "../lib/analysis/beats";
-import { markMusicClip, MUSIC_MARKERS, type MusicMarkerKind } from "../lib/epic";
+import { HIT_KINDS, markMusicClip, MUSIC_MARKERS, type HitKind, type MusicMarkerKind } from "../lib/epic";
+import { beatHits, montage, shotsOf } from "../lib/montage";
+import { anglesAt, showAngle } from "../lib/multicam";
+import { punchInCuts } from "../lib/punchIn";
 import { findLag, MIN_CONFIDENCE, SYNC_RATE } from "../lib/analysis/sync";
 import { syncProblem } from "../lib/project/sync";
 import { normalizationMix } from "../lib/audio";
@@ -51,7 +55,8 @@ import { framesToSeconds, secondsToFrames } from "../lib/time";
 import { platform } from "../platform";
 import { edit } from "./actions";
 import { store } from "./store";
-import { dismiss, toast, updateToast } from "./toast";
+import { sayRefused } from "./lockNotice";
+import { dismiss, toast, updateToast, type Toast } from "./toast";
 import { projectWork } from "./projectWork";
 
 export type ToolId = "silences" | "fillers" | "scenes" | "beats" | "loudness" | "ducking" | "denoise" | "stabilize" | "cutout" | "sync" | "reframe";
@@ -76,6 +81,10 @@ export interface SceneSettings {
 export interface BeatSettings {
   /** Marker on every Nth beat. */
   every: 1 | 2 | 4;
+  /** Cut clips to beat: beats a shot. */
+  cut: 1 | 2 | 4;
+  /** Add beat hits: which. */
+  hit: HitKind;
 }
 
 export interface LoudnessSettings {
@@ -128,7 +137,7 @@ export interface AiSettings {
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   silences: { sensitivity: 0.5, minSilence: 0.4, padding: 0.1 },
   scenes: { sensitivity: 0.5, minScene: 0.5, detector: "adaptive", output: "split" },
-  beats: { every: 1 },
+  beats: { every: 1, cut: 2, hit: "zoom" },
   // YouTube, TikTok, Spotify and most social players normalize to about -14.
   loudness: { target: -14 },
   // Ducking guides put music 10-15 dB under dialogue.
@@ -249,7 +258,16 @@ export function targetFor(tool: ToolId, clipId?: Id): Target | string {
     if (!why) return { clip: c, asset: asset! };
     reason = why;
   }
-  return reason;
+  const pair = tool === "sync" && !clipId ? cameraPair() : null;
+  return pair ? { clip: pair[0], asset: ops.getAsset(p, pair[0].assetId)! } : reason;
+}
+
+/** Two cameras picked on different tracks, with sound to match and no
+ * recorder's clip among them: the upper one syncs to the lower. */
+function cameraPair(): [VideoClip, VideoClip] | null {
+  const p = store.get().project;
+  const picked = p.tracks.flatMap((t) => (t.locked ? [] : t.clips.filter((c): c is VideoClip => c.type === "video" && store.get().selection.includes(c.id) && !!ops.getAsset(p, c.assetId)?.hasAudio).slice(0, 1)));
+  return picked.length === 2 ? [picked[0], picked[1]] : null;
 }
 
 function resolve(tool: ToolId, clipId?: Id): Target {
@@ -296,9 +314,11 @@ async function job<T>(tool: ToolId, clip: MediaClip, label: string, work: (progr
   }
 }
 
-const finish = (tool: ToolId, text: string) => {
+/** Say what a tool did, on its card and in a toast; `next` offers the
+ * step that usually follows, and keeps the toast up long enough to take. */
+const finish = (tool: ToolId, text: string, next?: Toast["action"]) => {
   set({ results: { ...state.results, [tool]: text } });
-  toast(text);
+  toast(text, "info", next ? 8000 : undefined, next);
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -451,9 +471,85 @@ export async function removeSilences(clipId?: Id, { fillers = false, ...opts }: 
   const spans = framesOfRanges(clip, res.ranges, fps);
   const seconds = +framesToSeconds(spans.reduce((n, [a, b]) => n + b - a, 0), fps).toFixed(2);
   const label = `Remove ${plural(spans.length, fillers ? "pause and filler" : "silence", fillers ? "pauses and fillers" : undefined)}`;
+  const before = store.get().project;
   edit(label, (p) => runCommand(p, "cut_ranges", { clip_id: id, ranges: res.ranges, ripple: true }));
-  finish("silences", `${label.replace("Remove", "Removed")}, ${seconds.toFixed(1)} s shorter`);
+  // The pieces stay selected, so the next tool or a preset takes them all.
+  const pieces = piecesOf(before, id);
+  store.select(pieces);
+  finish("silences", `${label.replace("Remove", "Removed")}, ${seconds.toFixed(1)} s shorter`,
+    clip.type === "video" && punchInCuts(store.get().project, { ids: pieces }).cuts ? { label: "Punch in on the cuts", run: () => punchIn(pieces) } : undefined);
   return { ...res, removed: spans.length, seconds };
+}
+
+/** What a clip became in an edit that cut it up: what is new on its
+ * track since `before`, and itself. */
+function piecesOf(before: Project, id: Id): Id[] {
+  const had = new Set(before.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+  const track = ops.findClip(before, id)?.track.id;
+  return store.get().project.tracks.filter((t) => t.id === track).flatMap((t) => t.clips.map((c) => c.id)).filter((x) => x === id || !had.has(x));
+}
+
+/** Run an edit from a card: a refusal is a toast, in words for a person. */
+function attempt(label: string, fn: (p: Project) => Project, sorry: string): boolean {
+  try {
+    edit(label, fn);
+    return true;
+  } catch (e) {
+    sayRefused(e, sorry);
+    return false;
+  }
+}
+
+/** The pieces the Punch-in cuts card works on: the selected videos when
+ * there are several, else the whole main track. */
+export function punchScope(): Id[] | undefined {
+  const s = store.get();
+  const picked = s.project.tracks.flatMap((t) => t.clips).filter((c) => c.type === "video" && s.selection.includes(c.id)).map((c) => c.id);
+  return picked.length > 1 ? picked : undefined;
+}
+
+/** Every other piece at the jump cuts drawn a little larger
+ * (punch_in_cuts), or that taken back. */
+export function punchIn(ids = punchScope(), off = false) {
+  const { cuts } = punchInCuts(store.get().project, { ids });
+  if (attempt(off ? "Remove punch-ins" : "Punch in on the cuts", (p) => runCommand(p, "punch_in_cuts", { ...(ids ? { clip_ids: ids } : {}), ...(off ? { off } : {}) }), "There are no jump cuts to punch in on")) toast(off ? "Punch-ins removed" : `Punched in on ${plural(cuts, "cut")}`);
+}
+
+/** What "Cut clips to beat" would cut: the selected clips, else the videos
+ * and pictures ticked in Media. */
+export function montageSources(): { clips?: Id[]; assets?: Id[] } {
+  const s = store.get();
+  const clips = shotsOf(s.project, s.selection).map((c) => c.id);
+  return clips.length ? { clips } : { assets: s.mediaBrowser.selected.filter((id) => (ops.getAsset(s.project, id)?.kind ?? "audio") !== "audio") };
+}
+
+/** Cut the selection to the marked beats, one clip a shot. */
+export function cutToBeat(from = montageSources()) {
+  const { every, cut } = state.settings.beats;
+  let left = 0, ids: Id[] = [];
+  if (!attempt("Cut clips to beat", (p) => {
+    const m = montage(p, from, Math.max(1, Math.round(cut / every)));
+    [left, ids] = [m.left, m.ids];
+    return m.project;
+  }, "There are no beats after that point to cut to")) return;
+  store.select(ids);
+  finish("beats", `Cut ${plural(ids.length, "clip")} to the beat${left ? `; the beats ended before ${left} more` : ""}`);
+}
+
+/** An effect hit on every marked beat under the picture. */
+export function hitTheBeats() {
+  const { hit } = state.settings.beats;
+  if (attempt("Add beat hits", (p) => beatHits(p, hit), "There is no picture under the marked beats yet")) finish("beats", `Added ${HIT_KINDS[hit].label.toLowerCase()} hits on the beat`);
+}
+
+/** The angles stacked at the playhead (or picked), top first. */
+export const anglesNow = () => anglesAt(store.get().project, store.get().selection, store.get().playhead);
+
+/** Show one angle from the playhead on. */
+export function switchAngle(id: Id) {
+  const angles = anglesNow(), at = store.get().playhead;
+  const name = ops.getAsset(store.get().project, angles.find((c) => c.id === id)?.assetId ?? "")?.name ?? "angle";
+  attempt(`Switch to ${name}`, (p) => showAngle(p, angles, id, at), "The other angles do not cover this stretch");
 }
 
 export interface FillerAnalysis extends Hearing {
@@ -1314,6 +1410,9 @@ function cameraFor(audio: AudioClip, videoId?: Id): VideoClip {
  */
 export async function syncAudio(clipId?: Id, opts: { videoId?: Id; muteCamera?: boolean } = {}): Promise<SyncEdit> {
   const scope = projectWork.capture();
+  // The card's own target is a second camera only when two are picked and no recorder's sound.
+  const auto = clipId ? "" : targetFor("sync");
+  if (typeof auto !== "string" && auto.clip.type === "video") [clipId, opts] = [auto.clip.id, { ...opts, videoId: cameraPair()![1].id }];
   // A second camera (ADR-148): a video clip named outright, with the camera
   // it syncs to, moves into sync like a recorder's sound. The tool's own
   // target stays an audio clip, so a selection of both still picks the audio.
@@ -1347,8 +1446,9 @@ export async function syncAudio(clipId?: Id, opts: { videoId?: Id; muteCamera?: 
   scope.throwIfAborted();
   const a = stillThere(clip.id), v = stillThere(video.id);
   edit("Sync audio", (q) => runCommand(q, "sync_to_clip", { clip_id: a.id, to_clip_id: v.id, offset: match.offset, mute_reference: muteCamera }));
-  const now = ops.findClip(store.get().project, a.id)!.clip as AudioClip;
-  finish("sync", `Synced ${asset.name} to ${vAsset.name}${muteCamera ? ", camera sound muted" : ""}`);
+  const now = ops.findClip(store.get().project, a.id)!.clip as AudioClip | VideoClip;
+  const stacked = anglesAt(store.get().project, [], Math.max(now.start, v.start)).length > 1;
+  finish("sync", `Synced ${asset.name} to ${vAsset.name}${muteCamera ? ", camera sound muted" : ""}`, stacked ? { label: "Switch angles", run: () => store.set({ leftTab: "ai", ...(anglesNow().length > 1 ? {} : { playhead: Math.max(now.start, v.start) }) }) } : undefined);
   const fps = store.get().project.fps;
   return { clipId: a.id, videoId: v.id, offset: +match.offset.toFixed(4), confidence: +match.confidence.toFixed(3), start: +framesToSeconds(now.start, fps).toFixed(4), in: +now.in.toFixed(4), muted: muteCamera };
 }
@@ -1386,7 +1486,7 @@ export async function reframeClip(clipId?: Id, opts: Partial<ReframeSettings> & 
   );
   scope.throwIfAborted();
   const c = stillThere(clip.id);
-  store.edit("Auto reframe", (p) => applyTrack({ ...p, width, height, canvasFixed: true }, c.id, c.id, path, c.start, "center"));
+  store.edit("Auto reframe", (p) => applyTrack(withCanvas(p, width, height), c.id, c.id, path, c.start, "center"));
   finish("reframe", lost > path.times.length / 4 ? `Reframed ${asset.name}, but lost the subject on ${plural(lost, "frame")}` : `Reframed ${asset.name} to ${width}×${height}`);
   return { width, height, frames: path.times.length, lost };
 }

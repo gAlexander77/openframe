@@ -19,8 +19,8 @@ and [[Roadmap]] for what is still planned.
 
 ## Read what happens in footage
 
-In the desktop app, open **Library > Shot log**, choose a video (the selected
-video clip supplies the default), and choose **Analyze**. First use downloads
+In the desktop app, open **Library > More > Shot log**, choose a video (the
+selected video clip supplies the default), and choose **Analyze**. First use downloads
 about 2.9 GB of runtime and vision-model files once; the size and progress
 appear in the panel. The app starts the model on this computer. There is
 nothing to install or start for the describer.
@@ -37,8 +37,8 @@ cheering and touchdown for landing. Gray entries have measured
 motion, brightness and sound but no description yet. **Cancel** keeps the
 finished descriptions; **Continue analysis** resumes them. **Refresh** measures
 and describes the source again. Logs survive app restarts without changing
-your timeline or undo history. The browser build explains why analysis needs
-the desktop app.
+your timeline or undo history. The browser build does not list the tab:
+analysis needs the desktop app.
 
 Agents use `analyze_footage`, `get_shot_log` (which also searches every
 log and looks closer at one moment) and `suggest_edit_points`. Cut suggestions include reasons
@@ -124,7 +124,7 @@ resizing does not submit an unfinished project rename.
    Add text or captions as needed. Double-click a title or caption in the
    viewer to edit its text on the canvas. Undo is available for edits.
 5. Play the timeline and review the picture and sound, check it (the
-   library's **Check** tab, below), then open Export.
+   library's **More > Check**, below), then open Export.
    Choose from the formats and codecs the current platform can encode.
    Select the output destination when offered, or use Download when the
    browser's export workflow provides it. Play the exported file to check it.
@@ -136,7 +136,14 @@ clip; Escape puts the old value back. An empty or non-numeric entry
 changes nothing, and a decimal comma works ("1,5" is 1.5). Sections stay
 open or closed as you left them, across clips and reloads. A section with
 a switch in its header (Border, Shadow, Colorize, a title's Glow) opens
-when you switch it on, so its settings show.
+when you switch it on, so its settings show. The tab stays too: select
+another clip of the same kind and the inspector opens where you were.
+
+At the top of a video's or picture's **Video** tab, **Fit** shows all of it,
+**Fill** covers the canvas and crops what runs past, and **Blur** shows all
+of it over a blurred copy of itself: the three answers to a landscape clip
+in a vertical project. **Stretch**, Tilt and Anchor are under **Advanced**,
+which opens by itself for a clip that uses them.
 
 To soften a picture's crop, open **Video > Basic > Crop** and raise
 **Softness**, or use the Softness slider beneath the viewer in crop mode.
@@ -180,12 +187,17 @@ that part of the clip once in the viewer, silently, and stops.
 
 A title template (Text tab) lands on rows of its own above your footage,
 never on a B-roll row, and its layers are grouped: they select and move
-together. Alt+click one layer to edit it alone.
+together. Alt+click one layer to edit it alone. The same **Templates** hold
+a **Counter** (a number that counts up; set where it starts, where it ends
+and how long it takes in its Text tab), rolling **Credits**, and a
+**Progress bar** that fills over the whole timeline.
 
 Export presets name where the video goes. **TikTok, Reels and Shorts** is
 made for a 9:16 canvas; on another shape the dialog says what size will be
 exported (a 16:9 project stays 1920×1080) and offers **Make the canvas
 9:16**. The canvas changes only when you click it, and Undo restores it.
+A 9:16 project opens the dialog on that preset. What you choose instead is
+remembered, for vertical projects and for the others apart.
 When a mix is normalized to its loudness target, the finished export says
 so in green; an amber note means something did not go as asked.
 
@@ -196,6 +208,10 @@ picture (as you see them), an **SRT file beside it** for YouTube and other
 sites that take one (the picture stays clean), both, or none. The SRT
 matches the exported range. The desktop app saves it next to the video
 with the same name; the browser version downloads it.
+
+The camera button under the player saves the frame you see, as a **PNG**
+(full quality) or a **JPEG** (a smaller file). The File menu and the Export
+dialog offer both too.
 
 Under the player, the outer buttons jump to the start and the end of the
 timeline, and the inner ones step a frame. Drag the playhead along the
@@ -251,18 +267,32 @@ backup of the footage. Save errors keep the dialog open for retry.
 
 ## Find and reuse imported media
 
-In **Media**, combine Search media with **All types**, **All usage** and
+Past a dozen files, or once there is a folder, **Media** has filters:
+combine Search media with **All types**, **All usage** and
 **All folders** to find video, audio, images, used or unused files, or one
 folder's files; the heart beside the view buttons shows **Favorites only**.
 **Clear filters** shows all imports again. **Audio** uses the same browsing
 controls but only shows audio files. Stickers remain in their separate tab.
 Before anything is imported, the tab shows only Import (and Record).
 
-In a narrow or short library (a small window, the library splitter pulled
-in, or the AI assistant open beside the editor) the tabs show their icons
-alone; point at one, or focus it, for its name. In the narrowest library,
-the categories of Text, Stickers, Effects, Transitions and Filters move from
-the side column to a row above the cards.
+The library's tabs are one row of names, most used first: Media, Audio,
+Text, Captions, AI tools, Effects, Transitions, Stickers, Filters and
+Adjustment. The row shows as many as fit. **More**, at its end, lists the
+rest by name, with Check, Markers, Timeline index and Layouts (and Shot log
+in the desktop app). A tab opened from More joins the row while it is open.
+The arrow keys move along the row. In the narrowest library, the categories
+of Text, Stickers, Effects, Transitions and Filters move from the side
+column to a row above the cards.
+
+A file's checkbox shows when you point at its card or reach it with the
+keyboard, and on every card once one is checked. With two or more pictures
+checked, right-click one for **Make a slideshow**: they land end to end,
+each filling the frame with a slow move and a transition into the next.
+
+An imported sound says what it was taken for ("Imported interview.wav as
+speech"); point at the notice for the reason. Adding a video or picture
+moves the playhead to its end, so the next one follows it; adding music or
+a sound effect leaves the playhead where it was.
 
 Choose **Import order**, a name sort, or shortest/longest source duration.
 Name sorting puts numbered shots in natural order (Shot2 before Shot10).
@@ -412,7 +442,7 @@ choose **Guides off** to hide them.
 
 ## Find a clip on the timeline
 
-Open the library's **Timeline** tab beside Markers. Search a clip's name,
+Open the library's **More > Timeline index**. Search a clip's name,
 its media name, its text (including a title's later lines), or its kind.
 Filter by Video, Audio, Text, Captions, Pictures or Other, and sort by
 Start, Name or Track. Rows show the track, start timecode, duration and
@@ -426,7 +456,7 @@ row to open it; the list then follows that compound's own timeline.
 ## Organize edits with markers
 
 Open **View → Markers**, **Timeline → Manage markers**, or the library's
-**Markers** tab. **Add marker** places a note at the playhead. Click a row
+**More > Markers**. **Add marker** places a note at the playhead. Click a row
 to jump to it and edit its note, position and color; choose **Save marker**
 to apply all changes in one Undo step. Cancel discards the draft. Position
 accepts timecode or seconds with `s`, such as `12.5s`, rounded to the nearest
@@ -478,7 +508,7 @@ requirements. [YouTube's chapter guidance](https://support.google.com/youtube/an
 
 ## Check the edit before you export
 
-The library's **Check** tab reviews the edit against the rules
+The library's **More > Check** reviews the edit against the rules
 professional editors keep, the same check an AI agent runs: text that
 runs past the title-safe area or under TikTok, Reels and Shorts buttons,
 text too small for a phone, on screen too briefly to read, or hard to
@@ -494,7 +524,9 @@ from the clip menu). Choose what you are making under **Made as**.
 than twice their source size on the canvas. Click a zoom tip to inspect
 the shot in the Video tab. If small details look soft, reduce Scale or
 use a higher-resolution recording. **Social short** sizes text for a
-phone. **Cut to music** checks that the cuts land on the beat. **File → Check project…** opens the tab
+phone. **Cut to music** checks that the cuts land on the beat. A 9:16
+project starts on Social short and any other on General video; what you
+choose is remembered for each. **File → Check project…** opens the tab
 and checks.
 
 **Check project** measures the picture and the sound, so it runs only
@@ -517,7 +549,8 @@ measure loudness: choose a **Loudness** target in Export, or run
 
 Select a visual clip or adjustment layer on the timeline, then open the
 right-hand inspector's **Effects** tab. Its count shows how many effects
-are attached. Use the eye to enable/disable an effect, or its trash button
+are attached. Adding an effect from the library opens the tab at the new
+one. Use the eye to enable/disable an effect, or its trash button
 to remove it; Undo restores a removed effect. Filters and color correction
 remain under **Adjust**. Inspector tabs wrap when space is narrow.
 
@@ -626,14 +659,34 @@ word): the app reads the title, measures it and reads it again at the
 speed that lands it there, so short words are not rushed. Voices come
 with natural pauses, one level, and a quiet room under the silences.
 
-**Give captions a look:** with captions on the timeline, the Captions tab
-shows a card for each look; a click gives it to every caption. To change what
-the word being said does, select a caption and open **Text > Spoken word**:
-turn it on, pick its color, and choose **Color**, **Pop**, **Pill** or **Dim**
-under **Shown as**, then **Apply to all captions**. Quiet is made for one word
-at a time: turn on **One word at a time** before generating.
+**Tighten a talk:** **AI tools > Remove silences** cuts the pauses and
+leaves every piece selected, so what you do next applies to all of them.
+**Punch in on the cuts** in its notice, or the **Punch-in cuts** card under
+it, shows every other piece a little larger, so the jump cuts look meant;
+**Remove** takes that off.
 
-**Caption a voice:** the Captions tab's **Generate captions** hears the
+**Cut to the beat:** mark the beats of your music with **Beat markers**.
+Then select clips on the timeline, or check videos and pictures in Media,
+and choose **Cut clips to beat**: they become one run of shots with every
+cut on a beat (or every 2 or 4, in the card's settings). **Add beat hits**
+puts a zoom, a flash or a shake on every marked beat; choosing it again
+replaces them.
+
+**Switch cameras:** put two cameras' clips of the same moment on separate
+tracks, select both and run **Sync audio**. **Angle switch**, on the card
+below it, then has a button for each camera at the playhead: the one you
+press is shown from there on.
+
+**Change the spoken word:** select a caption and open **Text > Spoken
+word** to change what the word being said does: turn it on, pick its color,
+and choose **Color**, **Pop**, **Pill** or **Dim** under **Shown as**, then
+**Apply to all captions**. The Quiet look is made for one word at a time:
+turn on **One word at a time** before generating.
+
+**Caption a voice:** pick a **Look** at the top of the Captions tab; the
+captions you generate are made in it, and picking another restyles the ones
+you have. **Highlight words**, under the looks, colors the words you list in
+every caption that says them. **Generate captions** hears the
 timeline on this computer. A voice made by the app (Text to speech, or an
 agent's voiceover) is captioned in the words it was given to read, at the
 times it says them, so a word the recognizer mishears never reaches the
@@ -913,7 +966,10 @@ A new title's lines wrap inside the frame's safe area: on a vertical (9:16)
 project, inside the column the TikTok, Reels and Shorts buttons leave, so a
 long line breaks onto the next instead of running under them. To break a
 line where you want, press Enter while editing the title on the canvas.
-Titles made before this keep the width they had.
+Titles made before this keep the width they had. On a tall canvas a new
+title starts in the upper third, sized to the frame's width and made smaller
+until it fits; stickers land clear of titles, and captions above the part
+the apps' own text covers.
 
 ## Comments, chats, lists and name cards
 
@@ -993,6 +1049,12 @@ of its file, the menu says to trim its start first. Choose the menu item
 again to remove the crossfade. Dragging any transition from the
 **Transitions** tab onto the cut between two audio clips makes the same
 crossfade.
+
+Between two video clips that have their own sound, the same menu has **J cut
+into next clip** (you hear the next clip half a second before you see it)
+and **L cut into next clip** (this clip's sound runs on half a second under
+the next picture). The sound moves to an audio track, where you can roll the
+cut further.
 
 ## Mix tracks
 

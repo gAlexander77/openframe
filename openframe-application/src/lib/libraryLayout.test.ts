@@ -1,38 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { ICON_TAB, LABELED_TAB, libraryLayout, STRIP_PAD } from "./libraryLayout";
+import { libraryLayout } from "./libraryLayout";
 
-// The library's default size at each window (29% of the width; the top
-// row's height), as measured in the web build.
-const at = (width: number, height: number) => libraryLayout(11, width, height);
+// Ten main tabs and four that live in More, 50 px each; More is 40.
+const widths = Array.from({ length: 14 }, () => 50);
+const at = (room: number, open = 0) => libraryLayout(widths, 10, 40, room, open);
 
 describe("libraryLayout", () => {
-  it("puts all eleven labeled tabs on one row when the panel is wide", () => {
-    expect(at(742, 792)).toEqual({ columns: 11, labels: true, narrow: false }); // 2560 x 1440
+  it("shows every main tab when they fit, and never one of More's", () => {
+    expect(at(540).row).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(at(2000).fits).toBe(10);
   });
 
-  it("balances two labeled rows (six and five), never one tab alone", () => {
-    for (const [w, h] of [[371, 370], [396, 400], [418, 470], [464, 517], [557, 594]]) expect(at(w, h)).toEqual({ columns: 6, labels: true, narrow: false });
+  it("drops main tabs from the end, for the More menu to list", () => {
+    expect(at(539).fits).toBe(9);
+    expect(at(319)).toEqual({ fits: 5, row: [0, 1, 2, 3, 4], narrow: false });
+    expect(at(240)).toEqual({ fits: 4, row: [0, 1, 2, 3], narrow: true });
   });
 
-  it("shows icons alone where labels would take a third row", () => {
-    expect(at(319, 374)).toEqual({ columns: 11, labels: false, narrow: false }); // 1100 x 680
-    expect(at(297, 352)).toEqual({ columns: 6, labels: false, narrow: true }); // 1024 x 640
-    expect(at(240, 374)).toEqual({ columns: 6, labels: false, narrow: true }); // the splitter's minimum
+  it("brings the open tab into the row when it is in More, the one it pushes out going to the menu", () => {
+    expect(at(319, 7)).toEqual({ fits: 4, row: [0, 1, 2, 3, 7], narrow: false });
+    expect(at(2000, 12).row).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12]);
   });
 
-  it("drops the labels in a short panel rather than give them a quarter of it", () => {
-    expect(at(464, 260).labels).toBe(false); // the top row at its 260 px minimum
-    expect(at(742, 260)).toEqual({ columns: 11, labels: true, narrow: false }); // one labeled row still fits
-  });
-
-  it("never asks for more room than the panel has", () => {
-    for (let w = 120; w <= 1200; w += 7)
-      for (const h of [200, 300, 500, 900]) {
-        const { columns, labels } = at(w, h);
-        if (columns > 1) expect(columns * (labels ? LABELED_TAB : ICON_TAB)).toBeLessThanOrEqual(w - STRIP_PAD);
-        // Balanced: the last row is never more than one tab short.
-        const rows = Math.ceil(11 / columns);
-        expect(columns * rows - 11).toBeLessThan(rows);
+  it("never asks for more room than the row has", () => {
+    for (let room = 140; room <= 1200; room += 7)
+      for (let open = 0; open < widths.length; open++) {
+        const { row, fits } = at(room, open);
+        expect(row).toContain(open);
+        // The menu lists main tabs from `fits` on: every tab is in one or the other.
+        for (let i = 0; i < 10; i++) expect(row.includes(i) || i >= fits).toBe(true);
+        expect(row.length * 50 + 40).toBeLessThanOrEqual(room);
       }
   });
 });

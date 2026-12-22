@@ -33,7 +33,7 @@ export function Toasts() {
               AI agent
             </span>
           )}
-          <span>{t.text}</span>
+          <span data-tip={t.tip}>{t.text}</span>
           {t.kind === "progress" && t.progress !== undefined && (
             <span className="toast-bar">
               <span style={{ transform: `scaleX(${t.progress})` }} />

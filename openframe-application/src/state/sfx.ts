@@ -4,7 +4,6 @@ import { projectWork } from "./projectWork";
 // name after that; the clips land on the effects track (ADR-098), the new
 // file and the clips in one undoable edit.
 
-import { findClip } from "../lib/project/ops";
 import type { Asset, Id, Project } from "../lib/project/types";
 import { placeSounds, SFX, type SoundCue } from "../lib/sfx";
 import { framesToSeconds } from "../lib/time";
@@ -36,11 +35,8 @@ async function soundAsset(id: string): Promise<{ asset: Asset; fresh: boolean }>
 export async function addSoundEffect(id: string, opts: { at?: number; frame?: number; endAt?: number } = {}): Promise<{ clipId: Id }> {
   const at = opts.frame !== undefined ? framesToSeconds(opts.frame, store.get().project.fps) : opts.at;
   const { clipIds } = await addSoundEffects([{ name: id, ...(at !== undefined ? { at } : {}), ...(opts.endAt !== undefined ? { endAt: opts.endAt } : {}) }]);
+  // The playhead stays on the moment the sound was added for, as with music.
   store.select(clipIds);
-  // Added at the playhead (the + button): the playhead moves past it, so
-  // repeated adds line up, as a library add does.
-  const c = at === undefined && opts.endAt === undefined ? findClip(store.get().project, clipIds[0])?.clip : undefined;
-  if (c) store.seek(c.start + c.duration);
   return { clipId: clipIds[0] };
 }
 

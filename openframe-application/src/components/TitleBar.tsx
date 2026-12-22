@@ -13,6 +13,7 @@ import { store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { openMarkers } from "../state/markers";
 import { openCheck } from "../state/check";
+import { saveFrame } from "../state/export";
 import { LAYOUT_PRESETS, type LayoutPreset } from "../lib/layout";
 import { applyLayoutPreset, currentLayout } from "../state/layout";
 import { MenuBar, type MenuItem } from "./Menu";
@@ -81,6 +82,7 @@ export function TitleBar(props: { saveState: string; home: boolean; onShortcuts:
         { label: "Check project…", onSelect: () => openCheck(true) },
         { action: "export" },
         { action: "saveFrame" },
+        { label: "Save frame as JPEG", onSelect: () => void saveFrame("jpg") },
         {
           label: "Export timeline",
           children: [

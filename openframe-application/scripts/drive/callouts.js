@@ -122,7 +122,8 @@ async (page) => {
   // inspector says what the ring is pinned to, and Unpin lets both go.
   await page.evaluate(() => window.videoEditor.seek(45));
   const lib = page.getByRole("region", { name: "Library" });
-  await lib.getByRole("tab", { name: "Adjustment", exact: true }).click();
+  await page.locator(".lib-more").click();
+  await page.locator(".menu-item", { hasText: "Adjustment" }).click();
   await lib.getByRole("button", { name: "Add Callout" }).click();
   const added = await page.evaluate(() => {
     const v = window.videoEditor;

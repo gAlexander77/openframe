@@ -9,9 +9,11 @@ export interface MediaBrowser {
   view: "grid" | "list";
   folder: string | null;
   favorites: boolean;
+  /** Ticked media, for proxies, a slideshow or a cut to the beat. */
+  selected: string[];
 }
 
-export const DEFAULT_MEDIA_BROWSER: MediaBrowser = { query: "", kind: "all", usage: "all", sort: "import", view: "grid", folder: null, favorites: false };
+export const DEFAULT_MEDIA_BROWSER: MediaBrowser = { query: "", kind: "all", usage: "all", sort: "import", view: "grid", folder: null, favorites: false, selected: [] };
 export interface MediaUse { clipId: string; start: number }
 
 /** References count even on disabled clips or hidden/locked/muted tracks.

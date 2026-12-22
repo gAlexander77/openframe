@@ -244,6 +244,8 @@ export function newProject(init: ProjectInit = {}) {
     const now = new Date();
     const name = init.name ?? `Project ${now.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
     enter(createProject({ ...init, name }));
+    // A new project starts with bringing media in, whatever tab the last one was left on.
+    store.set({ leftTab: "media" });
     fresh = store.document();
     return true;
   });

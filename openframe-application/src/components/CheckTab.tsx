@@ -12,10 +12,10 @@ import { CHECK_KINDS, checkHeadline, groupFindings, notChecked, personFindings, 
 import type { CheckKind } from "../lib/designCheck";
 import { findClip } from "../lib/project/ops";
 import { formatTimecode, secondsToFrames } from "../lib/time";
-import { cancelCheck, checkStore, runCheck, useCheck, type CheckRun } from "../state/check";
+import { cancelCheck, checkKind, checkStore, runCheck, useCheck, type CheckRun } from "../state/check";
 import { documentOf, store, useEditor } from "../state/store";
 import { EmptyState } from "./EmptyState";
-import { showInspectorTab } from "./inspector/Inspector";
+import { showInspectorTab } from "../state/inspectorTab";
 import { revealPlayhead } from "./Timeline";
 import "./check.css";
 
@@ -35,7 +35,8 @@ function goTo(f: PersonFinding) {
 }
 
 export function CheckTab() {
-  const kind = useCheck((s) => s.kind);
+  const canvas = useEditor(documentOf);
+  const kind = useCheck((s) => checkKind(s, canvas));
   const job = useCheck((s) => s.job);
   const error = useCheck((s) => s.error);
   const last = useCheck((s) => s.last);
@@ -54,7 +55,7 @@ export function CheckTab() {
             ))}
           </select>
         </label>
-        <button className="btn primary check-run" disabled={!!job} onClick={() => void runCheck(kind)}>
+        <button className="btn primary check-run" disabled={!!job} onClick={() => void runCheck()}>
           {run ? "Check again" : "Check project"}
         </button>
       </div>

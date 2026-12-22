@@ -15,7 +15,7 @@ async (page) => {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(200);
     const tabs = page.getByRole('region', { name: 'Library', exact: true }).getByRole('tab');
-    const names = ['Shot log', 'Media', 'Layouts', 'Audio', 'Text', 'Stickers', 'Effects', 'Transitions', 'Captions', 'Filters', 'Adjustment', 'AI tools', 'Markers', 'Timeline', 'Check'];
+    const names = ['Media', 'Layouts', 'Audio', 'Text', 'Stickers', 'Effects', 'Transitions', 'Captions', 'Filters', 'Adjustment', 'AI tools', 'Markers', 'Timeline index', 'Check'];
     const clipped = await tabs.evaluateAll((nodes) => nodes.filter((e) => {
       const r = e.getBoundingClientRect(), p = e.parentElement.getBoundingClientRect();
       return r.left < p.left - 1 || r.right > p.right + 1 || r.top < p.top - 1 || r.bottom > p.bottom + 1;
@@ -23,10 +23,15 @@ async (page) => {
     const reached = [];
     for (const name of names) {
       const named = page.getByRole('region', { name: 'Library', exact: true }).getByRole('tab', { name, exact: true });
-      await named.click();
+      // In the row, or by name behind More (ADR-156).
+      if (await named.count()) await named.click();
+      else {
+        await page.locator('.lib-more').click();
+        await page.locator('.menu-item', { hasText: name }).click();
+      }
       if (await named.getAttribute('aria-selected') === 'true') reached.push(name);
     }
-    check(`${width}-all-library-tabs`, clipped.length === 0 && await tabs.count() === names.length && reached.length === names.length, { clipped, reached });
+    check(`${width}-all-library-tabs`, clipped.length === 0 && reached.length === names.length, { clipped, reached });
     for (const kind of ['details', 'text']) {
       await page.evaluate((kind) => {
         const v = window.videoEditor;
@@ -98,7 +103,8 @@ async (page) => {
   await page.screenshot({ path: '__REPO__/scratch/icons-layout-keyframes.png' });
   await page.evaluate(() => window.videoEditor.action('toggleKeyframePanel'));
   // Editing a marker must retain several list rows instead of collapsing it.
-  await page.getByRole('tab', { name: 'Markers', exact: true }).click();
+  await page.locator('.lib-more').click();
+  await page.locator('.menu-item', { hasText: 'Markers' }).click();
   await page.evaluate(() => {
     for (let i = 0; i < 6; i++) window.videoEditor.exec('add_marker', { at: i, label: `Layout marker ${i}` });
   });

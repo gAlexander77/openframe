@@ -127,7 +127,7 @@ on 2026-10-18; when they change, change this page with them.
 
 ## Elsewhere
 
-In the library's Timeline tab, Up/Down move through clip rows and select,
+In the library's Timeline index, Up/Down move through clip rows and select,
 seek and reveal the reached clip. Enter selects the focused row again.
 Default-transition actions act on selected clips' outgoing cuts, or the
 nearest eligible main-track cut with nothing selected. Mute track and

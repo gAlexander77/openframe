@@ -195,10 +195,12 @@ async (page) => {
     const after = await page.evaluate(() => window.videoEditor.state().playhead);
     details.arrowsStepElsewhere = { ok: after !== before, before, after };
   }
-  // Fit, Fill and Stretch frame the picture on the canvas, centered.
+  // Fit, Fill and Stretch frame the picture on the canvas, centered. Fit and
+  // Fill lead the tab; Stretch is folded into Advanced (ADR-156).
   {
     await select(ids.pic);
     await page.waitForTimeout(50);
+    await page.getByRole("button", { name: "Advanced", exact: true }).click();
     const rows = {};
     for (const label of ["Fill", "Stretch", "Fit"]) {
       await page.getByRole("button", { name: `${label} to canvas`, exact: true }).click();

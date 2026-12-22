@@ -26,6 +26,8 @@ not icons. Keep their SVG geometry with the feature that owns it.
 | Stabilize / reduce noise | Focus / Funnel |
 | Preview axis / tracking subject | ScanLine / Crosshair |
 | Pin to footage / unpin / callout | Pin / PinOff / Scan |
+| Punch-in cuts, zoom in | ZoomIn |
+| More tabs (the library's) | Ellipsis |
 | Import / export | Upload / Download |
 | Save frame / export duration | ImageDown / Clock |
 | Home project placeholder / shot log | Clapperboard |
@@ -49,7 +51,7 @@ not icons. Keep their SVG geometry with the feature that owns it.
 | Visibility / locked | Eye or EyeOff / Lock or LockOpen |
 | Sound on or muted | Volume2 / VolumeX |
 | Transitions / filters / color | Blend / Palette / PaintBucket |
-| Recording / voiceover | Video / Mic |
+| Recording, camera angles / voiceover | Video / Mic |
 | Speed / freeze | Gauge / Snowflake |
 | Favorite / selected | Heart / Check |
 | A new take (another seed) / generated music | Dices / Music |

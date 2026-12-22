@@ -21,6 +21,8 @@
    (Low-pass turned on) does not narrow the rows under the pointer. */
 .insp-body { overflow-y: auto; scrollbar-gutter: stable; padding: 4px 0 24px; animation: fade-in var(--t-med) ease-out; }
 .insp-sub { padding: 10px 12px 2px; }
+/* Fit, Fill and Blur, above every section. */
+.insp-frame { padding: 6px 12px 0; }
 
 /* segmented control on an inset track */
 /* Wraps rather than running out of a narrow inspector (Reverb's four

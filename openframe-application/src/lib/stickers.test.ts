@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { boxesAt } from "./align";
 import { runCommand } from "./commands";
 import { createProject } from "./project/defaults";
 import { findClip } from "./project/ops";
@@ -72,6 +73,36 @@ describe("addStickerClip", () => {
     expect(clip.animLoop).toBeUndefined();
     // Free at that time, so it shares the first sticker's row.
     expect(again.project.tracks).toHaveLength(2);
+  });
+});
+
+describe("a new sticker's place", () => {
+  const def = findSticker("fire")!;
+  const asset = stickerAsset(def, { src: "abc-fire.png", size: 900 }, 512, 512, "a_fire");
+  const place = (p: ReturnType<typeof createProject>) => {
+    const { project, clipId } = addStickerClip(p, asset, { start: 0 });
+    const [s, ...texts] = boxesAt(project, [clipId, ...project.tracks.flatMap((t) => t.clips.filter((c) => c.type === "text").map((c) => c.id))], 0).map((b) => b.box);
+    const covered = texts.some((b) => Math.abs(b.cx - s.cx) < b.hw + s.hw - 0.5 && Math.abs(b.cy - s.cy) < b.hh + s.hh - 0.5);
+    return { covered, at: (findClip(project, clipId)!.clip as ImageClip).transform };
+  };
+
+  it("is the middle when nothing is written there", () => {
+    expect(place(createProject()).at).toMatchObject({ x: 0, y: 0, scale: STICKER_SCALE });
+  });
+
+  it("is clear of a title in the middle, at full size", () => {
+    const { covered, at } = place(runCommand(createProject(), "add_text", { text: "Hook", start: 0, duration: 3 }));
+    expect(covered).toBe(false);
+    expect(at.scale).toBe(STICKER_SCALE);
+  });
+
+  it("is between a short's hook and its captions, smaller if it has to be", () => {
+    let p = createProject({ width: 1080, height: 1920 });
+    p = runCommand(p, "add_text", { text: "3 things\nyou should\nknow", start: 0, duration: 3, y: -0.22, style: { size: 70 } });
+    p = runCommand(p, "add_captions", { captions: [{ start: 0, end: 2, text: "data about the climate" }] });
+    const { covered, at } = place(p);
+    expect(covered).toBe(false);
+    expect(at.scale).toBeLessThanOrEqual(STICKER_SCALE);
   });
 });
 

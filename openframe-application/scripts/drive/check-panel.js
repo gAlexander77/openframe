@@ -59,7 +59,8 @@ async (page) => {
       await page.waitForTimeout(150);
     };
 
-    await page.getByRole("tab", { name: "Check" }).click();
+    await page.locator(".lib-more").click();
+    await page.locator(".menu-item", { hasText: "Check" }).click();
     check(`${at}: the tab starts empty, with what it checks`, (await tab.locator(".empty").textContent()).includes("Check the edit before you export") && (await tab.locator(".check-summary").count()) === 0);
     await page.waitForTimeout(300); // the tab's fade-in
     if (w === 1600) await page.screenshot({ path: `${dir}check-empty-${at}.png` });

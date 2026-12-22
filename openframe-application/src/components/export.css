@@ -47,7 +47,9 @@
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .export-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.export-cover .btn { justify-self: start; }
+.export-still { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--text-2); font-size: var(--fs-xs); }
+.export-still > span { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.export-still .btn { padding: 0 8px; }
 
 .export-fields { display: grid; align-content: start; gap: 10px; min-width: 0; }
 

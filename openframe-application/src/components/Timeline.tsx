@@ -28,7 +28,7 @@ import { clampZoom, fitZoom, refitTimeline, rulerTicks, snapSpan, trackHeight } 
 import { formatTimecode, framesToSeconds, secondsToFrames } from "../lib/time";
 import { platform } from "../platform";
 import { byKeyboard, canPaste, edit, provide, settleOptions } from "../state/actions";
-import { audioCrossfadeSeconds, crossfadeInto, addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, applyTransition, layerSeconds, placeTextPreset, transitionSeconds } from "../state/apply";
+import { audioCrossfadeSeconds, crossfadeInto, addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, madeText, splitEditCut, applyTransition, layerSeconds, placeTextPreset, transitionSeconds } from "../state/apply";
 import { registerDropZone, useDragging, type DragPayload, type DragState } from "../state/drag";
 import { addToTimeline, importFiles, pickAndImport } from "../state/media";
 import { syncAudio } from "../state/ai";
@@ -37,7 +37,8 @@ import { toast } from "../state/toast";
 import { addSticker } from "../state/stickers";
 import { renameClip } from "../state/rename";
 import { copiedEffects, copyEffects, pasteEffects } from "../state/effects";
-import { showInspectorTab } from "./inspector/Inspector";
+import { showInspectorTab } from "../state/inspectorTab";
+import { cutNeighbors } from "../lib/project/splitEdit";
 import { store, useEditor } from "../state/store";
 import { cutSides } from "../lib/editPoints";
 import { updateMarker } from "../lib/markers";
@@ -162,7 +163,7 @@ function planDrop(payload: DragPayload, row: number, frame: number): { view: Dro
     case "template": {
       const t = TEXT_TEMPLATES[payload.id];
       if (t?.category === "Word art" && under?.type === "text") return { view: onto(under), run: () => applyTemplate(payload.id, frame, under.id) };
-      const r = t && addTemplate(p, t, frame);
+      const r = t ? addTemplate(p, t, frame) : madeText(p, payload.id, frame);
       return { view: r ? show(landing(p, r.project, r.clipIds[0])) : null, run: () => applyTemplate(payload.id, frame) };
     }
     case "sticker": {
@@ -812,6 +813,7 @@ export function Timeline() {
     // where none fits, choosing it says what to change.
     const join = clip.type === "audio" ? crossfadeJoin(p0, clip.id) : null;
     const crossfade = () => void crossfadeInto(clip.id, true);
+    const canSplitEdit = clip.type === "video" && typeof cutNeighbors(p0, clip.id, "end") !== "string";
     // A song's bars between In and Out, cut on its grid (ADR-119): offered
     // on a song, named with the bars it takes, saying why when it cannot.
     const bars = isSong(p0, clip.id) ? barCut(p0, clip.id, store.get().inPoint, store.get().outPoint) : null;
@@ -858,6 +860,12 @@ export function Timeline() {
         onSelect: () => void replaceFromPicker(clip.id),
       },
       ...(clip.type === "audio" ? ([{ label: "Crossfade into next clip", checked: !!join?.plays, disabled: !join || lockedTrack, onSelect: crossfade }] as MenuItem[]) : []),
+      ...(clip.type === "video"
+        ? ([
+            { label: "J cut into next clip", hint: "Its sound first", disabled: !canSplitEdit || lockedTrack, onSelect: () => splitEditCut(clip.id, "J") },
+            { label: "L cut into next clip", hint: "This sound runs on", disabled: !canSplitEdit || lockedTrack, onSelect: () => splitEditCut(clip.id, "L") },
+          ] as MenuItem[])
+        : []),
       ...(bars ? ([{ label: "bars" in bars ? `${barsName} (In to Out)` : barsName, disabled: lockedTrack, onSelect: cutBars }] as MenuItem[]) : []),
       ...(syncVideo && syncSound
         ? ([

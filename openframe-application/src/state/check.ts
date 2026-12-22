@@ -12,6 +12,8 @@ import { exportStills } from "../engine/export";
 import { decodeMono } from "../engine/analyze";
 import { hiddenNote } from "../lib/behind";
 import { SYSTEM_FONTS } from "../lib/catalog";
+import { CHECK_KINDS } from "../lib/checkFindings";
+import { socialPreset } from "../lib/export";
 import { boxPixels, measureLook, tailLevels, unevenFade } from "../lib/contrast";
 import { checkProject, contrastTargets, joinTargets, seenTexts, tailTargets, withoutTitles, type CheckKind, type Measured } from "../lib/designCheck";
 import { getAsset } from "../lib/project/ops";
@@ -175,14 +177,32 @@ export interface CheckRun {
 }
 
 export interface CheckState {
-  /** The kind picked in the tab; File > Check project and Export use it too. */
-  kind: CheckKind;
+  /** The kind picked in the tab for phone video (9:16) and for the rest;
+   * File > Check project and Export use it too. Not picked: checkKind. */
+  kinds: { phone?: CheckKind; other?: CheckKind };
   job: (MeasureProgress & { abort: AbortController }) | null;
   last: CheckRun | null;
   error: string | null;
 }
 
-let state: CheckState = { kind: "any", job: null, last: null, error: null };
+const KINDS_KEY = "ve.checkKinds";
+function savedKinds(): CheckState["kinds"] {
+  try {
+    const { phone, other } = JSON.parse(localStorage.getItem(KINDS_KEY) ?? "{}");
+    const known = (k: unknown) => CHECK_KINDS.find((x) => x.id === k)?.id;
+    return { phone: known(phone), other: known(other) };
+  } catch {
+    return {}; // no storage, or a bad value: the canvas decides
+  }
+}
+
+const shapeOf = (p: Project) => (socialPreset(p) ? "phone" : "other");
+
+/** What the open project is checked as: the kind last picked for its
+ * shape, else a social short on 9:16 and a general video otherwise. */
+export const checkKind = (s: CheckState = state, p = store.document()): CheckKind => s.kinds[shapeOf(p)] ?? (shapeOf(p) === "phone" ? "social_short" : "any");
+
+let state: CheckState = { kinds: savedKinds(), job: null, last: null, error: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<CheckState>) => {
   state = { ...state, ...patch };
@@ -199,7 +219,15 @@ export const checkStore = {
       listeners.delete(l);
     };
   },
-  setKind: (kind: CheckKind) => set({ kind }),
+  setKind(kind: CheckKind) {
+    const kinds = { ...state.kinds, [shapeOf(store.document())]: kind };
+    set({ kinds });
+    try {
+      localStorage.setItem(KINDS_KEY, JSON.stringify(kinds));
+    } catch {
+      /* no storage: it lasts while the app is open */
+    }
+  },
 };
 
 export function useCheck<T>(selector: (s: CheckState) => T): T {
@@ -212,9 +240,10 @@ export const lastCheck = (s: CheckState = state): CheckRun | null => (s.last && 
 /** Is the last check older than the project's last change? */
 export const isStale = (run: CheckRun) => run.revision !== store.get().revision;
 
-/** Check the open project as `kind` (default the tab's). One at a time: a
+/** Check the open project as the tab says. One at a time: a
  * request while one runs is ignored. Closing the project cancels it. */
-export async function runCheck(kind: CheckKind = state.kind): Promise<CheckRun | null> {
+export async function runCheck(): Promise<CheckRun | null> {
+  const kind = checkKind();
   const session = projectWork.signal();
   if (state.job || session.aborted) return null;
   const abort = new AbortController();
@@ -222,7 +251,7 @@ export async function runCheck(kind: CheckKind = state.kind): Promise<CheckRun |
   session.addEventListener("abort", stop);
   const doc = store.document();
   const revision = store.get().revision;
-  set({ kind, error: null, job: { fraction: 0, stage: "Starting the check", abort } });
+  set({ error: null, job: { fraction: 0, stage: "Starting the check", abort } });
   try {
     const measured = await measureForCheck(doc, { signal: abort.signal, progress: (p) => state.job?.abort === abort && set({ job: { ...p, abort } }) });
     const run: CheckRun = { kind, report: checkProject(doc, kind, measured), doc, projectId: doc.id, revision };

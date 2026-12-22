@@ -19,7 +19,8 @@ async (page) => {
     ve.exec("set_clip_label", { clip_ids: [far], label: "purple" });
     return { near, far, video: clips.find(c => c.type === "video").id };
   });
-  await page.getByRole("tab", { name: "Timeline", exact: true }).click();
+  await page.locator(".lib-more").click();
+  await page.locator(".menu-item", { hasText: "Timeline index" }).click();
   const search = page.getByRole("textbox", { name: "Search timeline clips" });
   const rows = page.locator(".index-row");
   check("all clips", await rows.count() === 3);

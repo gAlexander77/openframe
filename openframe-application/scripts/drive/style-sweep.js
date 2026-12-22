@@ -181,6 +181,17 @@ async (page) => {
     const lib = page.getByRole("region", { name: "Library" });
     for (const tab of await lib.getByRole("tab").allTextContents())
       await step(`${v}-lib-${tab}`, () => lib.getByRole("tab", { name: tab, exact: true }).click());
+    // The tabs behind More, and its menu.
+    const more = lib.locator(".lib-more");
+    await more.click();
+    const behind = await page.locator(".menu .menu-item").allTextContents();
+    await page.keyboard.press("Escape");
+    await step(`${v}-lib-more`, () => more.click(), true);
+    for (const tab of behind)
+      await step(`${v}-lib-${tab}`, async () => {
+        await more.click();
+        await page.locator(".menu .menu-item", { hasText: tab }).click();
+      });
     const insp = page.getByRole("region", { name: "Inspector" });
     for (const kind of ["video", "image", "audio", "text"]) {
       await page.evaluate((id) => window.videoEditor.select([id]), ids[kind]);

@@ -250,18 +250,19 @@ export async function exportForAgent(options: AgentExportOptions = {}): Promise<
 }
 
 /**
- * Save the frame under the playhead as a PNG wherever the platform puts
+ * Save the frame under the playhead as a picture wherever the platform puts
  * exports (CapCut's "export still frame"). Call from the click handler.
  * Returns the file's name, or null when the save dialog was canceled.
  */
-export async function saveStill(name: string, resolution?: ExportSettings["resolution"]): Promise<string | null> {
-  const target = await platform.createExportTarget(`${safeFileName(name)} frame`, "png");
+export async function saveStill(name: string, resolution?: ExportSettings["resolution"], format: StillFormat = "png"): Promise<string | null> {
+  const target = await platform.createExportTarget(`${safeFileName(name)} frame`, format);
   if (!target) return null;
   const s = store.get();
   // Without a resolution, the project's own size.
   const short = resolution ? (RESOLUTIONS.find((r) => r.id === resolution)?.short ?? 1080) : Math.min(s.project.width, s.project.height);
   const { width, height } = outputSize(s.project, short);
-  const blob = await exportStill(s.project, s.playhead, width, height);
+  const png = await exportStill(s.project, s.playhead, width, height);
+  const blob = format === "jpg" ? await toJpeg(png) : png;
   const w = target.writable.getWriter();
   await w.write({ type: "write", data: new Uint8Array(await blob.arrayBuffer()), position: 0 });
   await w.close();
@@ -269,10 +270,22 @@ export async function saveStill(name: string, resolution?: ExportSettings["resol
   return target.displayName;
 }
 
+export type StillFormat = "png" | "jpg";
+export const STILL_NAMES: Record<StillFormat, string> = { png: "PNG", jpg: "JPEG" };
+export const STILL_TIPS: Record<StillFormat, string> = { png: "Exact, a larger file", jpg: "A small file, for thumbnails" };
+
+async function toJpeg(png: Blob): Promise<Blob> {
+  const bmp = await createImageBitmap(png);
+  const c = new OffscreenCanvas(bmp.width, bmp.height);
+  c.getContext("2d")!.drawImage(bmp, 0, 0);
+  bmp.close();
+  return c.convertToBlob({ type: "image/jpeg", quality: 0.92 });
+}
+
 export interface FrameExportOptions {
   at: number;
   name?: string;
-  format?: "png" | "jpg";
+  format?: StillFormat;
   resolution?: ExportSettings["resolution"];
   folder?: string;
   replace?: boolean;
@@ -294,17 +307,10 @@ export async function exportFrameForAgent(o: FrameExportOptions) {
   const short = o.resolution ? (RESOLUTIONS.find((r) => r.id === o.resolution)?.short ?? 1080) : Math.min(p.width, p.height);
   const { width, height } = outputSize(p, short);
   const signal = projectWork.capture();
-  let blob = await exportStill(p, frame, width, height, signal);
+  const png = await exportStill(p, frame, width, height, signal);
   signal.throwIfAborted();
-  const jpg = o.format === "jpg";
-  if (jpg) {
-    const bmp = await createImageBitmap(blob);
-    const c = new OffscreenCanvas(bmp.width, bmp.height);
-    c.getContext("2d")!.drawImage(bmp, 0, 0);
-    bmp.close();
-    blob = await c.convertToBlob({ type: "image/jpeg", quality: 0.92 });
-  }
-  const name = safeFileName(o.name ?? `${p.name} cover`), extension = jpg ? "jpg" : "png";
+  const extension = o.format ?? "png", blob = extension === "jpg" ? await toJpeg(png) : png;
+  const name = safeFileName(o.name ?? `${p.name} cover`);
   const target = await make.call(platform, name, extension, o.folder, o.replace);
   const w = target.writable.getWriter();
   await w.write({ type: "write", data: new Uint8Array(await blob.arrayBuffer()), position: 0 });
@@ -344,11 +350,11 @@ export async function stillToUrl(frame?: number, resolution: ExportSettings["res
 
 /** The player's camera button and Mod+Shift+E: the frame under the
  * playhead at the project's size, without opening the export dialog. */
-export async function saveFrame() {
+export async function saveFrame(format: StillFormat = "png") {
   const p = store.get().project;
   if (!p.tracks.some((t) => t.clips.length)) return toast("Add something to the timeline first");
   try {
-    const name = await saveStill(p.name);
+    const name = await saveStill(p.name, undefined, format);
     if (name) toast(`Saved ${name}`);
   } catch (e) {
     toast(`Couldn't save the frame: ${e instanceof Error ? e.message : e}`, "error");

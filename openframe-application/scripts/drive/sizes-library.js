@@ -161,8 +161,7 @@ async (page) => {
         const r = p.getBoundingClientRect();
         if (r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5) add("off-screen", p, { rect: [r.left, r.top, r.right, r.bottom].map(Math.round) });
       }
-      // The tabs: at most two rows, balanced (no tab alone on a row), and
-      // icons alone carry their name in a tooltip.
+      // The tabs: one row, each with its name (ADR-156).
       const tabs = [...(lib?.querySelectorAll("[role=tab]") ?? [])];
       if (tabs.length) {
         const rows = new Map();
@@ -170,9 +169,8 @@ async (page) => {
           const top = Math.round(t.getBoundingClientRect().top);
           rows.set(top, (rows.get(top) ?? 0) + 1);
         }
-        const counts = [...rows.values()];
-        if (counts.length > 2 || Math.max(...counts) - Math.min(...counts) > 1) faults.push({ state: label, kind: "tab-rows", rows: counts });
-        for (const t of tabs) if (t.querySelector("span") && css(t.querySelector("span")).display === "none" && !t.dataset.tip) add("no-name", t, { why: "icon tab without a tooltip" });
+        if (rows.size > 1) faults.push({ state: label, kind: "tab-rows", rows: [...rows.values()] });
+        for (const t of tabs) if (!t.querySelector("span")?.getBoundingClientRect().width) add("no-name", t, { why: "a tab without its name" });
       }
       // A search box wide enough to type in.
       for (const f of lib?.querySelectorAll(".lib-search .field") ?? []) {
@@ -213,7 +211,13 @@ async (page) => {
     if (close) await page.keyboard.press("Escape").catch(() => {});
   };
   const lib = page.locator("section[aria-label=Library]");
-  const tab = (name) => lib.getByRole("tab", { name, exact: true }).click();
+  // In the row, or by name behind More where the panel is narrower.
+  const tab = async (name) => {
+    const t = lib.getByRole("tab", { name, exact: true });
+    if (await t.count()) return t.click();
+    await lib.locator(".lib-more").click();
+    await page.locator(".menu-item", { hasText: name }).click();
+  };
   // The splitters, dragged past their limits: the layout clamps them.
   const drag = async (sel, to) => {
     const b = await page.locator(sel).first().boundingBox();
@@ -251,6 +255,7 @@ async (page) => {
     await step(`${at}-media-nomatch`, () => page.getByRole("textbox", { name: "Search media" }).fill("no such file"));
     await page.getByRole("button", { name: "Clear filters", exact: true }).click();
     await page.getByRole("button", { name: "Grid view", exact: true }).click();
+    await step(`${at}-more`, () => lib.locator(".lib-more").click(), { close: true });
     await step(`${at}-audio`, () => tab("Audio"));
     await step(`${at}-audio-music`, () => page.getByRole("region", { name: "Generate music" }).scrollIntoViewIfNeeded());
     if (full) await step(`${at}-audio-sfx`, () => page.locator(".sfx-play").last().scrollIntoViewIfNeeded());

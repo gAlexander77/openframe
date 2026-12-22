@@ -60,6 +60,7 @@ export {
   Dices,
   Download,
   Drum,
+  Ellipsis,
   Eraser,
   ExternalLink,
   Eye,

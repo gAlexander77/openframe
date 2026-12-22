@@ -21,14 +21,17 @@ import { compoundView } from "../../lib/project/compound";
 import { DEFAULT_ADJUST, DEFAULT_TRANSFORM } from "../../lib/project/defaults";
 import * as ops from "../../lib/project/ops";
 import { retimeWithSound } from "../../lib/project/splitEdit";
-import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, HighlightStyle, Id, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
-import { frameClips, pictureAspect } from "../../lib/align";
+import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, Counter, HighlightStyle, Id, ImageClip, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
+import { frameClips, framingOf, pictureAspect } from "../../lib/align";
+import { COUNTER_TOKEN } from "../../lib/counter";
+import { DraftNumber } from "../DraftNumber";
 import { footageUnder, underPoint } from "../../lib/anchors";
 import { layerAt } from "../../lib/render/plan";
 import { MASK_LABELS, MASK_SHAPES, newMask, type MaskShape } from "../../lib/mask";
 import { canCrop, NO_CROP } from "../../lib/crop";
 import { applyCrop, beginCrop, resetCrop } from "../../state/cropEdit";
 import { canvasSize, ratioOf, RATIOS } from "../../lib/canvas";
+import { withCanvas } from "../../lib/versions";
 import { PRESETS } from "../../lib/speed";
 import { FPS_PRESETS, formatDuration, formatTimecode, framesToSeconds, secondsToFrames } from "../../lib/time";
 import { captionClips, styleAllCaptions } from "../../state/captions";
@@ -60,24 +63,13 @@ import { autoAdjustClip } from "../../state/autoColor";
 import { toast } from "../../state/toast";
 import { cancelSpeech, textToSpeech, useSpeaking } from "../../state/tts";
 import { DEFAULT_VOICE, VOICES } from "../../lib/tts";
+import { onTabRequest, pickedTab, pickTab, showInspectorTab, takeEffect, takeRequestedTab, type Tab } from "../../state/inspectorTab";
 import { aiStore, setBackgroundRemoval, stabilizeClip, useAi } from "../../state/ai";
 import { applyTextStyle, deleteTextStyle, saveTextStyle, useTextStyles } from "../../state/textStyles";
 import { beginTrackBox, cancelTrackBox, cancelTracking, cannotTrack, trackMotion, useTrackBox, useTracking } from "../../state/tracking";
 import { LEVELS, type StabilizeLevel } from "../../lib/analysis/stabilize";
 import { canListSystemFonts, importFonts, loadSystemFonts, pickFontFiles, useFonts } from "../../state/fonts";
 import "./inspector.css";
-
-export type Tab = "mask" | "video" | "audio" | "speed" | "animation" | "adjust" | "effects" | "text" | "captions" | "transition";
-
-// The clip menu's Speed opens that tab: a request waits for the clip's
-// inspector if it is not showing yet (the menu selects the clip first).
-let requestedTab: Tab | null = null;
-const tabListeners = new Set<(t: Tab) => void>();
-/** Show a tab of the selected clip's inspector. */
-export function showInspectorTab(t: Tab) {
-  requestedTab = t;
-  tabListeners.forEach((l) => l(t));
-}
 
 const TAB_LABEL: Record<Tab, string> = {
   video: "Video",
@@ -125,28 +117,17 @@ export function InspectorPanel() {
 function ClipInspector({ id }: { id: Id }) {
   const clip = useClip(id);
   const project = useEditor((s) => s.project);
-  const [tab, setTab] = useState<Tab | null>(() => {
-    const t = requestedTab;
-    requestedTab = null;
-    return t;
-  });
-  useEffect(() => {
-    const l = (t: Tab) => {
-      requestedTab = null;
-      setTab(t);
-    };
-    tabListeners.add(l);
-    return () => void tabListeners.delete(l);
-  }, []);
+  const [tab, setTab] = useState<Tab | null>(takeRequestedTab);
+  useEffect(() => onTabRequest(setTab), []);
   const transitionEdit = useEditor(s => s.transitionEdit);
   if (!clip) return null;
   const tabs = tabsFor(clip, project);
-  const active = transitionEdit === id && tabs.includes("transition") ? "transition" : tab && tabs.includes(tab) ? tab : tabs[0];
+  const active = transitionEdit === id && tabs.includes("transition") ? "transition" : [tab, pickedTab(clip)].find((t) => t && tabs.includes(t)) ?? tabs[0];
   return (
     <>
       <nav className="insp-tabs" role="tablist">
         {tabs.map((t) => (
-          <button key={t} role="tab" aria-selected={active === t} className={active === t ? "on" : ""} onClick={() => { store.set({ transitionEdit: null }); setTab(t); }}>
+          <button key={t} role="tab" aria-selected={active === t} className={active === t ? "on" : ""} onClick={() => { store.set({ transitionEdit: null }); pickTab(clip, t); setTab(t); }}>
             {TAB_LABEL[t]}{t === "effects" && "effects" in clip && clip.effects.length > 0 ? ` (${clip.effects.length})` : ""}
           </button>
         ))}
@@ -173,12 +154,14 @@ function ClipInspector({ id }: { id: Id }) {
 const pct = { show: (v: number) => v * 100, store: (v: number) => v / 100 };
 
 function TransformSection({ clip }: { clip: Clip }) {
+  const footage = useFootage(clip);
   const w = useEditor((s) => s.project.width);
   const h = useEditor((s) => s.project.height);
   if (!("transform" in clip)) return null;
   const stretched = clip.transform.scaleY !== undefined;
   const paths = ["transform.scale", ...(stretched ? ["transform.scaleY"] : []), "transform.x", "transform.y", "transform.rotation", ...(clip.transform.rotateX || clip.keyframes?.["transform.rotateX"] ? ["transform.rotateX"] : []), ...(clip.transform.rotateY || clip.keyframes?.["transform.rotateY"] ? ["transform.rotateY"] : [])];
   return (
+    <>
     <Section
       title="Transform"
       extra={<SectionKey clip={clip} paths={paths} title="Transform" />}
@@ -192,26 +175,7 @@ function TransformSection({ clip }: { clip: Clip }) {
       <SliderRow clip={clip} path="transform.x" label="Position X" min={-w} max={w} unit="px" reset={0} show={(v) => v * w} store={(v) => v / w} />
       <SliderRow clip={clip} path="transform.y" label="Position Y" min={-h} max={h} unit="px" reset={0} show={(v) => -v * h} store={(v) => -v / h} />
       <SliderRow dial clip={clip} path="transform.rotation" label="Rotate" min={-360} max={360} step={0.1} digits={1} unit="°" reset={0} />
-      {/* Perspective tilt (ADR-070): a floating window turned in depth. */}
-      <SliderRow clip={clip} path="transform.rotateX" label="Tilt X" min={-80} max={80} step={0.5} digits={1} unit="°" reset={0} />
-      <SliderRow clip={clip} path="transform.rotateY" label="Tilt Y" min={-80} max={80} step={0.5} digits={1} unit="°" reset={0} />
-      <SliderRow clip={clip} path="transform.anchorX" label="Anchor X" min={-100} max={100} unit="%" reset={0} {...pct} />
-      <SliderRow clip={clip} path="transform.anchorY" label="Anchor Y" min={-100} max={100} unit="%" reset={0} show={(v) => -v * 100} store={(v) => -v / 100} />
-      <Row label="Frame">
-        <div className="frame-btns segmented">
-          {(
-            [
-              ["fit", "Fit", "Show the whole picture"],
-              ["fill", "Fill", "Cover the canvas, cropping the overflow"],
-              ["stretch", "Stretch", "Cover the canvas, ignoring proportions"],
-            ] as const
-          ).map(([mode, label, tip]) => (
-            <button key={mode} aria-label={`${label} to canvas`} data-tip={tip} onClick={() => store.edit(label, (p) => frameClips(p, [clip.id], mode, store.get().playhead))}>
-              {label}
-            </button>
-          ))}
-        </div>
-      </Row>
+      {!footage && <FrameButtons clip={clip} modes={["fit", "fill", "stretch"]} />}
       <Row label="Flip">
         <div className="flip-pair">
           <button className={`icon-btn${clip.transform.flipX ? " on" : ""}`} aria-label="Flip horizontally" aria-pressed={clip.transform.flipX} data-tip="Flip horizontally" onClick={() => store.edit("Flip horizontally", (p) => ops.setFlip(p, [clip.id], { horizontal: !clip.transform.flipX }))}>
@@ -223,6 +187,62 @@ function TransformSection({ clip }: { clip: Clip }) {
         </div>
       </Row>
       <AlignBar ids={[clip.id]} />
+    </Section>
+    <AdvancedSection clip={clip} />
+    </>
+  );
+}
+
+const isFootage = (c: Clip): c is VideoClip | ImageClip => c.type === "video" || c.type === "image";
+/** Footage that can fill the canvas: a video or a picture, not a sticker. */
+const useFootage = (c: Clip) => useEditor((s) => isFootage(c) && !ops.getAsset(s.project, c.assetId)?.sticker);
+
+const FRAMES = {
+  fit: ["Fit", "Show the whole picture"],
+  fill: ["Fill", "Cover the canvas, cropping the overflow"],
+  stretch: ["Stretch", "Cover the canvas, ignoring proportions"],
+  blur: ["Blur", "Show the whole picture over a blurred copy of itself"],
+} as const;
+
+/** How the picture meets the canvas, in one press. A blur is Fit with the
+ * Canvas section's blur behind; Fit and Fill take it away again. */
+function FrameButtons({ clip, modes }: { clip: Clip; modes: (keyof typeof FRAMES)[] }) {
+  const now = useEditor((s) => (isFootage(clip) ? framingOf(s.project, clip) : null));
+  const frame = (mode: keyof typeof FRAMES) =>
+    store.edit(FRAMES[mode][0], (p) => {
+      const q = frameClips(p, [clip.id], mode === "blur" ? "fit" : mode, store.get().playhead);
+      return ops.updateClip(q, clip.id, (c) => {
+        if (!isFootage(c) || (mode !== "blur" && c.canvas?.type !== "blur")) return c;
+        const { canvas: _, ...rest } = c;
+        return (mode === "blur" ? { ...rest, canvas: c.canvas?.type === "blur" ? c.canvas : { type: "blur", amount: 50 } } : rest) as Clip;
+      });
+    });
+  return (
+    <Row label="Frame">
+      <div className="frame-btns segmented">
+        {modes.map((mode) => (
+          <button key={mode} className={now === mode ? "on" : ""} aria-pressed={isFootage(clip) ? now === mode : undefined} aria-label={mode === "blur" ? "Blur behind" : `${FRAMES[mode][0]} to canvas`} data-tip={FRAMES[mode][1]} onClick={() => frame(mode)}>
+            {FRAMES[mode][0]}
+          </button>
+        ))}
+      </div>
+    </Row>
+  );
+}
+
+/** What few clips need, closed until one uses it: perspective tilt
+ * (ADR-070), the anchor it turns and scales about, and stretching. */
+function AdvancedSection({ clip }: { clip: Clip }) {
+  const footage = useFootage(clip);
+  if (!("transform" in clip)) return null;
+  const used = (["rotateX", "rotateY", "anchorX", "anchorY"] as const).some((k) => clip.transform[k] || clip.keyframes?.[`transform.${k}`]);
+  return (
+    <Section title="Advanced" id="transform-advanced" defaultOpen={used}>
+      <SliderRow clip={clip} path="transform.rotateX" label="Tilt X" min={-80} max={80} step={0.5} digits={1} unit="°" reset={0} />
+      <SliderRow clip={clip} path="transform.rotateY" label="Tilt Y" min={-80} max={80} step={0.5} digits={1} unit="°" reset={0} />
+      <SliderRow clip={clip} path="transform.anchorX" label="Anchor X" min={-100} max={100} unit="%" reset={0} {...pct} />
+      <SliderRow clip={clip} path="transform.anchorY" label="Anchor Y" min={-100} max={100} unit="%" reset={0} show={(v) => -v * 100} store={(v) => -v / 100} />
+      {footage && <FrameButtons clip={clip} modes={["stretch"]} />}
     </Section>
   );
 }
@@ -237,6 +257,7 @@ const BLENDS = BLEND_MODES;
 
 function VideoTab({ clip }: { clip: Clip }) {
   // CapCut's order: Basic / Remove BG / Mask (research §3.0, §3.3).
+  const footage = useFootage(clip);
   const [sub, setSub] = useState<"basic" | "removebg" | "mask">("basic");
   // CapCut draws the mask on the viewer while its tab is open.
   useEffect(() => {
@@ -260,6 +281,7 @@ function VideoTab({ clip }: { clip: Clip }) {
       </div>
       {sub === "basic" && (
         <>
+          {footage && <div className="insp-frame"><FrameButtons clip={clip} modes={["fit", "fill", "blur"]} /></div>}
           <TransformSection clip={clip} />
           <Section title="Blend" onReset={() => patchClip(clip.id, "Reset blend", (c) => ({ ...c, blend: "normal", opacity: 1, keyframes: stripKeys(c, "opacity") }) as Clip)}>
             <Row label="Mode">
@@ -1121,7 +1143,6 @@ function AdjustTab({ clip }: { clip: Clip }) {
           ]}
         />
       </div>
-      {(clip.type === "video" || clip.type === "image") && <MatchColorSection />}
       <div className="grade-pane" key={sub}>
         {sub === "basic" && (clip.type === "video" || clip.type === "image") && (
           <div className="insp-actions auto-adjust">
@@ -1136,6 +1157,7 @@ function AdjustTab({ clip }: { clip: Clip }) {
         {sub === "wheels" && <WheelsPanel clip={clip} />}
         {sub === "lut" && <LutPanel clip={clip} />}
       </div>
+      {isFootage(clip) && <MatchColorSection />}
     </>
   );
 }
@@ -1207,6 +1229,8 @@ function EffectsSection({ clip }: { clip: Clip }) {
     store.edit(label, p => runCommand(p, "edit_effects", { clip_id: clip.id, action, ...(effectId ? { effect_id: effectId } : {}) }));
   const add = (type: string) => {
     store.edit(`Add ${EFFECTS[type].label.toLowerCase()}`, p => runCommand(p, "add_effect", { clip_id: clip.id, type }));
+    const now = ops.findClip(store.get().project, clip.id)?.clip;
+    if (now && "effects" in now) showInspectorTab("effects", now.effects.at(-1)?.id);
     setAdding(false);
   };
   return (
@@ -1244,7 +1268,7 @@ function EffectsSection({ clip }: { clip: Clip }) {
         const def = EFFECTS[fx.type];
         if (!def) return null;
         return (
-          <div key={fx.id} className={`fx-card${fx.enabled ? "" : " off"}`}>
+          <div key={fx.id} className={`fx-card${fx.enabled ? "" : " off"}`} ref={(el) => { if (el && takeEffect(fx.id)) el.scrollIntoView({ block: "nearest" }); }}>
             <div className="fx-head">
               <Sparkles size={12} />
               <span className="fx-name">{def.label}</span>
@@ -1474,7 +1498,6 @@ function TextTab({ clip }: { clip: TextClip }) {
           </button>
         </div>
       )}
-      <WordStyle clip={clip} />
       <Section title="Text">
         {/* Live, like the canvas editor: the viewer redraws as you type, and
             the canvas editor's typing shows up here (ADR-031). */}
@@ -1538,6 +1561,8 @@ function TextTab({ clip }: { clip: TextClip }) {
         <SliderRow clip={clip} path="style.letterSpacing" label="Spacing" min={-20} max={100} reset={0} />
         <SliderRow clip={clip} path="style.lineHeight" label="Line height" min={0.6} max={3} step={0.05} digits={2} reset={1.2} keyframes={false} />
       </Section>
+      {clip.counter && <CounterSection clip={clip} counter={clip.counter} />}
+      <WordStyle clip={clip} />
       <Section title="Stroke" on={!!s.stroke && s.stroke.width > 0} extra={<Toggle label="Stroke" on={!!s.stroke && s.stroke.width > 0} onChange={(v) => style({ stroke: { color: s.stroke?.color ?? "#000000", width: v ? Math.max(4, s.stroke?.width ?? 0) : 0 } }, v ? "Add stroke" : "Remove stroke")} />}>
         {s.stroke && s.stroke.width > 0 && (
           <>
@@ -1618,6 +1643,23 @@ function TextTab({ clip }: { clip: TextClip }) {
       </Section>
       {!clip.caption && <SpeechSection clip={clip} />}
     </>
+  );
+}
+
+/** A counting title's numbers (set_counter); {n} in its text is where they go. */
+function CounterSection({ clip, counter }: { clip: TextClip; counter: Counter }) {
+  const field = (label: string, key: "from" | "to" | "count_seconds", value: number, min?: number) => (
+    <Row label={label}>
+      <DraftNumber className="field num" aria-label={label} value={value} min={min} onCommit={(v) => v !== "" && v !== value && store.edit(label, (p) => runCommand(p, "set_counter", { clip_id: clip.id, [key]: v }))} />
+    </Row>
+  );
+  return (
+    <Section title="Counter">
+      {field("Count from", "from", counter.from)}
+      {field("Count to", "to", counter.to)}
+      {field("Seconds", "count_seconds", counter.seconds, 0.04)}
+      <p className="insp-hint">{COUNTER_TOKEN} in the text is where the number goes.</p>
+    </Section>
   );
 }
 
@@ -1759,7 +1801,7 @@ function ProjectDetails() {
   const ratio = ratioOf(p.width, p.height);
   const setCanvas = (rw: number, rh: number, res: number) => {
     const [w, h] = canvasSize(rw, rh, res);
-    store.edit("Canvas size", (q) => ({ ...q, width: w, height: h, canvasFixed: true }));
+    store.edit("Canvas size", (q) => withCanvas(q, w, h));
   };
   const fpsLabel = FPS_PRESETS.find((f) => f.fps.num === p.fps.num && f.fps.den === p.fps.den)?.label ?? (p.fps.num / p.fps.den).toFixed(2);
   return (
@@ -1794,9 +1836,9 @@ function ProjectDetails() {
           </Row>
           <Row label="Size">
             <div className="size-fields">
-              <SizeField label="Canvas width" value={p.width} onSet={(width) => store.edit("Canvas size", (q) => ({ ...q, width, canvasFixed: true }))} />
+              <SizeField label="Canvas width" value={p.width} onSet={(width) => store.edit("Canvas size", (q) => withCanvas(q, width, q.height))} />
               <span aria-hidden="true">×</span>
-              <SizeField label="Canvas height" value={p.height} onSet={(height) => store.edit("Canvas size", (q) => ({ ...q, height, canvasFixed: true }))} />
+              <SizeField label="Canvas height" value={p.height} onSet={(height) => store.edit("Canvas size", (q) => withCanvas(q, q.width, height))} />
             </div>
           </Row>
           <Row label="Frame rate">

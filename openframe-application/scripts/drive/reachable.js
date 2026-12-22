@@ -11,7 +11,8 @@ async (page) => {
   const api = (fn, arg) => page.evaluate(fn, arg);
   const details = {};
 
-  await page.locator(".lib-tabs [role=tab]", { hasText: "Adjustment" }).click();
+  await page.locator(".lib-more").click();
+  await page.locator(".menu-item", { hasText: "Adjustment" }).click();
   await page.getByRole("button", { name: "Add Solid color" }).click();
   const color = await api(() => {
     const c = window.videoEditor.project().tracks.flatMap((t) => t.clips).find((x) => x.type === "color");
@@ -35,7 +36,8 @@ async (page) => {
     v.exec("add_markers", { times: [1, 2], label: "beat" });
     v.exec("add_markers", { times: [3], label: "keep" });
   });
-  await page.locator(".lib-tabs [role=tab]", { hasText: "Markers" }).click();
+  await page.locator(".lib-more").click();
+  await page.locator(".menu-item", { hasText: "Markers" }).click();
   await page.getByLabel("Search markers").fill("beat");
   await page.getByRole("button", { name: "Delete shown markers" }).click();
   const left = await api(() => window.videoEditor.project().markers.map((m) => m.label));

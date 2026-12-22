@@ -102,7 +102,7 @@ async (page) => {
     v.exec("add_media_clip", { asset_id: video, start: 0, duration: 6 });
     v.exec("add_media_clip", { asset_id: photo, start: 6, duration: 6 });
   }, assets);
-  await page.locator(".lib-tab").filter({ has: page.locator("svg") }).nth(4).click();
+  await page.locator(".lib-tab", { hasText: /^Text$/ }).click();
   await page.locator(".lib-subnav button", { hasText: "Social" }).click();
   await page.waitForTimeout(4000);
   await page.screenshot({ path: "__REPO__/scratch/social-library.png" });

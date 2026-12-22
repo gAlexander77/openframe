@@ -205,7 +205,7 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asse
           signal.throwIfAborted();
           audioRole = { reason: "Audio analysis unavailable; role left unset", seconds: 0, pauses: 0, modulation: 0, periodicity: 0 };
         }
-        toast(`${asset.name}: ${audioRole.reason}`);
+        updateToast(toast(`Imported ${asset.name}${audioRole.role ? ` as ${audioRole.role === "dialog" ? "speech" : "music"}` : ""}`), { tip: audioRole.reason });
       }
       out.push({ file: given, asset, ...(audioRole ? { audioRole } : {}) });
     } catch (e) {
@@ -252,8 +252,9 @@ async function convert(f: ImportedFile, signal?: AbortSignal): Promise<string> {
 /**
  * Put an asset on the timeline (the media card's + button, or a drop), by
  * placeAsset's rules (src/lib/drop.ts), at the playhead unless `at` says
- * otherwise. The playhead moves after the clip only for an add at the
- * playhead, so repeated adds line up.
+ * otherwise. The playhead moves after the clip only for a picture added at
+ * the playhead, so repeated adds line up; music goes under the picture, and
+ * jumping to its end took the viewer off the shot it was added for.
  */
 export function addToTimeline(asset: Asset, at?: number, trackId?: Id | "overlay", range?: SourceRange, mode?: ops.PlaceMode): Id {
   if (projectWork.signal().aborted || !store.get().project.assets.some((a) => a.id === asset.id)) return "";
@@ -269,7 +270,7 @@ export function addToTimeline(asset: Asset, at?: number, trackId?: Id | "overlay
     // order, as an insert edit does in Premiere.
     const c = ops.findClip(store.get().project, id)?.clip;
     store.select([id]);
-    if (c && at === undefined) store.seek(c.start + c.duration);
+    if (c && at === undefined && c.type !== "audio") store.seek(c.start + c.duration);
   }
   return id;
 }
@@ -286,7 +287,7 @@ export function editFromSource(asset: Asset, mode: ops.PlaceMode, marks: SourceM
     store.select([id]);
     store.set({ inPoint: null, outPoint: null });
     const c = ops.findClip(store.get().project, id)?.clip;
-    if (c) store.seek(ops.clipEnd(c));
+    if (c && c.type !== "audio") store.seek(ops.clipEnd(c));
   }
   return id;
 }

@@ -32,7 +32,12 @@ async (page) => {
   const undoCount = () => page.evaluate(() => window.__store.history().undo.length);
   const clips = () => page.evaluate(() => window.__clips());
   const toasts = () => page.locator(".toast").allTextContents();
-  const tab = (name) => page.locator(`.lib-tab[aria-label="${name}"]`).click();
+  const tab = async (name) => {
+    const inRow = page.locator(".lib-tabs").getByRole("tab", { name, exact: true });
+    if (await inRow.count()) return inRow.click();
+    await page.locator(".lib-more").click();
+    await page.getByRole("menuitem", { name }).or(page.locator(".menu-item", { hasText: name })).first().click();
+  };
   const check = async (name, fn) => {
     if (only.length && !only.some((n) => name.startsWith(n))) return;
     try {

@@ -1,27 +1,22 @@
 .library-panel { display: grid; grid-template-rows: auto 1fr; }
 
-/* Icon-over-label tabs in balanced rows, every destination visible.
-   LibraryPanel sets the columns from the panel's size (lib/libraryLayout.ts)
-   and, where labels would need a third row, shows icons alone (.icons),
-   each named by its tooltip. */
-.lib-tabs {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 0;
-  padding: 6px 4px 0;
-  border-bottom: 1px solid var(--line);
-}
+/* CapCut's top row: icons over names, on one line at every size. LibraryPanel
+   shows the tabs that fit (lib/libraryLayout.ts) and More has the rest. */
+.lib-tabs { display: flex; padding: 6px 4px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-xs); }
+.lib-tabs [role=tablist] { display: flex; flex: 1; min-width: 0; }
 .lib-tab {
-  display: grid; justify-items: center; gap: 3px;
-  min-width: 0; padding: 5px 2px 7px;
+  display: grid; justify-items: center; gap: 3px; flex: 1 1 auto;
+  min-width: 0; padding: 5px 4px 7px;
   border: 0; border-radius: var(--radius) var(--radius) 0 0;
   background: transparent; color: var(--text-2);
   font-size: var(--fs-xs); white-space: nowrap;
   position: relative;
   transition: color var(--t-fast), background var(--t-fast);
 }
-/* A wider system font than Segoe UI ellipsizes rather than spill. */
+.lib-tab.lib-more { flex: none; }
+.lib-more[aria-expanded="true"] { color: var(--text-1); background: var(--bg-2); }
+/* A label measured a hair short ellipsizes rather than spill. */
 .lib-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.lib-tabs.icons .lib-tab { padding: 7px 0 9px; }
-.lib-tabs.icons .lib-tab span { display: none; }
 .lib-tab:hover { color: var(--text-1); background: var(--bg-2); }
 /* Inset: on the outer tabs an outset ring met the panel's clipped edge. */
 .lib-tab:focus-visible { outline-offset: -2px; }
@@ -194,13 +189,17 @@
 }
 
 /* ---- captions tab ---------------------------------------------------------- */
+.cap-panel { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; min-height: 0; overflow: hidden; }
 .captions-tab { display: grid; align-content: start; gap: 12px; }
+.cap-foot { display: grid; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .cap-card { display: grid; gap: 10px; padding: 14px; border-radius: var(--radius-panel); background: var(--bg-inset); animation: rise-in var(--t-med) var(--ease-out); }
 .cap-head { display: flex; align-items: center; gap: 8px; color: var(--text-1); font-size: var(--fs-md); }
 .cap-head svg { color: var(--accent); }
 .cap-field { display: grid; gap: 5px; font-size: var(--fs-xs); color: var(--text-2); }
 .cap-field.row { grid-template-columns: 1fr auto; align-items: center; }
-.cap-field .field { width: 100%; height: 30px; }
+.cap-field .field { width: 100%; min-width: 0; height: 30px; }
+/* Language and accuracy side by side. */
+.cap-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
 .cap-go, .cap-wide { width: 100%; height: 34px; font-size: var(--fs-sm); }
 .cap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .cap-progress { display: grid; gap: 8px; }
@@ -242,11 +241,12 @@
 .sfx-play:hover { background: var(--accent); color: var(--accent-ink); }
 
 /* Caption looks: a sample of each on a dark tile, its name under it. At
-   104 px the six fill one row in the widest library and two even rows of
-   three at the default 1600 px window (at 120 they made five and one). */
-.cap-looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+   92 px the six fill one row in the widest library and two even rows of
+   three down to a 1280 px window. */
+.cap-looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .cap-look { display: grid; gap: 6px; justify-items: center; padding: 10px 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); color: var(--text-2); font-size: var(--fs-xs); }
-.cap-look:hover { border-color: var(--accent); }
+.cap-look:hover, .cap-look[aria-pressed="true"] { border-color: var(--accent); }
+.cap-look[aria-pressed="true"] { color: var(--text-1); background: var(--accent-soft); }
 .cap-look-sample { font-size: 15px; line-height: 1.2; white-space: nowrap; }
 .cap-look[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-3); color: var(--text-1); }
 
@@ -263,6 +263,12 @@
 .media-card { position: relative; }
 .media-proxy-select { position: absolute; left: 4px; top: 4px; z-index: 3; line-height: 1; }
 .media-proxy-select input { margin: 0; accent-color: var(--accent); }
+/* The tick box waits for the pointer, the keyboard or a selection, so a
+   library at rest is its pictures. "Added" moves out of its corner. */
+.media-proxy-select { opacity: 0; transition: opacity var(--t-fast); }
+:is(.media-card:hover, .media-card:focus-within, .picking) .media-proxy-select { opacity: 1; }
+@media (hover: none) { .media-proxy-select { opacity: 1; } }
+.media-card .badge-added { top: auto; bottom: 4px; }
 .proxy-badge { position: absolute; right: 5px; top: 5px; z-index: 3; border-radius: 3px; padding: 2px 4px; background: var(--bg-1); color: var(--accent); font-size: 10px; font-weight: 700; }
 .proxy-badge.stale, .proxy-badge.missing { color: var(--text-1); border: 1px solid var(--accent); }
 .proxy-badge.making { color: var(--text-2); }

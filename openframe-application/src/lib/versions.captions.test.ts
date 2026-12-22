@@ -9,7 +9,7 @@ import { minTextSize } from "./brandKit";
 import { captionMax } from "./captionLooks";
 import type { Project, TextClip, VisualClip } from "./project/types";
 import { setTextMeasure } from "./render/size";
-import { applyOverrides, boxOf, captionCollisions, versionProject, type CaptionCollision } from "./versions";
+import { applyOverrides, boxOf, captionCollisions, versionProject, withCanvas, type CaptionCollision } from "./versions";
 
 // About 0.55 em a character, wrapping at the style's width, as versions.test.ts measures.
 setTextMeasure((c, w, h) => {
@@ -186,5 +186,27 @@ describe("a tall short's captions on a version that is not tall (ADR-118)", () =
     // A headline keeps its share of the short side (the design rules size
     // 9:16 headlines 50-90 and 16:9 ones 90-160 alike).
     expect(text(q, title).style.size).toBeCloseTo((70 * 1920) / 1080, 0);
+  });
+});
+
+describe("the open project's canvas at another shape (withCanvas)", () => {
+  const caption = (p: Project) => p.tracks.flatMap((t) => t.clips).find((c): c is TextClip => c.type === "text")!;
+  const captioned = (width: number, height: number) => runCommand(createProject({ width, height }), "add_captions", { captions: [{ start: 0, end: 2, text: "Words people say" }] });
+
+  it("brings captions out from under the apps on a tall one, and back", () => {
+    for (const [w, h] of [[1920, 1080], [1080, 1080]]) {
+      const p = captioned(w, h), tall = withCanvas(p, 1080, 1920), made = caption(captioned(1080, 1920));
+      expect(caption(tall).transform.y).toBe(made.transform.y);
+      expect(caption(tall).style.size).toBeCloseTo(made.style.size, 1);
+    }
+    const back = withCanvas(withCanvas(captioned(1920, 1080), 1080, 1920), 1920, 1080);
+    expect(caption(back).transform.y).toBeCloseTo(0.36, 2);
+    expect(caption(back).style.size).toBeCloseTo(64, 0);
+  });
+
+  it("leaves them, and every other clip, alone when the shape stays", () => {
+    const p = runCommand(captioned(1920, 1080), "add_text", { text: "Title", start: 0, duration: 2, y: 0.3 });
+    expect(withCanvas(p, 1280, 720)).toEqual({ ...p, width: 1280, height: 720, canvasFixed: true });
+    expect(withCanvas(p, 1080, 1920).tracks.flatMap((t) => t.clips).find((c) => c.type === "text" && !c.caption)).toEqual(p.tracks.flatMap((t) => t.clips).find((c) => c.type === "text" && !c.caption));
   });
 });

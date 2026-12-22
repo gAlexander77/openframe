@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { runCommand } from "./commands";
+import { beatHits, hasBeats, montage, shotsOf } from "./montage";
+import { createProject } from "./project/defaults";
+import { mainTrack } from "./project/ops";
+import type { Asset, Project, VideoClip } from "./project/types";
+
+const video = (id: string): Asset => ({ id, kind: "video", name: `${id}.mp4`, src: id, duration: 20, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: true });
+
+/** Three 4 s clips end to end, and a beat every half second for `beats`. */
+function film(beats: number): Project {
+  let p: Project = { ...createProject({ fps: { num: 30, den: 1 } }), assets: [video("a"), video("b"), video("c")] };
+  ["a", "b", "c"].forEach((asset_id, i) => (p = runCommand(p, "add_media_clip", { asset_id, start: i * 4, duration: 4, in: 2 })));
+  return runCommand(p, "add_markers", { times: Array.from({ length: beats }, (_, i) => i / 2), label: "Beat" });
+}
+const ids = (p: Project) => mainTrack(p).clips.map((c) => c.id);
+
+describe("montage", () => {
+  it("retimes the selected clips to the beat, keeping their ids, looks and in-points", () => {
+    let p = film(40);
+    const [a, b, c] = ids(p);
+    p = runCommand(p, "set_param", { clip_ids: [b], path: "transform.scale", value: 1.5 });
+    const m = montage(p, { clips: [a, b, c] }, 2);
+    expect(m).toMatchObject({ ids: [a, b, c], left: 0 });
+    const clips = mainTrack(m.project).clips as VideoClip[];
+    expect(clips.map((x) => [x.id, x.start, x.duration, x.in, x.muted])).toEqual([[a, 0, 30, 2, true], [b, 30, 30, 2, true], [c, 60, 30, 2, true]]);
+    expect(clips[1].transform.scale).toBe(1.5);
+  });
+
+  it("starts where the first selected clip does, and leaves the others alone", () => {
+    const p = film(40);
+    const [a, b, c] = ids(p);
+    const clips = mainTrack(montage(p, { clips: [c, b] }, 1).project).clips;
+    expect(clips.map((x) => [x.id, x.start, x.duration])).toEqual([[a, 0, 120], [b, 120, 15], [c, 135, 15]]);
+  });
+
+  it("lays library media after what is there, and says what the beats ran out before", () => {
+    const m = montage(film(26), { assets: ["a", "b", "c"] }, 1);
+    // Beats run to 12.5 s; the main track ends at 12 s: one shot fits.
+    expect(m.left).toBe(2);
+    expect(mainTrack(m.project).clips).toHaveLength(4);
+  });
+
+  it("puts one hit on each beat under the picture, and a second press changes them", () => {
+    const p = film(40);
+    const hits = (q: Project) => q.tracks.filter((t) => t.name.startsWith("Hits")).flatMap((t) => t.clips);
+    const zoom = beatHits(p, "zoom");
+    expect(hits(zoom)).toHaveLength(24); // beats at 0 to 11.5 s, over 12 s of picture
+    const shake = beatHits(zoom, "shake");
+    expect(hits(shake)).toHaveLength(24);
+    expect(JSON.stringify(hits(shake))).toContain("shake");
+    expect(shake.tracks).toHaveLength(zoom.tracks.length);
+  });
+
+  it("takes videos and pictures only, and knows when there is no beat", () => {
+    const p = runCommand(film(4), "add_text", { text: "Hi", start: 0, duration: 1 });
+    expect(shotsOf(p, p.tracks.flatMap((t) => t.clips.map((c) => c.id)))).toHaveLength(3);
+    expect(hasBeats(p)).toBe(true);
+    expect(hasBeats(createProject())).toBe(false);
+  });
+});
