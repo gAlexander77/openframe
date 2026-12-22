@@ -193,14 +193,14 @@ const automation = {
  * canvas's size (its short side at most 1080) and brought down, so a
  * title weighs what it weighs in the exported file (drawn at 640 wide it
  * looked heavier: ADR-098). The viewer seeks to the last one, so the user
- * sees where the agent is looking. */
+ * sees where the agent is looking, unless they are watching it play. */
 async function grab(seconds: number[], width: number, before = false, beforeClipIds?: string[]): Promise<Blob[]> {
   if (currentScreen() === "home") throw new Error("No project is open: open_project or new_project first.");
   const p = store.get().project;
   const end = projectDuration(p);
   // Past the last frame shows the last frame, as the viewer holds it.
   const frames = seconds.map((t) => Math.min(secondsToFrames(t, p.fps), Math.max(0, end - 1)));
-  store.seek(secondsToFrames(seconds.at(-1) ?? 0, p.fps));
+  if (!store.get().playing) store.seek(secondsToFrames(seconds.at(-1) ?? 0, p.fps));
   const w = Math.max(2, Math.round(Math.min(width, p.width)));
   // ponytail: past 1080 on the short side the type is large enough that
   // drawing at the full 4K canvas would change nothing but the time taken.

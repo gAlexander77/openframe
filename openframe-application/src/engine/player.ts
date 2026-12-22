@@ -223,6 +223,13 @@ export interface PrepRecord {
   decodeMs: number;
 }
 
+interface PlayOptions {
+  until?: number;
+  silent?: boolean;
+  once?: boolean;
+  returnTo?: number;
+}
+
 export class Player {
   private compositor: Compositor | null = null;
   private reference: ImageBitmap | null = null;
@@ -407,7 +414,10 @@ export class Player {
     if (this.rate !== 0) {
       // An edit during playback restarts it from the current frame so sound
       // matches what is now on the timeline.
-      if (prev.project && prev.project !== s.project) this.play(this.rate, { until: this.until ?? undefined, silent: this.silent });
+      if (prev.project && prev.project !== s.project) void this.play(this.rate, this.opts);
+      // Somebody went elsewhere (a finding, a word, Home): the clock wrote
+      // over it on the next frame, and the click did nothing.
+      else if (prev.playhead !== s.playhead && s.playhead !== this.clocked) this.pause();
       return;
     }
     if (prev.project !== s.project || prev.playhead !== s.playhead || prev.hoverFrame !== s.hoverFrame || prev.previewScale !== s.previewScale || prev.cropEdit?.id !== s.cropEdit?.id) {
@@ -557,8 +567,9 @@ export class Player {
 
   /** Play from the playhead at `rate`. `until` stops on that frame, and
    * `silent` leaves the sound off: preview() uses both. */
-  async play(rate: number, opts: { until?: number; silent?: boolean; once?: boolean; returnTo?: number } = {}) {
+  async play(rate: number, opts: PlayOptions = {}) {
     this.stopClock();
+    this.opts = opts;
     const turn = this.turn;
     this.until = opts.until ?? null;
     this.silent = !!opts.silent;
@@ -578,6 +589,7 @@ export class Player {
       this.until = ranged ? r.to : (this.until ?? end);
     }
     if (rate > 0 && start >= end - 1) start = this.loopFrom ?? 0;
+    this.clocked = start;
     if (start !== s.playhead) store.set({ playhead: start });
     this.rate = rate;
     this.t0 = framesToSeconds(start, p.fps);
@@ -602,9 +614,9 @@ export class Player {
       const f = frameAt(t, proj.fps);
       const last = projectDuration(proj);
       if (this.loopFrom !== null && f >= Math.min(this.until ?? last, last)) {
-        const from = this.loopFrom, until = this.until ?? undefined;
-        store.set({ playhead: from });
-        void this.play(rate, { until });
+        this.clocked = this.loopFrom;
+        store.set({ playhead: this.loopFrom });
+        void this.play(rate, opts);
         return;
       }
       if (this.until !== null && f >= this.until) {
@@ -618,6 +630,7 @@ export class Player {
         store.seek(f < 0 ? 0 : last);
         return;
       }
+      this.clocked = f;
       if (f !== store.get().playhead) store.set({ playhead: f });
       this.request(f);
       this.raf = requestAnimationFrame(tick);
@@ -633,6 +646,10 @@ export class Player {
 
   /** Which play() is the one running: every play and pause ends the last. */
   private turn = 0;
+  /** What it was asked, for a restart after an edit. */
+  private opts: PlayOptions = {};
+  /** The frame the clock last put the playhead on. */
+  private clocked = -1;
 
   private stopClock() {
     this.turn++;

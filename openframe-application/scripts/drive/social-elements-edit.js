@@ -112,7 +112,7 @@ async (page) => {
     await page.evaluate((ids) => { window.videoEditor.seek(45); window.videoEditor.select(ids); }, label === "Before and after" ? shots : []);
     const had = (await clips()).length;
     await page.locator(`.card-add[aria-label="Add ${label}"]`).click();
-    await page.waitForFunction((n) => window.videoEditor.project().tracks.flatMap((t) => t.clips).length > n, had, { timeout: 8000 }).catch(() => null);
+    await page.waitForFunction((n) => window.videoEditor.project().tracks.flatMap((t) => t.clips).length > n, had, { timeout: 40000 }).catch(() => null);
     const made = (await clips()).filter((c) => c.name === kind);
     await shot(`card-${kind.toLowerCase().replace(/ /g, "-")}`, label === "Text conversation" ? 5 : label === "Before and after" ? 2 : 3);
     await call("undo", {}).catch(() => null);

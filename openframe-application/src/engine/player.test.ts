@@ -4,7 +4,7 @@
 // alone (ADR-152).
 import { beforeEach, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ live: 0, resume: [] as (() => void)[] }));
+const h = vi.hoisted(() => ({ live: 0, resume: [] as (() => void)[], frames: [] as (() => void)[], now: 0 }));
 vi.mock("./audio", () => ({
   audioContext: () => ({ currentTime: 0, resume: () => new Promise<void>((r) => h.resume.push(r)) }),
   audibleTime: () => 0,
@@ -20,7 +20,7 @@ vi.mock("./compositor", () => ({ Compositor: class {} }));
 vi.mock("./text", () => ({ rasterizeText: () => null }));
 vi.mock("./luts", () => ({ loadPlanLuts: async () => {} }));
 vi.mock("./media", () => ({ borrowImage: async () => null, mediaForSrc: async () => null, mediaFor: async () => null }));
-vi.stubGlobal("requestAnimationFrame", () => 0);
+vi.stubGlobal("requestAnimationFrame", (f: () => void) => h.frames.push(f));
 vi.stubGlobal("cancelAnimationFrame", () => {});
 
 const { player } = await import("./player");
@@ -35,9 +35,17 @@ const wake = async () => {
 };
 const louder = () => store.set({ project: { ...store.get().project, masterVolume: 0.5 } } as never);
 
+/** The screen draws a frame `ms` later. */
+const frame = (ms: number) => {
+  h.now += ms;
+  h.frames.splice(0).slice(-1).forEach((f) => f());
+};
+vi.spyOn(performance, "now").mockImplementation(() => h.now);
+
 beforeEach(async () => {
   player.pause();
   await wake();
+  h.frames.length = 0;
   h.live = 0;
   const p = createProject();
   p.assets = [{ id: "v", kind: "video", name: "v.mp4", src: "v.mp4", duration: 20, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: true }];
@@ -66,4 +74,24 @@ it("starts none when paused before it woke", async () => {
   player.pause();
   await wake();
   expect(h.live).toBe(0);
+});
+
+it("stops where somebody goes while it plays: the clock wrote over the click", async () => {
+  void player.play(1, { silent: true });
+  frame(1000);
+  expect(store.get()).toMatchObject({ playing: true, playhead: 30 });
+  store.seek(90);
+  frame(100);
+  expect(store.get()).toMatchObject({ playing: false, playhead: 90 });
+});
+
+it("goes back after a title's preview, also when it was undone meanwhile", () => {
+  store.seek(45);
+  player.preview(60, 90);
+  frame(200);
+  louder();
+  frame(200);
+  expect(store.get().playing).toBe(true);
+  frame(2000);
+  expect(store.get()).toMatchObject({ playing: false, playhead: 45 });
 });
