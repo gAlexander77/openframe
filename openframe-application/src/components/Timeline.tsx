@@ -26,7 +26,7 @@ import { addTemplate, TEXT_TEMPLATES } from "../lib/templates";
 import { clampZoom, fitZoom, refitTimeline, rulerTicks, snapSpan, trackHeight } from "../lib/timeline";
 import { formatTimecode, framesToSeconds, secondsToFrames } from "../lib/time";
 import { platform } from "../platform";
-import { canPaste, edit, provide, settleOptions } from "../state/actions";
+import { byKeyboard, canPaste, edit, provide, settleOptions } from "../state/actions";
 import { audioCrossfadeSeconds, crossfadeInto, addAdjustmentLayer, addCalloutLayer, addColorLayer, addTextPreset, applyEffect, applyFilter, applyTemplate, applyTransition, layerSeconds, placeTextPreset, transitionSeconds } from "../state/apply";
 import { registerDropZone, useDragging, type DragPayload, type DragState } from "../state/drag";
 import { addToTimeline, importFiles, pickAndImport } from "../state/media";
@@ -76,6 +76,9 @@ type Gesture =
       newTrack: Track | null;
       /** Alt-drag: copies land at the drop spot, originals stay put. */
       dupIds: Map<Id, Id> | null;
+      /** A plain press on one clip of several: what a release without a
+       * drag selects. */
+      narrow: Id[] | null;
     }
   | { kind: "trim"; id: Id; edge: "start" | "end"; started: boolean; x0: number; mode: "trim" | "ripple" | "roll" | "stretch" }
   | { kind: "slip"; id: Id; started: boolean; x0: number; y0: number }
@@ -236,7 +239,7 @@ export function Timeline() {
   const [drop, setDrop] = useState<DropView | null>(null);
   const dropKey = useRef("");
   const dragging = useDragging();
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; opener?: HTMLElement | null } | null>(null);
   /** The clip whose name strip is a text field (Rename). */
   const [renaming, setRenaming] = useState<Id | null>(null);
   const onRename = useCallback((c: Clip, name?: string | null) => {
@@ -448,6 +451,7 @@ export function Timeline() {
           origin,
           newTrack: null,
           dupIds: e.altKey ? new Map([...origin.keys()].map((id) => [id, uid("c")])) : null,
+          narrow: e.shiftKey || e.ctrlKey || e.metaKey || e.altKey ? null : picked,
         };
       }
       attachWindowListeners();
@@ -491,6 +495,8 @@ export function Timeline() {
       if (g.kind !== "move") player.pause();
       store.beginGesture();
     }
+    // An undo let go of the drag: so does the pointer.
+    if (!store.gesturing()) return onCancel();
     const opts = settleOptions();
     if (g.kind === "slip" || g.kind === "slide") {
       const d = Math.round((e.clientX - g.x0) / s.zoom);
@@ -589,7 +595,11 @@ export function Timeline() {
     store.set({ trimPreview: null });
     if (g?.kind === "scrub") scrubEnd();
     if (!g || g.kind === "scrub" || g.kind === "marquee") return;
-    if (!g.started) return;
+    if (!g.started) {
+      if (g.kind === "move" && g.narrow) store.select(g.narrow);
+      return;
+    }
+    if (!store.gesturing()) return store.cancelGesture();
     const label =
       g.kind === "trim"
         ? g.mode === "roll" ? "Roll edit" : g.mode === "ripple" ? "Ripple trim" : g.mode === "stretch" ? "Rate stretch" : "Trim"
@@ -693,13 +703,9 @@ export function Timeline() {
     setOsDrop(false);
     const files = [...e.dataTransfer.files];
     if (!files.length) return;
-    let frame = Math.max(0, Math.round(frameAtX(e.clientX)));
+    const frame = Math.max(0, Math.round(frameAtX(e.clientX)));
     const signal = projectWork.signal();
-    const assets = await importFiles(await platform.adoptFiles(files), signal);
-    for (const a of assets) {
-      addToTimeline(a, frame);
-      frame += Math.round((a.kind === "image" ? 5 : a.duration) * fpsN);
-    }
+    await importFiles(await platform.adoptFiles(files), signal, frame);
   };
 
   // ---- context menu ------------------------------------------------------------------------
@@ -825,12 +831,12 @@ export function Timeline() {
     const items: MenuItem[] = [
       { action: "cut" },
       { action: "copy" },
-      { action: "paste" },
+      { action: "paste", disabled: !canPaste() },
       { action: "duplicate" },
       { action: "delete" },
       { action: "rippleDelete" },
       "-",
-      { action: "split" },
+      { action: "split", disabled: ops.splitAt(p0, store.get().playhead, store.get().selection) === p0 },
       {
         label: "Speed…",
         disabled: !ops.isTimed(clip),
@@ -883,7 +889,7 @@ export function Timeline() {
         },
       },
     ];
-    setMenu({ x: e.clientX, y: e.clientY, items });
+    setMenu({ x: e.clientX, y: e.clientY, items, opener: byKeyboard() ? (document.activeElement as HTMLElement | null) : null });
   }, []);
 
   useEffect(() => {
@@ -894,6 +900,7 @@ export function Timeline() {
       if (e.key !== "Escape") return;
       e.stopImmediatePropagation();
       setMenu(null);
+      menu.opener?.focus();
     };
     window.addEventListener("pointerdown", close);
     window.addEventListener("keydown", esc, true);
@@ -1046,7 +1053,7 @@ export function Timeline() {
       )}
       {menu && (
         <div className="ctx-anchor" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
-          <MenuList items={menu.items} onDone={() => setMenu(null)} style={{ top: 0 }} />
+          <MenuList items={menu.items} onDone={() => setMenu(null)} autoFocus={!!menu.opener} style={{ top: 0 }} />
         </div>
       )}
     </section>
@@ -1395,9 +1402,11 @@ function MarkersLayer({ zoom }: { zoom: number }) {
 function InOutRange({ zoom }: { zoom: number }) {
   const i = useEditor((s) => s.inPoint);
   const o = useEditor((s) => s.outPoint);
+  // In alone runs to the end, as an export of the range does.
+  const end = useEditor((s) => ops.projectDuration(s.project));
   if (i === null && o === null) return null;
   const a = i ?? 0;
-  const b = o ?? a;
+  const b = o ?? end;
   if (b <= a) return null;
   return <div className="tl-range" style={{ left: HEADER_W + a * zoom, width: (b - a) * zoom }} />;
 }

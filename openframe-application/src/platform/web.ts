@@ -13,6 +13,8 @@ import type { ExportTarget, ImportedFile, Platform, ProjectSummary } from "./typ
 
 // Files imported this session, available before their OPFS copy finishes.
 const live = new Map<string, File>();
+/** The copies made this session, each with its write: what discard may take. */
+const copies = new Map<string, Promise<void>>();
 
 async function dir(name: "media" | "projects"): Promise<FileSystemDirectoryHandle> {
   const root = await navigator.storage.getDirectory();
@@ -126,7 +128,7 @@ export const web: Platform = {
     for (const file of files) {
       const key = keyFor(file.name);
       live.set(key, file);
-      void copyToOpfs(key, file);
+      copies.set(key, copyToOpfs(key, file));
       out.push({ name: file.name, src: key, size: file.size });
     }
     return out;
@@ -152,8 +154,18 @@ export const web: Platform = {
       if (e instanceof TooBigToCopy) return null;
       throw e;
     }
+    copies.set(key, Promise.resolve());
     const file = await handle.getFile();
     return { name, src: key, size: file.size };
+  },
+
+  async discard(src) {
+    const written = copies.get(src);
+    if (!written) return;
+    copies.delete(src);
+    live.delete(src);
+    await written; // its open write would keep the file
+    await (await dir("media")).removeEntry(src).catch(() => undefined);
   },
 
   async openLink(page) {

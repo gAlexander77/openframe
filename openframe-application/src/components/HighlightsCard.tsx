@@ -27,14 +27,14 @@ export function HighlightsCard() {
       <div className="ai-card-text"><h3>Find highlights</h3><p>Find exciting moments in a long stream. Chat replay helps.</p></div>
     </div>
     <div className="highlight-fields">
-      <label>Media<select aria-label="Highlight media" value={chosen} disabled={state.busy} onChange={e => setAssetId(e.target.value)}>
+      <label>Media<select className="field" aria-label="Highlight media" value={chosen} disabled={state.busy} onChange={e => setAssetId(e.target.value)}>
         {!media.length && <option value="">Import a VOD first</option>}
         {media.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select></label>
       <div className="highlight-numbers">
-        <label>Count<input aria-label="Highlight count" type="number" min={1} max={100} value={count} disabled={state.busy} onChange={e => setCount(+e.target.value)} /></label>
-        <label>Min seconds<input aria-label="Minimum highlight length" type="number" min={1} max={300} value={min} disabled={state.busy} onChange={e => setMin(+e.target.value)} /></label>
-        <label>Max seconds<input aria-label="Maximum highlight length" type="number" min={min} max={300} value={max} disabled={state.busy} onChange={e => setMax(+e.target.value)} /></label>
+        <label>Count<input className="field" aria-label="Highlight count" type="number" min={1} max={100} value={count} disabled={state.busy} onChange={e => setCount(+e.target.value)} /></label>
+        <label>Min seconds<input className="field" aria-label="Minimum highlight length" type="number" min={1} max={300} value={min} disabled={state.busy} onChange={e => setMin(+e.target.value)} /></label>
+        <label>Max seconds<input className="field" aria-label="Maximum highlight length" type="number" min={min} max={300} value={max} disabled={state.busy} onChange={e => setMax(+e.target.value)} /></label>
       </div>
       <div className="highlight-chat">
         <button className="btn" disabled={state.busy} onClick={() => void platform.openChatReplay().then(file => { if (file) setChat(file); }).catch(report)}>Choose chat replay</button>

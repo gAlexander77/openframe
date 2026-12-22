@@ -21,7 +21,11 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   ratio): any width and height from 16 to 8192, rounded to even numbers
   as encoders need; `set_project` also takes the frame rate.
 - **Autosave** 800 ms after every change, never overlapping; "Saved 10:42"
-  in the title bar; Ctrl+S saves now. No save dialog, as in CapCut.
+  in the title bar; Ctrl+S saves now. No save dialog, as in CapCut. An
+  edit made just before a reload or a close is kept too: the page leaves a
+  copy that the next start saves into the project, and the desktop window
+  waits up to four seconds for its save
+  ([[ADR-155 A head trim carries the shot's own words and sound, and the last edit is kept as the app closes]]).
 - **Safe project switching:** edits made during a slow save are persisted
   before leaving; overlapping navigation requests are ignored. Save errors
   keep the project open. Home shows a loading status and supports keyboard
@@ -114,6 +118,9 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   files on disk are never touched; one undo step each.
 - **Media recovery:** Manage media checks editing-source availability; Locate
   and Relink repair every clip reference while preserving edits, with Undo.
+  Opening a project runs the same check: a file that is not there marks its
+  media card and its timeline clips **Missing**, one notice offers
+  **Locate**, Check reports it as an error, and a failed export names it.
   Replacements require compatible streams and full source duration; a
   clip of a whole file relinks to that file (ADR-117).
 - **Rename media** (right-click a media card > Rename, or in the grid
@@ -163,7 +170,11 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   **snapping** with a cyan guide, **linkage** (titles, overlays and sound
   effects follow the shot under most of them through ripples and
   reorders; music beds covering two or more complete shots stay put, even when one shot is longer), **preview axis**
-  (hover to preview).
+  (hover to preview). Trimming the start of a shot on the magnetic track
+  moves what belongs to it by the frames trimmed, so captions stay on their
+  words; a caption or extracted sound over the removed part is trimmed with
+  it, while a title keeps its length and its place in the shot
+  ([[ADR-155 A head trim carries the shot's own words and sound, and the last edit is kept as the app closes]]).
 - **Undo history**: right-click the toolbar's Undo or Redo for the last 20
   steps by name, nearest first; choosing one goes back (or forward) to it
   (VEGAS's undo list, Premiere's History panel). Agent edits use readable
@@ -178,7 +189,9 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   cuts): Extract audio keeps the video and its sound linked as a group,
   so they select, move and delete together; Alt-click takes one side
   alone, each edge trims on its own, and red frame counts (+15 / −15)
-  show on both when one is moved out of sync. Ungroup unlinks them.
+  show on both when one is moved out of sync. With the magnet and linkage
+  on, trimming the picture's start takes its sound's start along; the
+  sound's own edges still trim alone. Ungroup unlinks them.
   For agents, `jl_cut` makes the split edit in one call: both shots'
   sound is extracted onto one audio track and the cut between the two
   sounds rolls off the picture's cut, later for an L cut and earlier for
@@ -1669,7 +1682,9 @@ Three doors, one engine ([[Automation]]):
   an audio clip cut off before the end while it still sounds, with no
   fade, is a warning (`sound_cut_off`, ADR-100); so is a hole, a click
   or a sound cut off where two audio clips meet, each join played on its
-  own track (`click_at_join`, `sound_cut_at_join`, ADR-119).
+  own track (`click_at_join`, `sound_cut_at_join`, ADR-119). A used file
+  that cannot be found is an error (`media_missing`), and black after the
+  last picture while the sound goes on is a warning (`black_at_end`).
 - Workflow commands: `relink_media`, `remove_media`, `edit_media_folder`, `organize_media`,
   `apply_effect_preset`, `paste_attributes`.
 - Layout commands: `align_clips` (with a `margin`, so titles of any width

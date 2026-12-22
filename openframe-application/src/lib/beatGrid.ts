@@ -15,13 +15,15 @@ import type { Id, MusicGrid, MusicPart, Project } from "./project/types";
 import { framesToSeconds, type Rational } from "./time";
 
 /** Is this clip a song, which the Beat grid section and Cut bars offer
- * to? An audio clip whose file has a grid, or is music by its file or its
- * track (a plain audio track is music, lib/audioRoles). */
+ * to? An audio clip whose file has a grid, whose beats were found (their
+ * markers follow it), or that is music by its file or its track (a plain
+ * audio track is music, lib/audioRoles). */
 export function isSong(p: Project, clipId: Id): boolean {
   const loc = findClip(p, clipId);
   if (!loc || loc.clip.type !== "audio") return false;
   const asset = getAsset(p, loc.clip.assetId);
-  return !!asset && (!!asset.musicGrid || (assetRole(asset) ?? trackRole(loc.track, assetsOf(p))) === "music");
+  const found = p.markers.some((m) => m.follows?.clip === clipId && ["Beat", "Bar", "Phrase", "Drop"].includes(m.label));
+  return !!asset && (!!asset.musicGrid || found || (assetRole(asset) ?? trackRole(loc.track, assetsOf(p))) === "music");
 }
 
 /** Seconds of a bar at `bpm`, four beats. */

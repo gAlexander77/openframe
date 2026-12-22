@@ -61,6 +61,8 @@ const GROUP: Record<string, CheckGroup> = {
   no_end_card: "timing",
   flashes_too_fast: "timing",
   gap_on_main_track: "timing",
+  black_at_end: "timing",
+  media_missing: "timing",
   callout_off_frame: "timing",
   source_upscaled: "timing",
   cuts_off_beat: "timing",
@@ -229,6 +231,22 @@ function words(f: Finding, name: string, inCompound: boolean, caption: boolean, 
         title: "Black gap on the main track",
         detail: secs ? `${secs} s of black where nothing plays.` : undefined,
         action: "Right-click the gap on the main track and choose Close gap, or fill it with a clip.",
+      };
+    }
+    case "black_at_end": {
+      const secs = num(m, /^([\d.]+) s of black/);
+      return {
+        title: "Black screen at the end",
+        detail: secs ? `The video runs on for ${secs} s after its last picture.` : undefined,
+        action: `Drag the end of ${name} back to where the picture ends and give it a Fade out, or hold the last shot longer.`,
+      };
+    }
+    case "media_missing": {
+      const file = num(m, /^(.*) can't be read:/);
+      return {
+        title: `${file ?? "A media file"} can't be found`,
+        detail: "It was moved, renamed or deleted, or its drive or address is not there. Its clips play nothing and an export stops at them.",
+        action: "Choose Manage media in the Media tab, then Locate beside its name.",
       };
     }
     case "source_upscaled":

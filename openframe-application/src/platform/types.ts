@@ -79,6 +79,12 @@ export interface Platform {
    * going offline. Null when it is over URL_COPY_LIMIT (it stays linked);
    * throws when the address or the storage fails. */
   adoptUrl?(url: string, name: string, onProgress?: (fraction: number) => void): Promise<ImportedFile | null>;
+  /** Web: delete the copy kept of a file that turned out not to be media.
+   * Only a copy made this session goes: anything else may be a project's. */
+  discard?(src: string): Promise<void>;
+  /** Desktop: run `before` when the window is asked to close, and close it
+   * once that answers true. */
+  onClose?(before: () => Promise<boolean>): void;
   /** Files dropped from the OS as real paths (desktop, where HTML5 file
    * drops are off). Returns the unsubscribe. */
   onFileDrop?(cb: (files: ImportedFile[]) => void): () => void;

@@ -41,7 +41,7 @@ export function MatchColorSection() {
     </Row>
     {picking && <p className="insp-hint">Click a video or picture on the timeline. {tipFor("deselect", "Cancel")}</p>}
     {clip && <div className="match-reference">{thumbnail && <img src={thumbnail} alt="Reference look" />}<span title={name}>{name}</span></div>}
-    <Row label="Strength"><input aria-label="Match strength" type="range" min={0} max={1} step={0.01} value={strength} disabled={busy} onChange={e => setStrength(Number(e.target.value))} /></Row>
+    <Row label="Strength"><input className="insp-slider" aria-label="Match strength" type="range" min={0} max={1} step={0.01} value={strength} disabled={busy} onChange={e => setStrength(Number(e.target.value))} /></Row>
     <Row label="Match saturation"><Toggle label="Match saturation" on={saturation} onChange={setSaturation} disabled={busy} /></Row>
     <p className="insp-hint">Replaces the target look with editable RGB curves and saturation. Keeps the master curve.</p>
     <div className="insp-actions">

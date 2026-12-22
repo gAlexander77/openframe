@@ -411,3 +411,24 @@ it("film 5: a one-frame dialog fade cannot exempt a measured cutoff", () => {
   p = runCommand(p, "set_fades", { clip_ids: [c.id], fade_out: 0.2 });
   expect(tailTargets(p).map(t => t.clipId)).not.toContain(c.id);
 });
+
+it("warns of a black ending when sound outlasts the picture, unless a title is on screen (ADR-155)", () => {
+  const song = { id: "song", kind: "audio" as const, name: "Song.wav", src: "song.wav", duration: 20, hasVideo: false, hasAudio: true };
+  const music = (seconds: number) => runCommand({ ...base(), assets: [song] }, "add_media_clip", { asset_id: "song", start: 0, duration: seconds });
+  const over = checkProject(music(10)).findings.find((f) => f.rule === "black_at_end")!;
+  expect(over).toMatchObject({ level: "warning", at: 6 });
+  expect(over.message).toContain("4 s of black");
+  expect(rules(music(6))).not.toContain("black_at_end");
+  // A title over black is a picture; a hidden one is not.
+  const card = runCommand(music(10), "add_text", { text: "The end", start: 6, duration: 4 });
+  expect(rules(card)).not.toContain("black_at_end");
+  expect(rules({ ...card, tracks: card.tracks.map((t) => (t.clips.some((c) => c.type === "text") ? { ...t, hidden: true } : t)) })).toContain("black_at_end");
+});
+
+it("a used file that cannot be read is an error that names it; an unused one is not (ADR-155)", () => {
+  const file = (id: string) => ({ id, kind: "video" as const, name: `${id}.mp4`, src: `${id}.mp4`, duration: 20, hasVideo: true, hasAudio: true });
+  const p = runCommand({ ...base(), assets: [file("shot"), file("spare")] }, "add_media_clip", { asset_id: "shot", start: 6, duration: 4 });
+  const r = checkProject(p, "any", { mediaMissing: ["shot", "spare"] });
+  expect(r.ok).toBe(false);
+  expect(r.findings.filter((f) => f.rule === "media_missing")).toMatchObject([{ level: "error", at: 6, message: expect.stringContaining("shot.mp4") }]);
+});

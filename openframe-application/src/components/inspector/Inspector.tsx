@@ -555,7 +555,7 @@ function AudioTab({ clip }: { clip: Clip }) {
   const maxFade = framesToSeconds(Math.floor(clip.duration / 2), fps);
   return (
     <>
-      <Section title="Basic" onReset={() => patchClip(clip.id, "Reset audio", (c) => ({ ...c, volume: 1, pan: 0, fadeIn: 0, fadeOut: 0, fadeInCurve: undefined, fadeOutCurve: undefined, keyframes: stripKeys(c, "volume") }) as Clip)}>
+      <Section title="Basic" onReset={() => patchClip(clip.id, "Reset audio", (c) => ({ ...c, volume: 1, pan: 0, fadeIn: 0, fadeOut: 0, fadeInCurve: undefined, fadeOutCurve: undefined, keyframes: stripKeys(c, "", /^(?!volume$|pan$)/) }) as Clip)}>
         <SliderRow clip={clip} path="volume" label="Volume" min={-60} max={12} step={0.1} digits={1} unit="dB" reset={1} show={(v) => Math.max(-60, toDb(v))} store={(db) => (db <= -60 ? 0 : fromDb(db))} />
         <SliderRow clip={clip} path="fadeIn" label="Fade in" min={0} max={+maxFade.toFixed(1)} step={0.1} digits={1} unit="s" reset={0} keyframes={false} {...secs} accessory={<FadeCurveRow clip={clip} side="in" />} />
         <SliderRow clip={clip} path="fadeOut" label="Fade out" min={0} max={+maxFade.toFixed(1)} step={0.1} digits={1} unit="s" reset={0} keyframes={false} {...secs} accessory={<FadeCurveRow clip={clip} side="out" />} />

@@ -7,6 +7,7 @@ import type { Project } from "../lib/project/types";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CustomSource, UrlSource, type StreamTargetChunk } from "mediabunny";
 import type { AgentCliResult } from "../lib/agentSetup";
@@ -194,6 +195,14 @@ export const desktop: Platform = {
     });
     if (!picked) return [];
     return Promise.all(picked.map(adopt));
+  },
+
+  onClose(before) {
+    // While a listener is here Tauri leaves the closing to it: the window
+    // goes when it returns without preventDefault (core:window:allow-destroy).
+    void getCurrentWindow().onCloseRequested(async (e) => {
+      if (!(await before().catch(() => true))) e.preventDefault();
+    });
   },
 
   // Tauri reports OS drops with real paths (dragDropEnabled, which also

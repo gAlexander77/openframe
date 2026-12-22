@@ -267,7 +267,8 @@ every title with the rendered picture behind it at a few moments of its
 life, its box, shadow and outline counted, each low one named with its
 time and a box or outline measured on the same pixels (`contrast.lowest`
 lists every ratio), caption speed, fonts, flashes over 3 a second, black
-gaps, music that stops dead (its last second decoded, so a track that
+gaps, black after the last picture while sound goes on (`black_at_end`), a
+used file that cannot be found (`media_missing`, an error), music that stops dead (its last second decoded, so a track that
 fades out in its own audio passes), an ad's end card, an epic edit's cuts
 on the beat; shots counted where the viewer sees them, across tracks, or
 on the busiest picture track; `ok` is true when there are no errors and

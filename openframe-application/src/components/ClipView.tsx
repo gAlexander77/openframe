@@ -9,6 +9,7 @@ import { store, useEditor } from "../state/store";
 import { editOnCanvas } from "../state/textEdit";
 import { compoundHasSound, compoundPeaks, compoundStrip } from "../engine/compoundThumbs";
 import { useTimelineDisplay } from "../state/timelineDisplay";
+import { useMediaState } from "../state/missing";
 import { thumbs } from "../engine/thumbs";
 import { AudioLines, Captions, Square, Sticker, Group, Image, Layers, Snowflake, Sparkles, SlidersHorizontal, Type } from "../icons";
 import { CLIP_LABELS, EFFECTS, FILTERS } from "../lib/catalog";
@@ -220,6 +221,7 @@ export const ClipView = memo(function ClipView(p: Props) {
   const display = useTimelineDisplay();
   const tint = c.labelColor ?? p.track.color;
   const v = useThumbVersion();
+  const missing = useMediaState(p.asset) === "missing";
   const w = c.duration * zoom;
   const x0 = Math.max(0, p.visFrom);
   const x1 = Math.min(w, p.visTo);
@@ -276,7 +278,7 @@ export const ClipView = memo(function ClipView(p: Props) {
         (document.activeElement as HTMLElement | null)?.blur();
       }}
       // An off clip says so to a screen reader, as its hatching does to the eye.
-      aria-label={`${name}, ${formatDuration(framesToSeconds(c.start, p.fps))} to ${formatDuration(framesToSeconds(c.start + c.duration, p.fps))}${c.disabled ? ", deactivated" : ""}${p.selected ? ", selected" : ""}`}
+      aria-label={`${name}, ${formatDuration(framesToSeconds(c.start, p.fps))} to ${formatDuration(framesToSeconds(c.start + c.duration, p.fps))}${missing ? ", media missing" : ""}${c.disabled ? ", deactivated" : ""}${p.selected ? ", selected" : ""}`}
       onContextMenu={(e) => p.onContext(e, c)}
       // CapCut: double-click a caption (or title) on the timeline to edit its
       // words; ours opens the canvas editor. The blade's double-click just cuts.
@@ -284,6 +286,7 @@ export const ClipView = memo(function ClipView(p: Props) {
         c.type === "text" ? () => store.get().tool === "select" && editOnCanvas(c.id) : c.type === "compound" ? () => store.get().tool === "select" && p.onOpen?.(c) : undefined
       }
       data-clip={c.id}
+      data-missing={missing || undefined}
     >
       <div className="clip-label" style={{ height: LABEL_H }}>
         {!tiny && Icon && <Icon size={11} strokeWidth={2} />}
@@ -305,6 +308,7 @@ export const ClipView = memo(function ClipView(p: Props) {
             </span>
           )
         )}
+        {missing && <span className="clip-badge missing" data-tip="Its file can't be found. Locate it with Manage media in the Media tab.">Missing</span>}
         {!tiny && w > 120 && <span className="clip-dur num">{formatDuration(framesToSeconds(c.duration, p.fps))}</span>}
         {speed && !tiny && <span className="clip-badge num">{speed}</span>}
         {reversed && !tiny && <span className="clip-badge">Reverse</span>}

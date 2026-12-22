@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { createProject, createTextClip } from "./defaults";
-import { copyProject } from "./copy";
+import { clipForAsset, createProject, createTextClip } from "./defaults";
+import { bringSources, copyProject } from "./copy";
 
 it("copies every edit independently while preserving internal references", () => {
   const p = createProject({ name: "Original" });
@@ -18,4 +18,13 @@ it("rejects empty names and identities that could overwrite the source", () => {
   expect(() => copyProject(p, " ")).toThrow();
   expect(() => copyProject(p, "x".repeat(121))).toThrow();
   expect(() => copyProject(p, "Other", p.id)).toThrow();
+});
+
+it("brings the media a pasted clip uses, once, and nothing else (ADR-155)", () => {
+  const file = (id: string) => ({ id, kind: "video" as const, name: `${id}.mp4`, src: `${id}.mp4`, duration: 5, hasVideo: true, hasAudio: true });
+  const from = { ...createProject(), assets: [file("used"), file("other")] };
+  const clip = clipForAsset(from.assets[0], 0, from.fps);
+  const to = bringSources(createProject(), from, [clip]);
+  expect(to.assets.map((a) => a.id)).toEqual(["used"]);
+  expect(bringSources(to, from, [clip])).toBe(to);
 });

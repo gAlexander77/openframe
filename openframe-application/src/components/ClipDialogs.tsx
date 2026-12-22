@@ -96,5 +96,5 @@ export function StreamLayoutsTab() {
   const p = useEditor(s => s.project), ids = useEditor(s => s.selection);
   const c = ids.length === 1 ? findClip(p, ids[0]) : undefined;
   const valid = c?.clip.type === "video" && !c.clip.streamLayout && !c.clip.group && !c.track.locked && !c.track.hidden;
-  return <div className="lib-section"><h3>Layouts</h3><button className="btn stream-layout-entry" disabled={!valid} onClick={() => beginStreamCrop(ids[0])}>Stream: facecam over gameplay</button><p className="lib-hint">Select a video, then place the facecam box on the viewer. Apply to make a vertical layout with gameplay below and sound on one band. A wide canvas changes to 1080 × 1920.</p></div>;
+  return <div className="lib-content"><h3>Layouts</h3><button className="btn stream-layout-entry" disabled={!valid} onClick={() => beginStreamCrop(ids[0])}>Stream: facecam over gameplay</button><p className="lib-hint">Select a video, then place the facecam box on the viewer. Apply to make a vertical layout with gameplay below and sound on one band. A wide canvas changes to 1080 × 1920.</p></div>;
 }

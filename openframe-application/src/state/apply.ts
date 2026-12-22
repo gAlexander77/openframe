@@ -13,7 +13,7 @@ import { effectDefaults, FILTERS, TRANSITIONS } from "../lib/catalog";
 import { createAdjustmentClip, createColorClip, createTextClip, createTrack, uid } from "../lib/project/defaults";
 import * as ops from "../lib/project/ops";
 import { animationSpan, placeOnTop, revealSpan } from "../lib/overlays";
-import type { Clip, Id, Project, TextClip, TextStyle } from "../lib/project/types";
+import type { Clip, Id, Project, TextClip, TextStyle, Track } from "../lib/project/types";
 import { addTemplate, TEXT_TEMPLATES, wordArtStyle } from "../lib/templates";
 import { framesToSeconds, secondsToFrames, type Rational } from "../lib/time";
 import { titleWrap } from "../lib/ads";
@@ -247,8 +247,10 @@ export function applyTransition(type: string, clipId?: Id, dropped = false) {
   if (clipId) left = ops.findClip(p, clipId)?.clip;
   else if (!dropped) {
     const sel = s.selection.length === 1 ? ops.findClip(p, s.selection[0]) : null;
-    const track = sel?.track ?? ops.mainTrack(p);
-    const cuts = track.clips.filter((c, i) => track.clips[i + 1]?.start === c.start + c.duration);
+    const cutsOn = ({ clips }: Track) => clips.filter((c, i) => clips[i + 1]?.start === ops.clipEnd(c));
+    let cuts = cutsOn(sel?.track ?? ops.mainTrack(p));
+    // The song under the shots, or a title over them, has no cut of its own.
+    if (!cuts.length) cuts = cutsOn(ops.mainTrack(p));
     left = sel && cuts.includes(sel.clip) ? sel.clip : cuts.sort((a, b) => Math.abs(a.start + a.duration - s.playhead) - Math.abs(b.start + b.duration - s.playhead))[0];
   }
   if (!left) {

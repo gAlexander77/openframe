@@ -24,6 +24,14 @@ const person = (p: Project, kind?: Parameters<typeof checkProject>[1], measured?
 const byRule = (list: ReturnType<typeof person>, rule: string) => list.find((f) => f.rule === rule)!;
 
 describe("personFindings", () => {
+  it("names a missing file, and says how long a black ending is (ADR-155)", () => {
+    const song: Asset = { id: "song", kind: "audio", name: "Song.wav", src: "song.wav", duration: 20, hasVideo: false, hasAudio: true };
+    const p = runCommand({ ...base(), assets: [song] }, "add_media_clip", { asset_id: "song", start: 0, duration: 10 });
+    const list = person(p, "any", { mediaMissing: ["song"] });
+    expect(byRule(list, "media_missing")).toMatchObject({ group: "timing", level: "error", title: "Song.wav can't be found" });
+    expect(byRule(list, "black_at_end")).toMatchObject({ group: "timing", at: 6, detail: "The video runs on for 4 s after its last picture." });
+  });
+
   it("names a title by its words, says what is wrong and which control fixes it", () => {
     let p = base();
     p = runCommand(p, "add_text", { text: "Edge", start: 0, duration: 3, x: 0.48, style: { stroke: { color: "#000", width: 4 } } });

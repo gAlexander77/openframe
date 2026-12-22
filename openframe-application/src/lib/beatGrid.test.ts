@@ -28,6 +28,10 @@ describe("isSong", () => {
     const voice: Asset = { ...song(false), speech: { text: "Hello there." } as Asset["speech"] };
     const v = withSong(voice);
     expect(isSong(v.p, v.id)).toBe(false);
+    // So do beats that were found: their markers follow the clip.
+    const effect = { ...p, tracks: p.tracks.map((t) => (t.kind === "audio" ? { ...t, role: "effects" as const } : t)) };
+    expect(isSong(effect, id)).toBe(false);
+    expect(isSong({ ...effect, markers: [{ id: "m", frame: 0, label: "Beat", color: "#fff", follows: { clip: id, at: 0 } }] }, id)).toBe(true);
     // A grid wins over the track it sits on.
     const g = withSong(song(true));
     expect(isSong({ ...g.p, tracks: g.p.tracks.map((t) => (t.kind === "audio" ? { ...t, role: "effects" as const } : t)) }, g.id)).toBe(true);

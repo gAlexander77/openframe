@@ -46,6 +46,7 @@ import { beginDrag, type DragPayload } from "../state/drag";
 import { prefsStore, usePrefs } from "../state/prefs";
 import { edit } from "../state/actions";
 import { addToTimeline, pickAndImport } from "../state/media";
+import { manageMedia, useManagingMedia, useMediaState } from "../state/missing";
 import { toast } from "../state/toast";
 import { cancelCapture, canRecordScreen, startCapture, stopCapture, useCapture } from "../state/capture";
 import { addSoundEffect, auditionSoundEffect } from "../state/sfx";
@@ -167,7 +168,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
   const [selectedMedia, setSelectedMedia] = useState<string[]>([]);
   const [clipAsset, setClipAsset] = useState<Asset | null>(null);
   useProxies();
-  const [managing, setManaging] = useState(false);
+  const managing = useManagingMedia();
   const [source, setSource] = useState<Asset | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -223,7 +224,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
           </select>
         </div>
         <div className="media-results">
-          <button className="media-clear" onClick={() => setManaging(true)}>Manage media</button>
+          <button className="media-clear" onClick={() => manageMedia(true)}>Manage media</button>
           <span role="status">{list.length} of {total} {kind === "audio" ? "audio files" : "media files"}</span>
           {filtered && <button className="media-clear" onClick={clearFilters}>Clear filters</button>}
           <div className="media-toggles">
@@ -282,7 +283,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
       {kind === "audio" && <SoundEffects />}
       {kind === "audio" && <AmbienceBeds />}
       {clipAsset && <MakeClipsDialog asset={clipAsset} onClose={() => setClipAsset(null)} />}
-      {managing && <MediaManager onClose={() => setManaging(false)} />}
+      {managing && <MediaManager onClose={() => manageMedia(false)} />}
       {source && <SourceMonitor asset={source} onClose={() => setSource(null)} />}
     </div>
   );
@@ -400,6 +401,7 @@ function mediaMenu(asset: Asset, uses: number, preview: () => void, rename: () =
 
 function MediaCard({ asset, uses, list, selected, onSelect, onPreview, onMenu, renaming, onRename }: { asset: Asset; uses: MediaUse[]; list: boolean; selected: boolean; onSelect: (checked: boolean) => void; onPreview: () => void; onMenu: (e: React.MouseEvent) => void; renaming: boolean; onRename: (name?: string | null) => void }) {
   const poster = thumbs.poster(asset);
+  const missing = useMediaState(asset) === "missing";
   const Icon = asset.kind === "audio" ? AudioLines : asset.kind === "image" ? Image : Film;
   const metadata = [asset.animated ? `Animated image · ${formatDuration(asset.duration)}` : asset.kind === "image" ? "Still image" : `${asset.kind === "audio" ? "Audio" : "Video"} · ${formatDuration(asset.duration)}`,
     asset.width && asset.height ? `${asset.width}×${asset.height}` : null,
@@ -426,7 +428,7 @@ function MediaCard({ asset, uses, list, selected, onSelect, onPreview, onMenu, r
         {poster ? <img src={poster} alt="" draggable={false} /> : <Icon size={22} strokeWidth={1.4} />}
         {!list && (asset.kind === "video" || asset.animated) && asset.hasVideo && <HoverScrub asset={asset} />}
         {!list && asset.kind !== "image" && <span className="chip num">{formatDuration(asset.duration)}</span>}
-        {!list && uses.length > 0 && <span className="badge-added">Added</span>}
+        {missing ? <span className="badge-added badge-missing">Missing</span> : !list && uses.length > 0 && <span className="badge-added">Added</span>}
         {!list && add}
       </div>
       <div className="media-info">

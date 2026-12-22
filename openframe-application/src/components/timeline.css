@@ -174,7 +174,9 @@ button.tl-crumb:hover { background: var(--bg-2); color: var(--text-1); }
 .clip-badge { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; border-radius: 3px; background: rgb(0 0 0 / 35%); font-size: 9.5px; }
 .clip-badge-icon { color: #bfefff; }
 /* Premiere's out-of-sync numbers: red, on both linked clips. */
-.clip-badge.sync { background: var(--danger); color: #fff; font-weight: 600; }
+.clip-badge.sync, .clip-badge.missing { background: var(--danger); color: #fff; font-weight: 600; }
+/* A clip whose file can't be read plays nothing: striped, never plain. */
+.clip[data-missing] { background-image: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--danger) 45%, transparent) 8px 16px); }
 .clip-strip, .clip-wave { position: absolute; pointer-events: none; }
 /* A song's beat grid (ADR-119): CapCut's amber beat dots along the
    clip's foot, a larger one and a line on each bar's first beat. */

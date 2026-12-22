@@ -415,6 +415,53 @@ describe("settle", () => {
     expect(findClip(s, "t1")!.clip.start).toBe(5);
     expect(findClip(s, "whoosh")!.clip.start).toBe(5);
   });
+
+  /** c1 [0,150) and c2 [150,250), the magnet's ripple trimming c1's head by
+   * 60: what is left of c1 now starts at 0, 60 frames earlier than it was. */
+  const headTrim = (tracks: { kind?: "audio"; role?: "dialog"; name: string; clips: Clip[] }[], change = (p: Project) => p) => {
+    const p0 = project([0, 150, 0], [150, 100, 2]);
+    const p = change({ ...p0, tracks: [...tracks.filter((t) => !t.kind).map((t) => ({ ...createTrack("video", t.name), clips: t.clips })), ...p0.tracks, ...tracks.filter((t) => t.kind).map((t) => ({ ...createTrack("audio", t.name), ...(t.role ? { role: t.role } : {}), clips: t.clips }))] });
+    return { p, s: settle(p, trimClip(p, "c1", "start", 60, true), linked) };
+  };
+  const words = (id: string, start: number, duration: number, more = {}) => ({ ...createTextClip(id, start, duration), id, caption: true, ...more }) as Clip;
+  const at = (p: Project, id: string) => { const c = findClip(p, id)?.clip; return c && [c.start, c.duration]; };
+
+  it("keeps the captions of what is left on their words when the head is trimmed (ADR-155)", () => {
+    const { p, s } = headTrim([{ name: "Captions", clips: [words("gone", 0, 40), words("cut", 40, 40, { wordTimes: [0, 30] }), words("kept", 80, 40), words("next", 160, 40)] }]);
+    expect(["gone", "cut", "kept", "next"].map((id) => at(s, id))).toEqual([undefined, [0, 20], [20, 40], [100, 40]]);
+    expect((findClip(s, "cut")!.clip as { wordTimes: number[] }).wordTimes).toEqual([-20, 10]);
+    // A head dragged out instead makes room, and what sits on the shot moves later.
+    const out = settle(p, trimClip(p, "c2", "start", 90, true), linked);
+    expect(["cut", "kept", "next"].map((id) => at(out, id))).toEqual([[40, 40], [80, 40], [220, 40]]);
+    // Linkage off moves none of them.
+    const off = settle(p, trimClip(p, "c1", "start", 60, true), { magnet: true, linkage: false });
+    expect(["gone", "cut", "kept", "next"].map((id) => at(off, id)![0])).toEqual([0, 40, 80, 160]);
+  });
+
+  it("keeps a title's length and its place from the shot's start over the part trimmed off", () => {
+    const text = (id: string, start: number, duration: number) => ({ ...createTextClip(id, start, duration), id }) as Clip;
+    const { s } = headTrim([{ name: "Later", clips: [text("later", 90, 30)] }, { name: "Titles", clips: [text("opening", 10, 45)] }]);
+    expect([at(s, "opening"), at(s, "later")]).toEqual([[10, 45], [30, 30]]);
+  });
+
+  it("trims a shot's extracted sound with it, as an agent's trim does (ADR-147)", () => {
+    const { s } = headTrim([], (p) => detachAudio(p, "c1"));
+    const sound = s.tracks.flatMap((t) => t.clips).find((c) => c.type === "audio")!;
+    expect([sound.start, sound.duration, (sound as { in: number }).in]).toEqual([0, 90, 2]);
+  });
+
+  it("keeps captions of a voiceover on the voiceover, not on the picture under it", () => {
+    const line = { ...clipForAsset(asset, 10, { num: 30, den: 1 }), id: "line", type: "audio", duration: 120 } as Clip;
+    const { s } = headTrim([{ name: "Captions", clips: [words("early", 20, 30), words("late", 90, 30)] }, { kind: "audio", role: "dialog", name: "Voiceover", clips: [line] }]);
+    expect([at(s, "line"), at(s, "early"), at(s, "late")]).toEqual([[10, 120], [20, 30], [90, 30]]);
+  });
+
+  it("deletes nothing on a locked track and hands the same project back", () => {
+    const p = scene();
+    const locked = { ...p, tracks: p.tracks.map((t) => (t.main ? { ...t, locked: true } : t)) };
+    expect(deleteClips(locked, ["c1", "c2"])).toBe(locked);
+    expect(deleteClips(locked, ["c1", "t1"]).tracks[1].clips.map((c) => c.id)).toEqual(["t3"]);
+  });
 });
 
 describe("setLevel (ADR-110)", () => {

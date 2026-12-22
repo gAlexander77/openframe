@@ -9,7 +9,7 @@ vi.mock("./toast", () => ({ toast: () => "toast", updateToast: () => {}, dismiss
 vi.mock("../platform", () => ({ platform: {} }));
 vi.mock("./media", () => ({ adoptAndImport: vi.fn() }));
 vi.mock("../engine/analyze", () => ({ decodeMono: vi.fn(async () => new Float32Array(16000)), decodePcm: vi.fn(), frameGrays: vi.fn(), frameScores: vi.fn(), measureLoudness: vi.fn() }));
-vi.mock("../engine/transcribe", () => ({ transcribePcm: vi.fn(async () => [
+vi.mock("../engine/transcribe", () => ({ ASR_MODELS: [{ id: "tiny" }, { id: "base" }], transcribePcm: vi.fn(async () => [
   { text: " Well,", start: 24.7, end: 25 },
   { text: " um,", start: 25.28, end: 25.5 },
   { text: " we", start: 25.7, end: 26 },

@@ -118,7 +118,8 @@ resizing does not submit an unfinished project rename.
 3. Arrange clips on the timeline. Drag to move them, drag an edge to trim,
    and use the toolbar or context menu to split. The magnet keeps the main
    track gapless; snapping helps align edits, and linkage makes overlays
-   follow their shots through ripples.
+   follow their shots through ripples. Trim the start of a shot and its
+   captions stay on their words.
 4. Select a clip to adjust its visual or audio properties in the inspector.
    Add text or captions as needed. Double-click a title or caption in the
    viewer to edit its text on the canvas. Undo is available for edits.
@@ -218,6 +219,10 @@ with its edits. Resolve the storage problem and retry; a failed save does
 not show a successful-save notification.
 
 Edits made while a save is running are saved before navigation completes.
+An edit made just before you reload or close is kept as well, and is there
+when you open the project again. The desktop window waits up to four seconds
+for its save. If the edit can be neither saved nor kept, the window stays
+open once and says so, and the browser asks before it leaves the page.
 While a project is opening or the old one is being saved for a switch,
 repeated navigation requests are ignored. Home shows **Opening project…**
 and disables creation/deletion during loading; retry after it finishes.
@@ -315,6 +320,12 @@ Hidden and locked tracks do not intercept the click.
 With the main track magnet on, drag a clip to the start to make it the first
 shot. Linkage carries short titles and sound effects with their shots;
 a music bed covering two or more complete shots stays at its timeline time.
+Drag a shot's left edge, or delete what is left of the playhead, and its
+captions and extracted sound move by the same amount. What sat over the
+removed part is trimmed with it; a title keeps its length.
+
+If a track is locked, Delete leaves its clips and a notice names the track.
+A copied clip can be pasted into another project: its media comes along.
 
 Adding a title or sticker briefly previews its In animation, then restores
 the playhead. Reduced motion skips that preview. Pausing a preview stops it
@@ -474,6 +485,7 @@ text too small for a phone, on screen too briefly to read, or hard to
 read against the picture behind it (measured on the rendered frames),
 captions too fast, more than two fonts, a title hidden behind its
 subject, strobes that flash too fast, black gaps on the main track,
+a black ending while the music plays on, media files that are missing,
 music that stops dead at the end, sound cut off mid-sound, and a click,
 a dropout or a sound cut off where one audio clip meets the next (each
 join is played on its own track and measured; its fix is a crossfade
@@ -619,7 +631,8 @@ with natural pauses, one level, and a quiet room under the silences.
 timeline on this computer. A voice made by the app (Text to speech, or an
 agent's voiceover) is captioned in the words it was given to read, at the
 times it says them, so a word the recognizer mishears never reaches the
-captions. An agent can call `auto_captions` after the cuts: whole lines by
+captions. You can keep editing while it listens: the captions land where
+the words are when it finishes. An agent can call `auto_captions` after the cuts: whole lines by
 default, or `words_per_caption: 2` and `look: "pop"` for a short. Set
 `start`/`end` to caption a stretch, `track_ids` to choose the speech tracks,
 and `replace: false` to keep earlier captions. Imported audio intended as
@@ -843,6 +856,9 @@ choose **Remove unused**. Only the project forgets the file; it stays on
 disk, and Undo brings it back.
 
 ## Relink moved media
+
+When you open a project whose files moved, their media cards and timeline
+clips say **Missing** and a notice offers **Locate**, which opens this list.
 
 Open **Media → Manage media** to check source availability and see file paths.
 Choose **Locate…**, pick one replacement, review its path, then **Relink file**.

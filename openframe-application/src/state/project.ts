@@ -76,6 +76,8 @@ function summaryOf(p: Project): ProjectSummary {
 
 let saving: Promise<boolean> | null = null;
 let again = false;
+/** The store's revision when the open project was last saved or opened. */
+let savedRevision = -1;
 
 /** The project New just made, until it is touched (ADR-073). An untouched
  * one is never saved, and leaving it discards it, so pressing Create and
@@ -110,7 +112,11 @@ export async function saveNow(): Promise<boolean> {
           again = true;
           continue;
         }
-        if (store.get().revision === revision) clearTimeout(timer);
+        savedRevision = revision;
+        if (store.get().revision === revision) {
+          clearTimeout(timer);
+          localStorage.removeItem(KEPT + p.id);
+        }
         const t = new Date();
         set({ saveState: `Saved ${t.getHours()}:${String(t.getMinutes()).padStart(2, "0")}` });
         saved = true;
@@ -140,6 +146,70 @@ store.subscribe(() => {
   timer = window.setTimeout(() => void saveNow(), 800);
 });
 
+// ---- leaving within the autosave's 800 ms (ADR-155) -------------------------------
+//
+// A write to the browser's file storage takes several steps, and one begun
+// as the page goes may never land. localStorage is written before the call
+// returns, so the unsaved document is kept there, and put where projects
+// live the next time the app starts.
+
+const KEPT = "ve.unsaved.";
+const unsaved = () => session.screen === "editor" && !untouched() && store.get().revision !== savedRevision;
+
+/** Keep the open project's unsaved work; false when it does not fit (the
+ * browser allows about 5 MB) or storage is blocked. */
+function keep(): boolean {
+  if (!unsaved()) return true;
+  const p = store.document();
+  try {
+    localStorage.setItem(KEPT + p.id, JSON.stringify(p));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Save what the last visit kept. Its save never finished, or it would have
+ * taken the copy away, so the copy is the newer. */
+async function recoverKept() {
+  const keys = Object.keys(globalThis.localStorage ?? {}).filter((k) => k.startsWith(KEPT));
+  if (!keys.length) return;
+  const cards = await platform.listProjects();
+  for (const key of keys) {
+    try {
+      const p = normalizeProject(JSON.parse(localStorage.getItem(key)!));
+      await platform.saveProject(p, { ...cards.find((c) => c.id === p.id), ...projectSummary(p) });
+      localStorage.removeItem(key);
+    } catch (e) {
+      console.warn("Unsaved work from the last visit could not be saved:", e);
+    }
+  }
+}
+const recovered = recoverKept().catch((e) => console.warn("Unsaved work could not be read:", e));
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "hidden" || !unsaved()) return;
+    keep();
+    void saveNow();
+  });
+  window.addEventListener("pagehide", keep);
+  // Too big to keep: the browser asks before it leaves.
+  window.addEventListener("beforeunload", (e) => {
+    if (!keep()) e.preventDefault();
+  });
+}
+let warned = false;
+platform.onClose?.(async () => {
+  if (!unsaved()) return true;
+  const kept = keep();
+  const saved = await Promise.race([saveNow(), new Promise<boolean>((done) => setTimeout(done, 4000, false))]);
+  if (saved || kept || warned) return true;
+  warned = true;
+  toast("Your last changes couldn't be saved. Close again to leave without them.", "error", 12000);
+  return false;
+});
+
 /** Leaving the open project: an untouched new one goes, with any save an
  * edit since undone made of it. */
 function leave() {
@@ -151,7 +221,7 @@ function enter(p: Project) {
   leave();
   clearTimeout(timer);
   store.load(p);
-  lastRevision = store.get().revision;
+  lastRevision = savedRevision = store.get().revision;
   p.assets.forEach(prepare);
   set({ screen: "editor", saveState: "" });
 }
@@ -187,6 +257,7 @@ export function openProject(id: string) {
       // and then it is already open.
       if (!await saveNow()) return false;
       if (session.screen === "editor" && store.document().id === id) return true;
+      await recovered;
       const p = normalizeProject(await platform.loadProject(id));
       enter(p);
       return true;
@@ -231,6 +302,7 @@ export async function renameProject(s: ProjectSummary, name: string): Promise<vo
 /** Saved projects Home lists, the trash and what has expired; Home deletes
  * the expired ones for good as it lists them. */
 export async function listSaved(): Promise<{ live: ProjectSummary[]; trash: ProjectSummary[] }> {
+  await recovered;
   const { live, trash, expired } = splitTrash(await platform.listProjects(), Date.now());
   for (const s of expired) void platform.deleteProject(s.id).catch(() => undefined);
   return { live, trash };

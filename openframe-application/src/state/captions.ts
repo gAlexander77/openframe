@@ -3,12 +3,13 @@
 // person, the auto-captioner and an agent with its own transcript all
 // produce the same clips.
 
-import { transcribeTimeline, type TranscribeProgress } from "../engine/transcribe";
+import { useSyncExternalStore } from "react";
+import { ASR_MODELS, transcribeTimeline, type TranscribeProgress } from "../engine/transcribe";
 import { captionReading, currentCaptions, type Caption, DEFAULT_LINES, growToRead, parseSubtitles, toSrt, toVtt, readableCaptions, wordsToCaptions } from "../lib/captions";
 import { checkProject } from "../lib/designCheck";
 import { runCommand } from "../lib/commands";
 import { trackRole, assetsOf } from "../lib/audioRoles";
-import { timelineWords } from "../lib/transcript";
+import { movedWords, timelineWords } from "../lib/transcript";
 import * as ops from "../lib/project/ops";
 import { framesToSeconds } from "../lib/time";
 import { hearClip, speechClips } from "./transcript";
@@ -23,6 +24,21 @@ export { captionClips, currentCaptions } from "../lib/captions";
 
 let running: AbortController | null = null;
 
+/** The Captions tab's choices, and its job while one runs: here rather than
+ * in the tab, which is gone while another one shows. */
+interface CaptionsUi { language: string; model: string; replace: boolean; oneWord: boolean; busy: TranscribeProgress | null }
+let ui: CaptionsUi = { language: "english", model: ASR_MODELS[1].id, replace: true, oneWord: false, busy: null };
+const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+export function setCaptionsUi(patch: Partial<CaptionsUi>) {
+  ui = { ...ui, ...patch };
+  listeners.forEach((l) => l());
+}
+export const useCaptionsUi = () => useSyncExternalStore(subscribe, () => ui);
+
 export function cancelCaptions() {
   running?.abort();
 }
@@ -33,18 +49,19 @@ const STAGE: Record<TranscribeProgress["stage"], string> = {
   transcribing: "Recognizing speech",
 };
 
-export async function generateCaptions(opts: { model: string; language: string | null; replace: boolean; oneWord?: boolean }, onProgress?: (s: TranscribeProgress) => void) {
+export async function generateCaptions(opts: { model: string; language: string | null; replace: boolean; oneWord?: boolean }) {
   if (running) return;
   running = new AbortController();
+  setCaptionsUi({ busy: { stage: "mixing", progress: 0 } });
   const signal = AbortSignal.any([running.signal, projectWork.capture()]);
   const id = toast("Preparing audio…", "progress", undefined, { label: "Cancel", run: cancelCaptions });
   try {
-    const project = store.get().project;
+    const { project, nest } = store.get();
     const heard = await transcribeTimeline(
       project,
       opts,
       (s) => {
-        onProgress?.(s);
+        setCaptionsUi({ busy: s });
         updateToast(id, { text: `${STAGE[s.stage]}…`, progress: s.progress });
       },
       signal,
@@ -52,11 +69,17 @@ export async function generateCaptions(opts: { model: string; language: string |
     signal.throwIfAborted();
     // A voice line read from a script (add_voiceover, text to speech) says
     // its script: Whisper only times it (ADR-092).
-    const words = withScripts(project, heard);
+    const said = withScripts(project, heard);
+    const now = store.get();
+    if (now.nest.map((e) => e.id).join() !== nest.map((e) => e.id).join())
+      return void toast("Captions weren't added: another timeline was opened while they were made. Generate them again on the one you want captioned.", "error", 12000, { label: "Generate here", run: () => void generateCaptions(opts) });
+    // Editing goes on while the speech is recognized: each word goes where
+    // it is said now.
+    const words = movedWords(project, now.project, said);
     // One word at a time (CapCut's short-form style): no line can hold two.
-    const caps = opts.oneWord ? wordsToCaptions(words, { ...DEFAULT_LINES, maxChars: 1, minDuration: 0.25 }) : readableCaptions(words, DEFAULT_LINES, framesToSeconds(ops.projectDuration(project), project.fps));
+    const caps = opts.oneWord ? wordsToCaptions(words, { ...DEFAULT_LINES, maxChars: 1, minDuration: 0.25 }) : readableCaptions(words, DEFAULT_LINES, framesToSeconds(ops.projectDuration(now.project), now.project.fps));
     if (!caps.length) {
-      toast("No speech found in the timeline's audio", "info");
+      toast(said.length ? "The speech that was heard is no longer on the timeline" : "No speech found in the timeline's audio", "info");
       return;
     }
     store.edit("Auto captions", (p) => runCommand(p, "add_captions", { captions: caps, replace: opts.replace }));
@@ -66,6 +89,7 @@ export async function generateCaptions(opts: { model: string; language: string |
   } finally {
     dismiss(id);
     running = null;
+    setCaptionsUi({ busy: null });
   }
 }
 

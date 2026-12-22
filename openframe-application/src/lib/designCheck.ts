@@ -21,10 +21,11 @@ import { paramAt } from "./keyframes";
 import { textPad } from "./render/size";
 import { lookReach } from "./textLook";
 import { frameAt, framesToSeconds, secondsToFrames } from "./time";
-import { findCompound, getAsset, mainTrack, projectDuration, sourceTimeAt } from "./project/ops";
+import { clipEnd, findCompound, getAsset, mainTrack, projectDuration, sourceTimeAt } from "./project/ops";
 import { gridStructure, sourceToTimeline } from "./analysis/musicMap";
 import { CLICK_DB, DIP_DB, TAIL_DB, type EdgeReport } from "./analysis/edges";
 import { continues, wholeSoundEffect } from "./audio";
+import { mediaUsage } from "./mediaLibrary";
 import { crossfadeJoin } from "./crossfadeJoin";
 import { calloutsOffFrame, textOverCallouts } from "./versionCallouts";
 import type { Clip, CompoundClip, Id, Project, TextClip, Track, VisualClip } from "./project/types";
@@ -81,6 +82,8 @@ export interface Measured {
   /** Font families the titles name that this computer cannot draw: they
    * show in the fallback face (ADR-150). */
   fontsMissing?: string[];
+  /** Media whose files cannot be read (ADR-155). */
+  mediaMissing?: Id[];
 }
 
 /** A turned title's letters in its own frame: its middle on the canvas, its
@@ -771,6 +774,16 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
       break;
     }
 
+  // Files that are not where the project keeps them: their clips show and
+  // sound nothing, and an export stops at them (ADR-155).
+  if (measured.mediaMissing?.length) {
+    const uses = mediaUsage(p.tracks, p.compounds);
+    for (const id of measured.mediaMissing) {
+      const on = uses.get(id);
+      if (on) add({ rule: "media_missing", level: "error", clip_id: on[0].clipId, clip_ids: on.map((u) => u.clipId), at: sec(on[0].start), message: `${getAsset(p, id)?.name ?? id} can't be read: its file was moved, renamed or deleted, or its drive or address is not there`, fix: "put the file back, or import_media the file from where it is now and relink_media to it" });
+    }
+  }
+
   // Black: the main track should start at 0 and run without holes.
   const main = mainTrack(p).clips.slice().sort((a, b) => a.start - b.start);
   let end = 0;
@@ -791,6 +804,15 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   const cutsWhere = across ? "the picture (across tracks)" : shotTrack.main ? "the main track" : `track ${shotTrack.name}`;
 
   const total = projectDuration(p);
+  // Black after the last picture, while the music runs on. Any layer
+  // counts, a title on its own as well; captions do not.
+  // ponytail: a layer that is transparent or off the frame counts as seen;
+  // measure the last frame if that hides a black ending.
+  const seenEnd = Math.max(0, ...all.map(({ c, t }) => (t.hidden || c.disabled || c.type === "audio" || c.type === "adjustment" || (c.type === "text" && c.caption) ? 0 : clipEnd(c))));
+  if (seenEnd && framesToSeconds(total - seenEnd, p.fps) >= 0.25) {
+    const last = all.find(({ c }) => clipEnd(c) === total)!.c;
+    add({ rule: "black_at_end", level: "warning", clip_id: last.id, at: sec(seenEnd), message: `${sec(total - seenEnd)} s of black at the end: the last picture ends at ${sec(seenEnd)} s and the video runs on to ${sec(total)} s`, fix: `trim_clip the end of ${last.id} to ${sec(seenEnd)} s (music: set_fades fade_out 1.5), or hold the last shot longer` });
+  }
   const sound = all.filter(({ c, t }) => (c.type === "audio" || (c.type === "video" && !c.muted)) && !t.muted);
   if (!sound.length) add({ rule: "no_sound", level: kind === "any" ? "tip" : "warning", message: "The video has no sound", fix: "music (import_media, add_media_clip on an audio track), add_voiceover, add_sound_effect" });
   for (const { clipId } of tailTargets(p)) {

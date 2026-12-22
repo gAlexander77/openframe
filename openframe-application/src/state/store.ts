@@ -199,6 +199,9 @@ let future: HistoryEntry[] = [];
 let gestureBase: Project | null = null;
 /** The document at the start of the gesture, for its undo entry. */
 let gestureDoc: Project | null = null;
+/** An undo let go of the drag still under the pointer: its steps do nothing
+ * until it ends or another begins. */
+let gestureOff = false;
 /** An open run (beginRun): its edits undo as one step, this entry, which
  * holds the document from before the first (null until that edit). */
 let run: { entry: HistoryEntry | null } | null = null;
@@ -258,11 +261,18 @@ function liveSelection(p: Project, sel: Id[]): Id[] {
   return kept.length === sel.length ? sel : kept;
 }
 
-function setProject(project: Project, extra: Partial<EditorState> = {}) {
+function setProject(project: Project, extra: Partial<EditorState> = {}, from = state.project) {
   // Every edit, drag and step: a song's markers stay on its beats.
   project = followClips(project);
+  // An edit that shortens the timeline takes the playhead to its new end,
+  // where seek stops too; a playhead already past the old one (the menu on
+  // empty time puts it there) stays. A drag waits for its last step, so
+  // trimming back out finds the playhead where it was.
+  const end = projectDuration(project);
+  const cut = !gestureBase && state.playhead > end && state.playhead <= projectDuration(from);
   set({
     project,
+    ...(cut ? { playhead: end } : {}),
     selection: liveSelection(project, extra.selection ?? state.selection),
     selectedEdits: state.selectedEdits.filter((e) => !!findClip(project, e.clipId)),
     revision: state.revision + 1,
@@ -318,6 +328,7 @@ export const store = {
    * project, so nothing accumulates rounding, and the whole drag is one undo
    * step when it ends. */
   beginGesture() {
+    gestureOff = false;
     gestureBase = state.project;
     gestureDoc = documentOf(state);
   },
@@ -326,21 +337,25 @@ export const store = {
    * one edit of its own when `label` names it, and nothing otherwise. */
   previewGesture(fn: (p: Project) => Project, label?: string) {
     if (gestureBase) setProject(followAnchors(gestureBase, fn(gestureBase)));
-    else if (label) store.edit(label, fn);
+    else if (label && !gestureOff) store.edit(label, fn);
   },
   endGesture(label: string) {
     const base = gestureBase;
     const doc = gestureDoc;
     gestureBase = gestureDoc = null;
+    gestureOff = false;
     if (!base || !doc || base === state.project) return;
     record(doc, label);
-    setProject({ ...state.project, updatedAt: Date.now() });
+    setProject({ ...state.project, updatedAt: Date.now() }, {}, base);
   },
   cancelGesture() {
     if (gestureBase) setProject(gestureBase);
     gestureBase = gestureDoc = null;
+    gestureOff = false;
     set({ trimPreview: null });
   },
+  /** Is a drag open? No longer, once an undo let go of it. */
+  gesturing: () => !!gestureBase,
 
   /** A run of whole edits that undoes as one step (ADR-072): a native color
    * picker sends a value per pointer move, each an ordinary edit through its
@@ -357,6 +372,7 @@ export const store = {
   history: () => ({ undo: past.map((e) => e.label).reverse(), redo: future.map((e) => e.label).reverse() }),
 
   undo() {
+    if (dropGesture()) return;
     run = null;
     const entry = past.pop();
     if (!entry) return;
@@ -364,6 +380,7 @@ export const store = {
     restore(entry.project);
   },
   redo() {
+    if (dropGesture()) return;
     run = null;
     const entry = future.pop();
     if (!entry) return;
@@ -469,6 +486,16 @@ export const rootOutPoint = (s: EditorState) => (s.nest.length ? s.nest[0].outPo
 /** Editor state that belongs to one timeline: moving between levels drops it. */
 const away: Partial<EditorState> = { selectedEdits: [], keySel: null, textEdit: null, trimPreview: null, markerEdit: null, hoverFrame: null, inPoint: null, outPoint: null };
 
+/** Undo or redo with a drag open lets go of the drag. When it had changed
+ * something, taking that back is all the key does (true). */
+function dropGesture(): boolean {
+  if (!gestureBase) return false;
+  const moved = gestureBase !== state.project;
+  store.cancelGesture();
+  gestureOff = true;
+  return moved;
+}
+
 /** Put a document from history back, staying as deep in compound clips as
  * it still allows (an undone Create compound clip takes you out). */
 function restore(doc: Project) {
@@ -476,7 +503,7 @@ function restore(doc: Project) {
   const { project, nest } = reopen(doc);
   if (nest.length === depth) return setProject(project, { nest });
   const back = state.nest[nest.length];
-  setProject(project, { ...away, nest, playhead: back.playhead, inPoint: back.inPoint, outPoint: back.outPoint });
+  setProject(project, { ...away, nest, playhead: Math.min(back.playhead, projectDuration(project)), inPoint: back.inPoint, outPoint: back.outPoint });
 }
 
 export function useEditor<T>(selector: (s: EditorState) => T): T {

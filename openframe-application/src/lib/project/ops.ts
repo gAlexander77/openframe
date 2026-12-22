@@ -357,6 +357,8 @@ export function addClip(p: Project, trackId: Id, clip: Clip, mode: PlaceMode = "
  * track left (Premiere's ripple delete, CapCut's main-track behavior). */
 export function deleteClips(p: Project, ids: Id[], ripple = false): Project {
   const gone = new Set(ids);
+  // Nothing it may take (all of them on locked tracks): no change, no undo step.
+  if (!p.tracks.some((t) => !t.locked && t.clips.some((c) => gone.has(c.id)))) return p;
   return {
     ...p,
     tracks: p.tracks.map((t) => {
@@ -1024,6 +1026,16 @@ function readsOf(c: Clip, fps: Rational): { key: string; at: number; rate: numbe
   return { key: c.type === "compound" ? `k:${c.compoundId}` : `a:${c.assetId}`, at: c.in, rate: (c.speed * fps.den) / fps.num, dir: c.reverse ? -1 : 1 };
 }
 
+/** Frames an edit took off a shot's head, by what its first frame reads now
+ * (negative: given back). Null when that cannot be told.
+ * ponytail: a shot with a speed curve or a freeze answers null, so a trim
+ * of its head carries nothing; compare the curve's points when it matters. */
+function headCut(o: Clip, n: Clip, fps: Rational): number | null {
+  const a = readsOf(o, fps), b = readsOf(n, fps);
+  if (!a || !b || a.key !== b.key || a.rate !== b.rate || a.dir !== b.dir) return null;
+  return Math.round((a.dir * (b.at - a.at)) / a.rate);
+}
+
 /** The pieces cut off old main-track shots that are still there, shorter
  * (a split's second half, moved by a freeze frame or an insert after it):
  * where each played before the edit and how far it moved. A new clip two
@@ -1077,9 +1089,13 @@ function pieceMoves(oldMain: Track, newMain: Track, fps: Rational): { start: num
  * that clip itself or the new spot is occupied. A clip sits on the main
  * clip under more than half of it: a title or a sound effect on one shot
  * follows that shot, a music bed or a logo spanning several shots belongs
- * to none of them and stays put (ADR-035). Only a shot that moved whole
- * carries its clips: one whose head was trimmed changed its start but not
- * where its pictures play (ADR-102). A piece cut off a shot counts as a
+ * to none of them and stays put (ADR-035). What counts is how far its
+ * pictures moved: a head trimmed where it stands (no magnet) moves nothing
+ * (ADR-102), and one the magnet or a ripple closed brings the rest of the
+ * shot earlier by the frames trimmed, and what sits on the rest with it.
+ * Over the part that went, the shot's own words and sound (its captions, its
+ * extracted sound) lose the same frames, and anything else keeps its length
+ * and its place from the shot's start (ADR-155). A piece cut off a shot counts as a
  * shot of its own there: the second half of a shot split by a freeze
  * frame carries its title past the freeze (ADR-110). A clip over several
  * shots follows them when everything under it (the shots, and the gaps between shots
@@ -1108,18 +1124,24 @@ export function settle(before: Project, after: Project, o: SettleOptions): Proje
   if (!o.linkage) return p;
   const oldMain = mainTrack(before);
   const newMain = mainTrack(p);
-  const moves: { start: number; duration: number; delta: number }[] = [];
+  /** `head`: frames trimmed off the shot's head, and where it starts now. */
+  const moves: { start: number; duration: number; delta: number; head?: { cut: number; now: number; shot: Clip } }[] = [];
   // Every stretch of the old main track, shots and gaps, with how far it
-  // moved: 0 when it stayed, null when it changed (trimmed, deleted, or a
+  // moved: 0 when it stayed, null when it went (trimmed off, deleted, or a
   // gap whose two shots moved apart). After the last shot, nothing.
   const stretches: { start: number; end: number; delta: number | null }[] = [];
   let edge = 0, prevDelta: number | null = 0;
   for (const c of oldMain.clips) {
     const now = newMain.clips.find((x) => x.id === c.id);
-    const delta = now && now.duration === c.duration ? now.start - c.start : null;
-    if (delta) moves.push({ start: c.start, duration: c.duration, delta });
+    const cut = !now ? null : now.duration === c.duration ? 0 : headCut(c, now, before.fps);
+    const delta = now && cut !== null ? now.start - cut - c.start : null;
+    // The part of it still there, where it was.
+    const from = c.start + Math.max(0, cut ?? 0), to = now && cut !== null ? Math.min(clipEnd(c), c.start + cut + now.duration) : clipEnd(c);
+    if (delta) moves.push({ start: c.start, duration: to - c.start, delta, ...(cut! > 0 ? { head: { cut: cut!, now: now!.start, shot: c } } : {}) });
     if (c.start > edge) stretches.push({ start: edge, end: c.start, delta: prevDelta === delta ? delta : null });
-    stretches.push({ start: c.start, end: clipEnd(c), delta });
+    if (from > c.start) stretches.push({ start: c.start, end: from, delta: null });
+    stretches.push({ start: from, end: to, delta });
+    if (to < clipEnd(c)) stretches.push({ start: to, end: clipEnd(c), delta: null });
     edge = Math.max(edge, clipEnd(c));
     prevDelta = delta;
   }
@@ -1147,25 +1169,57 @@ export function settle(before: Project, after: Project, o: SettleOptions): Proje
     const shift = (findTrack(before, t.id)?.clips ?? []).filter((x) => !kept.has(x.id) && x.start < was.start).reduce((n, x) => n + x.duration, 0);
     return shift > 0 && c.start === was.start - shift;
   };
+  const mostlyOn = (c: Clip, x: { start: number; duration: number }) => 2 * overlap(c.start, c.duration, x.start, x.duration) > c.duration;
+  const ownSound = (c: Clip, shot: Clip) => c.type === "audio" && shot.type === "video" && !!c.group && c.group === shot.group && c.assetId === shot.assetId;
+  /** The voice line a caption is the words of, when they are not the shot's:
+   * a dialog track's, or any unclassified sound over a silent shot. */
+  const speaker = (caption: Clip, shot: Clip): { c: Clip; locked: boolean } | undefined => {
+    const heard = shot.type === "video" && !shot.muted && !oldMain.muted && !!getAsset(before, shot.assetId)?.hasAudio;
+    for (const t of before.tracks) {
+      const role = t.kind === "audio" && !t.muted ? trackRole(t, roleOf) : "music";
+      const c = role === "dialog" || (!role && !heard) ? t.clips.find((x) => mostlyOn(caption, x) && !ownSound(x, shot)) : undefined;
+      if (c) return { c, locked: t.locked };
+    }
+  };
+  /** Where a clip goes, and the frames that go off its own head. */
+  const wanted = (was: Clip, music: boolean): { to: number; cut: number } | null => {
+    const m = moves.find((x) => mostlyOn(was, x));
+    const words = was.type === "text" && !!was.caption;
+    if (m?.head && words) {
+      const line = speaker(was, m.head.shot), goes = line && !line.locked && wanted(line.c, false);
+      if (line) return goes ? { to: was.start + goes.to - line.c.start, cut: 0 } : null;
+    }
+    const whole = music ? null : movedAs(was.start, clipEnd(was));
+    if (whole !== null) return { to: was.start + whole, cut: 0 };
+    // A bed covering a whole cut belongs to the sequence, even when one
+    // of its shots supplies a majority of the duration. Short titles
+    // that merely straddle a cut still follow their dominant shot.
+    if (!m || oldMain.clips.filter(x => was.start <= x.start && was.start + was.duration >= x.start + x.duration).length > 1) return null;
+    if (!m.head || was.start >= m.start + m.head.cut) return { to: was.start + m.delta, cut: 0 };
+    const { cut, now, shot } = m.head, into = was.start - m.start;
+    return words || ownSound(was, shot) ? { to: now + Math.min(0, into), cut: Math.min(cut, cut - into) } : { to: now + into, cut: 0 };
+  };
   for (const t of p.tracks) {
     if (t.main || t.locked) continue;
     const music = trackRole(t, roleOf) === "music";
     const wants: { c: Clip; to: number }[] = [];
-    for (const c of t.clips) {
+    const trimmed = new Map<Id, Clip | null>();
+    for (let c of t.clips) {
       const was = old.get(c.id);
       if (!was || (was.start !== c.start && !rippled(t, was, c))) continue; // new or moved by the edit itself
-      const whole = music ? null : movedAs(was.start, clipEnd(was));
-      if (whole !== null) {
-        if (was.start + whole !== c.start) wants.push({ c, to: was.start + whole });
-        continue;
+      const w = wanted(was, music);
+      if (!w) continue;
+      if (w.cut) {
+        if (c.duration !== was.duration) continue; // trimmed by the edit itself
+        if (w.cut >= c.duration) {
+          trimmed.set(c.id, null);
+          continue;
+        }
+        trimmed.set(c.id, (c = moveLeftEdge(c, w.cut, before.fps)));
       }
-      // A bed covering a whole cut belongs to the sequence, even when one
-      // of its shots supplies a majority of the duration. Short titles
-      // that merely straddle a cut still follow their dominant shot.
-      if (oldMain.clips.filter(x => was.start <= x.start && was.start + was.duration >= x.start + x.duration).length > 1) continue;
-      const m = moves.find((x) => 2 * overlap(was.start, was.duration, x.start, x.duration) > was.duration);
-      if (m && was.start + m.delta !== c.start) wants.push({ c, to: was.start + m.delta });
+      if (w.to !== c.start) wants.push({ c, to: w.to });
     }
+    if (trimmed.size) p = withTrack(p, t.id, (tr) => ({ ...tr, clips: tr.clips.flatMap((x) => trimmed.get(x.id) ?? (trimmed.has(x.id) ? [] : [x])) }));
     // Clips moving left go from the left, clips moving right from the
     // right: a run of captions on one track each moving later would
     // otherwise find the next one's old spot taken, and only the last

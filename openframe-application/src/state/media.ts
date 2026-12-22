@@ -36,25 +36,41 @@ export type ImportOutcome = { file: ImportedFile; asset: Asset; audioRole?: Audi
 
 /** Probe and add files as assets. Returns the ones that worked; each
  * failure gets a toast that names the file and the reason. */
-export async function importFiles(files: ImportedFile[], signal = projectWork.capture()): Promise<Asset[]> {
-  return (await importEach(files, signal)).flatMap((o) => ("asset" in o ? [o.asset] : []));
+export async function importFiles(files: ImportedFile[], signal = projectWork.capture(), at?: number | "playhead"): Promise<Asset[]> {
+  return (await importEach(files, signal, at)).flatMap((o) => ("asset" in o ? [o.asset] : []));
 }
 
 /**
  * Import files and say what became of each, in the order given: the
  * assets are added as one undo step, a .cube becomes a project LUT, and a
  * file that fails says why (also in a toast). Empty when the project
- * closed meanwhile.
+ * closed meanwhile. `at` (a drop on the timeline) also places them, end to
+ * end from that frame, in the same step; "playhead" leaves the playhead
+ * after the last, as addToTimeline does.
  */
-export async function importEach(files: ImportedFile[], signal = projectWork.capture()): Promise<ImportOutcome[]> {
+export async function importEach(files: ImportedFile[], signal = projectWork.capture(), at?: number | "playhead"): Promise<ImportOutcome[]> {
   const out = await probeEach(files, signal);
   if (signal.aborted) return [];
   const added = out.flatMap((o) => ("asset" in o ? [o.asset] : []));
   if (added.length) {
-    store.edit(added.length === 1 ? `Import ${added[0].name}` : `Import ${added.length} files`, (p) => ({
-      ...p,
-      assets: [...p.assets, ...added],
-    }));
+    let frame = at === "playhead" ? store.get().playhead : at;
+    const placed: Id[] = [];
+    (frame === undefined ? store.edit : edit)(added.length === 1 ? `Import ${added[0].name}` : `Import ${added.length} files`, (p) => {
+      p = { ...p, assets: [...p.assets, ...added] };
+      if (frame === undefined) return p;
+      for (const a of added) {
+        const r = placeAsset(p, a, frame, undefined, store.get().magnet);
+        p = r.project;
+        placed.push(r.clipId);
+        const c = ops.findClip(p, r.clipId)?.clip;
+        if (c) frame = ops.clipEnd(c);
+      }
+      return p;
+    });
+    if (placed.length) {
+      store.select(placed);
+      if (at === "playhead") store.seek(frame!);
+    }
     added.forEach(prepare);
     const heavy = added.filter(heavyMedia);
     if (heavy.length) toast("This media may play slowly. Create proxies?", "info", 10000, { label: "Create proxies", run: () => {
@@ -75,11 +91,15 @@ export async function importEach(files: ImportedFile[], signal = projectWork.cap
     : out.map((o): ImportOutcome => {
         if ("fontFile" in o) {
           const f = fonts[faces.indexOf(o.file)];
-          return "family" in f ? { file: o.file, font: f.family } : { file: o.file, error: f.error };
+          if ("family" in f) return { file: o.file, font: f.family };
+          void platform.discard?.(o.file.src).catch(() => undefined);
+          return { file: o.file, error: f.error };
         }
         if (!("lutFile" in o)) return o;
         const lut = luts.find((l) => l.src === o.file.src);
-        return lut ? { file: o.file, lut } : { file: o.file, error: "not a LUT this app can read (a 1D or 3D .cube)" };
+        if (lut) return { file: o.file, lut };
+        void platform.discard?.(o.file.src).catch(() => undefined);
+        return { file: o.file, error: "not a LUT this app can read (a 1D or 3D .cube)" };
       });
 }
 
@@ -105,9 +125,11 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal): Promise<Pr
     if (signal.aborted) return [];
     const given = { ...file, name: mediaName(file) };
     // Answers name the file as it was given, whatever copy is made of it.
+    let f = given;
     const fail = (error: string) => {
       toast(`${given.name}: ${error}`, "error");
       out.push({ file: given, error });
+      void platform.discard?.(f.src).catch(() => undefined);
     };
     if (isLutName(sourceName(given.src))) {
       out.push({ file: given, lutFile: true });
@@ -135,7 +157,6 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal): Promise<Pr
       }
       // The web keeps a copy of a file imported by its address, under a
       // name that says the format.
-      let f = given;
       if (platform.adoptUrl && /^https?:/i.test(f.src)) f = { ...(await copyFromUrl(f, format, signal)), name: given.name };
       if (signal.aborted) return [];
       const canProxy = !!platform.makeProxy && !isImageName(format);

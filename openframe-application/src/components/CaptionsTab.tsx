@@ -6,7 +6,7 @@ import { CAPTION_LOOKS, lookStyle } from "../lib/captionLooks";
 import type { TextStyle } from "../lib/project/types";
 import { fontWeight } from "../lib/textLook";
 import { runCommand } from "../lib/commands";
-import { cancelCaptions, captionClips, exportCaptions, generateCaptions, importCaptions } from "../state/captions";
+import { cancelCaptions, captionClips, exportCaptions, generateCaptions, importCaptions, setCaptionsUi, useCaptionsUi } from "../state/captions";
 import { store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { Toggle } from "./inspector/controls";
@@ -81,22 +81,14 @@ function CaptionLooks() {
 export function CaptionsTab() {
   const count = useEditor((s) => captionClips(s.project).length);
   const empty = useEditor((s) => s.project.tracks.every((t) => t.clips.length === 0));
-  const [language, setLanguage] = useState("english");
-  const [model, setModel] = useState(ASR_MODELS[1].id);
-  const [replace, setReplace] = useState(true);
-  const [oneWord, setOneWord] = useState(false);
-  const [busy, setBusy] = useState<TranscribeProgress | null>(null);
+  const { language, model, replace, oneWord, busy } = useCaptionsUi();
   const file = useRef<HTMLInputElement>(null);
 
   const english = language === "english";
   const models = ASR_MODELS.filter((m) => (english ? true : !m.englishOnly));
   const chosen = models.find((m) => m.id === model) ?? models[0];
 
-  const run = async () => {
-    setBusy({ stage: "mixing", progress: 0 });
-    await generateCaptions({ model: chosen.id, language: chosen.englishOnly ? null : language || null, replace, oneWord }, setBusy);
-    setBusy(null);
-  };
+  const run = () => generateCaptions({ model: chosen.id, language: chosen.englishOnly ? null : language || null, replace, oneWord });
 
   return (
     <div className="lib-content captions-tab">
@@ -108,7 +100,7 @@ export function CaptionsTab() {
         <p className="lib-hint">Recognizes speech in your timeline and adds editable captions. Runs on this computer — no upload, no limit.</p>
         <label className="cap-field">
           <span>Spoken language</span>
-          <select className="field" value={language} onChange={(e) => setLanguage(e.target.value)} disabled={!!busy}>
+          <select className="field" value={language} onChange={(e) => setCaptionsUi({ language: e.target.value })} disabled={!!busy}>
             {LANGUAGES.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
@@ -118,7 +110,7 @@ export function CaptionsTab() {
         </label>
         <label className="cap-field">
           <span>Accuracy</span>
-          <select className="field" value={chosen.id} onChange={(e) => setModel(e.target.value)} disabled={!!busy}>
+          <select className="field" value={chosen.id} onChange={(e) => setCaptionsUi({ model: e.target.value })} disabled={!!busy}>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label} · {m.size}
@@ -128,12 +120,12 @@ export function CaptionsTab() {
         </label>
         <label className="cap-field row">
           <span>One word at a time</span>
-          <Toggle label="One word at a time" on={oneWord} onChange={setOneWord} />
+          <Toggle label="One word at a time" on={oneWord} onChange={(v) => setCaptionsUi({ oneWord: v })} />
         </label>
         {count > 0 && (
           <label className="cap-field row">
             <span>Replace the {count} existing captions</span>
-            <Toggle label="Replace existing captions" on={replace} onChange={setReplace} />
+            <Toggle label="Replace existing captions" on={replace} onChange={(v) => setCaptionsUi({ replace: v })} />
           </label>
         )}
         {busy ? (

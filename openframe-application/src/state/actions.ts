@@ -10,7 +10,8 @@ import { nearestMainCut } from "../lib/defaultTransitions";
 import { clampZoom } from "../lib/timeline";
 import { GESTURE_CHORDS, ACTION_LABELS, buildIndex, chordOf, chordText, focusKeeps, withChanges, type ActionId, type Focused, type KeymapChanges } from "../lib/keymap";
 import { breakCompound, breakProblem, compoundProblem, createCompound, newClipIds } from "../lib/project/compound";
-import { createMarker, uid } from "../lib/project/defaults";
+import { bringSources } from "../lib/project/copy";
+import { createMarker, createTrack, uid } from "../lib/project/defaults";
 import { adjacentMarker } from "../lib/markers";
 import { runCommand } from "../lib/commands";
 import { enableToggle } from "../lib/clipEnable";
@@ -79,7 +80,9 @@ export function tipFor(id: ActionId | "viewerZoom", label = id === "viewerZoom" 
 
 // ---- clipboard (in-app; clips are not useful outside the editor) -------------
 
-let clipboard: { clips: Clip[]; trackIds: Id[]; origin: number } | null = null;
+/** The copied clips by id, in the project as it was at the copy: another
+ * project may be open at the paste. */
+let clipboard: { from: Project; ids: Id[] } | null = null;
 
 export const canPaste = () => hasCopiedKeys() || !!clipboard;
 
@@ -195,14 +198,9 @@ provide({
     });
   },
   delete: () => {
-    if (deleteSelectedKeys()) return;
-    const sel = store.get().selection;
-    if (sel.length) edit("Delete", (p) => ops.pruneEmptyTracks(ops.deleteClips(p, sel)));
+    if (!deleteSelectedKeys()) deleteSelected("Delete");
   },
-  rippleDelete: () => {
-    const sel = store.get().selection;
-    if (sel.length) edit("Ripple delete", (p) => ops.pruneEmptyTracks(ops.deleteClips(p, sel, true)));
-  },
+  rippleDelete: () => deleteSelected("Ripple delete", true),
   selectAll: () => store.select(store.get().project.tracks.flatMap((t) => t.clips.map((c) => c.id))),
   // Escape lets go of selected keyframes first, then of clips.
   deselect: () => (store.get().colorMatchPicking ? store.set({ colorMatchPicking: false }) : store.get().keySel ? store.set({ keySel: null }) : store.select([])),
@@ -210,16 +208,19 @@ provide({
     if (!copySelectedKeys()) copyClips();
   },
   cut: () => {
-    run("copy");
-    const sel = store.get().selection;
-    if (sel.length) edit("Cut", (p) => ops.pruneEmptyTracks(ops.deleteClips(p, sel)));
+    // Selected keyframes are what Copy takes, so they are what goes.
+    if (copySelectedKeys()) return void deleteSelectedKeys("Cut");
+    copyClips();
+    deleteSelected("Cut");
   },
   paste: () => {
     if (!pasteKeysAtPlayhead()) pasteAt(store.get().playhead);
   },
   duplicate: () => {
+    const items = selectedClips(store.get().project);
+    if (!items.length) return;
     copyClips();
-    if (clipboard) pasteAt(Math.max(...clipboard.clips.map((c) => c.start + c.duration)), "Duplicate");
+    pasteAt(Math.max(...items.map(({ c }) => ops.clipEnd(c))), "Duplicate");
   },
   freeze: () => {
     const s = store.get();
@@ -227,7 +228,8 @@ provide({
     if (hit) edit("Freeze frame", (p) => ops.freezeFrame(p, hit.c.id, s.playhead, Math.round((3 * p.fps.num) / p.fps.den)));
   },
   detachAudio: () => {
-    for (const id of store.get().selection) edit("Extract audio", (p) => ops.detachAudio(p, id));
+    const sel = store.get().selection;
+    edit("Extract audio", (p) => sel.reduce((q, id) => ops.detachAudio(q, id), p));
   },
   // CapCut's Alt+G: the selection becomes one clip playing a nested
   // timeline (ADR-037).
@@ -364,29 +366,49 @@ provide({
   zoomOut: () => store.set({ zoom: clampZoom(store.get().zoom / 1.25) }),
 });
 
+/** Delete the selected clips (Delete, Ripple delete, Cut). Those on a
+ * locked track stay, and the toast says why. */
+function deleteSelected(label: string, ripple = false) {
+  const { project, selection } = store.get();
+  const locked = selectedClips(project).find(({ t }) => t.locked);
+  if (locked) toast(`${locked.t.name} is locked, so its clips stay. Unlock the track to change them.`);
+  edit(label, (p) => {
+    const next = ops.deleteClips(p, selection, ripple);
+    return next === p ? p : ops.pruneEmptyTracks(next);
+  });
+}
+
 function copyClips() {
-  const items = selectedClips(store.get().project);
+  const from = store.get().project;
+  const items = selectedClips(from);
   if (!items.length) return;
-  clipboard = {
-    clips: items.map((i) => i.c),
-    trackIds: items.map((i) => i.t.id),
-    origin: Math.min(...items.map((i) => i.c.start)),
-  };
+  clipboard = { from, ids: items.map((i) => i.c.id) };
   forgetCopiedKeys();
 }
 
 /** Paste the clipboard so its earliest clip starts at `at`, each clip on the
- * track it was copied from, spilling to new tracks rather than overwriting. */
+ * track it was copied from, spilling to new tracks rather than overwriting.
+ * In another project the clips bring their media, at its frame rate, and go
+ * on its track of the same kind and name (a new one when it has none). */
 function pasteAt(at: number, label = "Paste") {
   if (!clipboard) return;
-  const { trackIds, origin } = clipboard;
-  const clips = regroupCopies(clipboard.clips);
+  const { from, ids } = clipboard;
   const pasted: Id[] = [];
   edit(label, (p) => {
+    const src = ops.setFps(from, p.fps);
+    const items = ids.map((id) => ops.findClip(src, id)!);
+    const clips = regroupCopies(items.map((i) => i.clip));
+    const origin = Math.min(...clips.map((c) => c.start));
+    p = bringSources(p, src, clips);
     clips.forEach((c, i) => {
+      const was = items[i].track;
       const copy = { ...c, id: uid("c"), start: at + c.start - origin } as Clip;
       pasted.push(copy.id);
-      const track = ops.findTrack(p, trackIds[i]) ?? p.tracks[0];
+      let track = ops.findTrack(p, was.id) ?? (was.main ? ops.mainTrack(p) : p.tracks.find((t) => !t.main && !t.locked && t.kind === was.kind && t.name === was.name));
+      if (!track) {
+        track = { ...createTrack(was.kind, was.name), ...(was.role ? { role: was.role } : {}) };
+        p = ops.addTrack(p, track);
+      }
       p = ops.placeClip(p, track.id, copy, { collision: "newTrack", magnet: store.get().magnet });
     });
     return p;
@@ -426,6 +448,9 @@ if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => void ((lastInput = "pointer"), (keyboardFocus = null)), true);
   window.addEventListener("focusin", (e) => void (keyboardFocus = lastInput === "key" ? e.target : null), true);
 }
+
+/** Did the event being handled come from the keyboard? */
+export const byKeyboard = () => lastInput === "key";
 
 /** The focused element as the shortcuts see it (lib/keymap.ts Focused). */
 function focused(el: HTMLElement | null): Focused {

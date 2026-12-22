@@ -185,9 +185,16 @@ memoryOwners.register("active_media_inputs", () => ({ bytes: [...liveInputs].fil
 
 /** The open media for an asset, preferring its proxy when it has one. */
 export const mediaFor = async (asset: Asset): Promise<MediaFile> => {
-  await checkPlaybackProxy(asset);
-  const src = proxySource(asset, "analysis", false);
-  return mediaForSrc(src, src === asset.src ? originalFingerprint(asset) : undefined);
+  try {
+    await checkPlaybackProxy(asset);
+    const src = proxySource(asset, "analysis", false);
+    return await mediaForSrc(src, src === asset.src ? originalFingerprint(asset) : undefined);
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") throw e;
+    // The platform's own words name no file ("A requested file or
+    // directory could not be found"), and an export's sound stops here.
+    throw new Error(`${asset.name} can't be read (${e instanceof Error ? e.message : e}). Locate the file with Manage media, or remove its clips.`, { cause: e });
+  }
 };
 
 /** The open media at a platform location (an asset's file, or a

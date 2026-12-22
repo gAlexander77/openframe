@@ -15,10 +15,12 @@ import { FONTS } from "../lib/catalog";
 import { boxPixels, measureLook, tailLevels, unevenFade } from "../lib/contrast";
 import { checkProject, contrastTargets, joinTargets, seenTexts, tailTargets, withoutTitles, type CheckKind, type Measured } from "../lib/designCheck";
 import { getAsset } from "../lib/project/ops";
+import { mediaUsage } from "../lib/mediaLibrary";
 import type { Id, Project } from "../lib/project/types";
 import { joinEdge } from "./audition";
 import { fontDraws } from "./fonts";
 import { measureBehind } from "./behind";
+import { findMissing } from "./missing";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
 
@@ -55,6 +57,9 @@ export async function measureForCheck(p: Project, opts: { progress?: (p: Measure
   const missing: string[] = [];
   for (const font of new Set(seenTexts(p).map((t) => t.c.style.font))) if (!FONTS.includes(font) && !(await fontDraws(font))) missing.push(font);
   if (missing.length) out.fontsMissing = missing;
+  const uses = mediaUsage(p.tracks, p.compounds);
+  const lost = await findMissing(p.assets.filter((a) => uses.has(a.id)));
+  if (lost.length) out.mediaMissing = lost;
   const { targets, skipped } = contrastTargets(p);
   const frames = [...new Set(targets.flatMap((t) => [...t.samples, ...(t.fades ?? [])].map((s) => s.frame)))].sort((a, b) => a - b);
   const tails = opts.sound === false ? [] : tailTargets(p);

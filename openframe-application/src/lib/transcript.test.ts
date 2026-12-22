@@ -1,7 +1,8 @@
-import type { AudioClip } from "./project/types";
-import { createProject, clipForAsset } from "./project/defaults";
+import type { Asset, AudioClip } from "./project/types";
+import { createProject, createTrack, clipForAsset } from "./project/defaults";
+import { deleteClips, findClip, mainTrack, moveClip, setSpeed, splitClip, trimClip, updateTrack } from "./project/ops";
 import { expect, it } from "vitest";
-import { merge, missing, speechWindow, timelineWords, wordRanges, wordsIn } from "./transcript";
+import { merge, missing, movedWords, speechWindow, timelineWords, wordRanges, wordsIn } from "./transcript";
 
 const w = (text: string, start: number, end: number) => ({ text, start, end });
 const words = [w("So", 0, 0.3), w("this", 0.4, 0.6), w("part", 0.65, 0.9), w("goes", 0.95, 1.2), w("away", 1.25, 1.5), w("now", 2.5, 2.8)];
@@ -79,4 +80,27 @@ it("keeps a word before a pause, a word stamped with no length, and a hyphenated
   expect(wordsIn([w(" garage", 1.78, 2.42)], 0, 2.2).length).toBe(1);
   const h = merge(undefined, 0, 60, [w(" refers", 32, 32.4), w(" to", 32.4, 32.6), w(" long", 32.9, 32.9), w("-term", 32.9, 33.3), w(" heat", 40, 40.3), w("-trapping", 40.3, 40.9), w(" that", 41, 41.2), w("'s", 41.2, 41.3), w(" a", 41.4, 41.5), w(" 'quoted", 41.6, 42)]);
   expect(h.words.map((x) => x.text.trim())).toEqual(["refers", "to", "long-term", "heat-trapping", "that's", "a", "'quoted"]);
+});
+
+it("puts words heard before an edit where they are said after it", () => {
+  const media = (id: string, kind: "video" | "audio"): Asset => ({ id, kind, name: id, src: id, duration: 20, hasAudio: true, hasVideo: kind === "video" });
+  const p0 = createProject();
+  const clip = (a: Asset, id: string, start: number, duration: number) => ({ ...clipForAsset(a, start, p0.fps), id, duration });
+  const talk = media("talk", "video"), song = media("song", "audio");
+  // Two shots of ten and five seconds, a song under both.
+  const p = { ...p0, assets: [talk, song], tracks: [{ ...mainTrack(p0), clips: [clip(talk, "a", 0, 300), clip(talk, "b", 300, 150)] }, { ...createTrack("audio", "Music"), role: "music" as const, clips: [clip(song, "song", 0, 450)] }] };
+  const heard = [w("one", 1, 1.5), w("four", 4, 4.5), w("nine", 9, 9.5), w("twelve", 12, 12.5)];
+  const at = (now: typeof p) => movedWords(p, now, heard).map((x) => [x.text, +x.start.toFixed(2), +x.end.toFixed(2)]);
+  expect(movedWords(p, p, heard)).toBe(heard);
+  // The first 3 s trimmed off, the rest rippled.
+  expect(at(trimClip(p, "a", "start", 90, true) as typeof p)).toEqual([["four", 1, 1.5], ["nine", 6, 6.5], ["twelve", 9, 9.5]]);
+  // Split at 5 s, the second half taken to a track above, two seconds later.
+  const split = splitClip(p, "a", 150), half = mainTrack(split).clips[1].id;
+  const above = { ...split, tracks: [createTrack("video", "Above"), ...split.tracks] };
+  expect(at(moveClip(above, half, above.tracks[0].id, 210) as typeof p)).toEqual([["one", 1, 1.5], ["four", 4, 4.5], ["nine", 11, 11.5], ["twelve", 12, 12.5]]);
+  // Twice as fast, a shot deleted, a track muted.
+  expect(at(setSpeed(p, "a", 2) as typeof p).filter(([t]) => t !== "twelve")).toEqual([["one", 0.5, 0.75], ["four", 2, 2.25], ["nine", 4.5, 4.75]]);
+  expect(at(deleteClips(p, ["a"]) as typeof p)).toEqual([["twelve", 12, 12.5]]);
+  expect(at(updateTrack(p, mainTrack(p).id, { muted: true }) as typeof p)).toEqual([]);
+  expect(findClip(p, "song")).toBeTruthy();
 });

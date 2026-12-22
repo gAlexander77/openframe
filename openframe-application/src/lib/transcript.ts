@@ -3,7 +3,8 @@
 
 import type { Range } from "./analysis/silence";
 import { monotonicWords, type Word } from "./captions";
-import { sourceTimeAt } from "./project/ops";
+import { clipEnd, framesForSource, isTimed, sourceOffset, sourceRange, sourceTimeAt, type TimedClip } from "./project/ops";
+import { assetsOf, trackRole } from "./audioRoles";
 import { secondsToFrames } from "./time";
 import { frameOfSource } from "./project/cut";
 import type { AudioClip, Project, VideoClip } from "./project/types";
@@ -29,6 +30,48 @@ export function timelineWords(p: Project, c: AudioClip | VideoClip, words: Word[
     const at = framesToSeconds(frameOfSource(c, w.start, p.fps), p.fps);
     return { text: w.text.trim(), start: Math.max(from, at), end: Math.min(to, Math.max(at + frame, framesToSeconds(frameOfSource(c, w.end, p.fps), p.fps))) };
   }).filter((w) => w.text && w.end > w.start);
+}
+
+/**
+ * Words heard on the timeline of `was`, in its seconds, at the seconds they
+ * are said on the timeline of `now`: edits made while the recognizer ran
+ * moved, trimmed, split or sped up the clips it heard. Each word goes with
+ * the clip that said it (a voice before the picture's own sound, either
+ * before music), or the piece of that clip which plays its second now; one
+ * whose second was cut, muted or deleted is left out.
+ * ponytail: a sound added or copied meanwhile was not heard, so it gets no
+ * words; hear only the new clips if people meet it.
+ */
+export function movedWords(was: Project, now: Project, words: Word[]): Word[] {
+  if (was === now) return words;
+  const sounding = (p: Project) => {
+    const of = assetsOf(p);
+    return p.tracks.flatMap((t) => {
+      const role = trackRole(t, of), rank = role === "dialog" ? 0 : t.main ? 1 : role ? 3 : 2;
+      return t.muted ? [] : t.clips.flatMap((c) => (isTimed(c) && !c.muted && !c.disabled && !c.freeze ? [{ c, rank }] : []));
+    }).sort((a, b) => a.rank - b.rank).map((x) => x.c);
+  };
+  const before = sounding(was), after = sounding(now);
+  const key = (c: TimedClip) => (c.type === "compound" ? c.compoundId : c.assetId);
+  // Another clip that was there already was heard itself: only a piece made
+  // since can have taken a word over.
+  const there = new Set(was.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+  const rate = was.fps.num / was.fps.den;
+  return words.flatMap((w) => {
+    const c = before.find((x) => x.start <= w.start * rate + 0.5 && w.start * rate + 0.5 < clipEnd(x));
+    if (!c) return [];
+    const way = c.reverse ? -1 : 1;
+    const source = (t: number) => c.in + way * sourceOffset(c, t * rate - c.start, was.fps);
+    const at = source(w.start), mid = source((w.start + w.end) / 2);
+    const plays = after.filter((x) => {
+      const [lo, hi] = sourceRange(x, now.fps);
+      return (x.id === c.id || !there.has(x.id)) && key(x) === key(c) && !!x.reverse === !!c.reverse && mid >= lo && mid < hi;
+    });
+    const n = plays.find((x) => x.id === c.id) ?? plays[0];
+    if (!n) return [];
+    const second = (s: number) => framesToSeconds(Math.min(clipEnd(n), Math.max(n.start, n.start + framesForSource(n, way * (s - n.in), now.fps))), now.fps);
+    return [{ ...w, start: second(at), end: second(source(w.end)) }];
+  }).sort((a, b) => a.start - b.start);
 }
 
 /** The ranges to cut for the words `cut` picks (runs merged). Each run's

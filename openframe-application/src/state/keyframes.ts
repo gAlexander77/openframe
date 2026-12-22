@@ -37,10 +37,10 @@ export function selectKeys(clipId: Id, keys: KeyRef[]) {
   store.set({ keySel: keys.length ? { clipId, keys } : null });
 }
 
-export function deleteSelectedKeys(): boolean {
+export function deleteSelectedKeys(verb = "Delete"): boolean {
   const sel = selectedKeys();
   if (!sel) return false;
-  store.edit(sel.keys.length > 1 ? "Delete keyframes" : "Delete keyframe", (p) => withKeys(p, sel.clip.id, removeKeys(sel.clip.keyframes, sel.keys)), { keySel: null });
+  store.edit(`${verb} ${sel.keys.length > 1 ? "keyframes" : "keyframe"}`, (p) => withKeys(p, sel.clip.id, removeKeys(sel.clip.keyframes, sel.keys)), { keySel: null });
   return true;
 }
 

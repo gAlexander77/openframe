@@ -15,7 +15,7 @@ import { TitleBar } from "./components/TitleBar";
 import { Upload } from "./icons";
 import { platform } from "./platform";
 import { onHomeKeyDown, onKeyDown, provide } from "./state/actions";
-import { addToTimeline, adoptAndImport, importFiles } from "./state/media";
+import { adoptAndImport, importFiles } from "./state/media";
 import { useSession } from "./state/project";
 import { assistantShare, canDock, dockColumns, DOCK, sideMax } from "./lib/dock";
 import { DEFAULT_LAYOUT, toPixels, type Layout } from "./lib/layout";
@@ -51,7 +51,7 @@ export default function App() {
   useEffect(
     () =>
       platform.onFileDrop?.(async (files) => {
-        for (const a of await importFiles(files)) addToTimeline(a);
+        await importFiles(files, undefined, "playhead");
       }),
     [],
   );
