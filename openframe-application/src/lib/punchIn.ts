@@ -120,14 +120,16 @@ export function punchInCuts(p: Project, o: { ids?: Id[]; scale?: number; focus?:
  * Punch in on moments that matter (a key phrase, a reaction): the video
  * clip under each [from, to) of `spans` (timeline frames) on the main track
  * is split there and that piece drawn `scale` times larger about `focus`,
- * in at the word and back out after it. A piece already punched in at a
- * jump cut takes the larger framing instead of both.
+ * in at the word and back out after it, never on into another file's shot.
+ * A piece already punched in at a jump cut takes the larger framing instead
+ * of both.
  */
 export function punchMoments(p: Project, spans: { from: number; to: number }[], o: { scale?: number; focus?: Focus } = {}): { project: Project; punched: Id[] } {
   const scale = o.scale ?? MOMENT_SCALE;
   const punched: Id[] = [];
   for (const s of spans) {
-    const under = p.tracks.find((t) => t.main && !t.locked)?.clips.filter((c) => c.type === "video" && !c.freeze && c.start < s.to && clipEnd(c) > s.from) ?? [];
+    const at = p.tracks.find((t) => t.main && !t.locked)?.clips.filter((c): c is VideoClip => c.type === "video" && !c.freeze && c.start < s.to && clipEnd(c) > s.from).sort((a, b) => a.start - b.start) ?? [];
+    const other = at.findIndex((c) => c.assetId !== at[0].assetId), under = other < 0 ? at : at.slice(0, other);
     for (const { id, start, duration } of under) {
       const from = Math.max(start, s.from), to = Math.min(start + duration, s.to);
       // A sliver on either side of a cut would only flicker.

@@ -204,6 +204,13 @@ describe("the open project's canvas at another shape (withCanvas)", () => {
     expect(caption(back).style.size).toBeCloseTo(64, 0);
   });
 
+  it("keeps one put at the top, and a wrap narrower than the column, there and back", () => {
+    const p = runCommand(captioned(1920, 1080), "set_caption_look", { y: -0.3, style: { maxWidth: 0.5 } });
+    const back = caption(withCanvas(withCanvas(p, 1080, 1920), 1920, 1080));
+    expect(back.transform.y).toBeCloseTo(-0.3, 2);
+    expect(back.style.maxWidth).toBe(0.5);
+  });
+
   it("leaves them, and every other clip, alone when the shape stays", () => {
     const p = runCommand(captioned(1920, 1080), "add_text", { text: "Title", start: 0, duration: 2, y: 0.3 });
     expect(withCanvas(p, 1280, 720)).toEqual({ ...p, width: 1280, height: 720, canvasFixed: true });

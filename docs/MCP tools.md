@@ -128,7 +128,7 @@ A finished edit in one call; then fix single things with the tools below.
 
 ### make_short
 
-A recording of someone talking, or a stretch of one, made into a finished vertical short in one call, in a new project: framed on the speaker, pauses and ums cut, punch-ins, captions, hook, cutaways on spoken phrases, color, sound effects, music under the voice, levels, then checked. Read get_transcript first and pass start and end for the best 20 to 60 s, a hook, highlight_words and cues. Every part is an ordinary clip afterwards, so fix single things with the other tools; undo takes the whole pass back. Answers what was cut and added, the check's findings and six frames.
+A recording of someone talking, or a stretch of one, made into a finished vertical short in one call, in a new project: framed on the speaker, pauses and ums cut, punch-ins, captions, hook, cutaways on spoken phrases, color, sound effects, music under the voice, levels, then checked. Read get_transcript first and pass start and end for the best 20 to 60 s (or parts, passages from anywhere in it, in the order they should play), a hook, highlight_words and cues. Every part is an ordinary clip afterwards, so fix single things with the other tools; undo takes the whole pass back. Answers what was cut and added, the check's findings and six frames.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -136,6 +136,9 @@ A recording of someone talking, or a stretch of one, made into a finished vertic
 | `file` | string |  | Or a file to import: an absolute path or a URL |
 | `start` | number |  | Source seconds it starts at; default 0 (0..) |
 | `end` | number |  | Source seconds it ends at; default the recording's end, within max_length (0..) |
+| `parts` | { start, end }[] |  | Instead of start and end: passages in the order they play, the strongest line first |
+| `parts[].start` | number | yes | Source seconds (0..) |
+| `parts[].end` | number | yes | Source seconds (0..) |
 | `style` | "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "marker" \| "clean" |  | The look, default boldPunch: boldPunch (business, motivation), pill (tutorials, tech), serifAccent (stories, essays), quiet (calm, premium), stack (over a second video), marker (history), clean (any speaker) |
 | `hook` | string |  | The opening title, on for 3 s clear of the face: a promise or a question in 3 to 8 words |
 | `highlight_words` | string[] |  | The words that carry the point: colored in the captions, and punched in on where the look does. Default: numbers and strong words, picked here |
@@ -234,7 +237,7 @@ Example:
 
 ### apply_edit_style
 
-Put a named short-form look on the talking video already on the timeline, in one undo step: punch-ins on cuts and key words, cutaways and titles on spoken phrases, captions, hook, color, sound effects, music under the voice, levels, then the check. Applying another look takes the last one away first, so looks can be tried in turn. Cut the pauses first (remove_silences). make_short does all of it from a recording. Answers what was added, the check's findings and six frames.
+Put a named short-form look on the talking video already on the timeline, in one undo step: punch-ins on cuts and key words, cutaways and titles on spoken phrases, captions, hook, color, sound effects, music under the voice, levels, then the check. Bold punch also draws a thin progress bar along the bottom. Applying another look takes the last one away first, so looks can be tried in turn. Cut the pauses first (remove_silences). make_short does all of it from a recording. Answers what was added, the check's findings and six frames.
 
 The looks: boldPunch: Big capitals one to three words at a time, punch-ins on the key words, no pauses. Business, motivation, podcast clips. pill: Sentence-case captions with a colored pill moving to the word being said, cutaways and cards. Tutorials, tech, explainers. serifAccent: Quiet captions with the key word in an italic serif, a slow push on every shot, film grade. Stories, essays, interviews. quiet: One small word at a time, no zooms, soft matte picture. Calm, reflective, premium brands. stack: The speaker over a second video (gameplay, a process, a demo), huge captions on the seam, fast cuts. Needs second_asset_id. marker: Handwritten captions on paper strips, vintage color, shutter clicks on cutaways. History, true stories, commentary. clean: Readable captions, tight pauses, gentle punch-ins at the cuts, no effects. A safe default for any speaker.
 
@@ -372,7 +375,7 @@ Example:
 
 Hear the speech of a clip (clip_id), or of a recording not placed yet (asset_id, with start and end for a part of it): its sentences with source seconds and the pause after each, and every word. Choose the lines to keep, then cut_ranges from one sentence's end to the next kept one's start. words false answers the sentences alone, much shorter.
 
-Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds and model (default base.en). A last word's end can run on into the silence after it: trust starts, and a sentence's end is where its last word was said, not where the next begins.
+Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds and model (default base.en). Times are pulled onto the sound, so they are good to about 0.1 s in clean speech, less under music; check_project names a cut that goes through a word.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -1412,7 +1415,7 @@ Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, m
 | `tilt.y` | number |  | Degrees about the vertical axis: positive turns the right side away (-89..89) |
 | `tilt.perspective` | number |  | The camera's distance, pixels at 1080p (default 2000): nearer is stronger (100..100000) |
 | `tilt.at` | number |  | Timeline seconds, for keyframed values |
-| `edge` | "none" \| "mirror" \| "repeat" |  | Edge mode |
+| `edge` | "none" \| "mirror" \| "repeat" |  | What fills the frame where the picture ends: mirror its edge, repeat its last pixels, or none (the canvas shows) |
 | `motion_blur` | { on, shutter_angle } |  | Blur what moves |
 | `motion_blur.on` | boolean | yes | Motion blur on or off |
 | `motion_blur.shutter_angle` | number |  | Degrees, 1..720; default 180 (1..720) |
@@ -2535,7 +2538,7 @@ Example:
 
 ### preview_audio
 
-Hear a stretch of the mix, 30 s at most, or one stem (solo voice, music, effects or ambience). Answers the sound, its loudness and peaks, and how each join measures, with the fix for one that clicks. audio false answers the numbers alone.
+Hear a stretch of the mix, 30 s at most, or one stem (solo voice, music, effects or ambience). Answers the sound, its loudness and peaks, and how each join of two audio clips measures, with the fix for one that clicks; a video's own sound has no join readings. audio false answers the numbers alone.
 
 Hear the sound: a stretch of the mix, or one stem, rendered offline through the mixer export uses (every clip's volume, fades, ducking keys, EQ, compressor, filters, reverb and echo tails), returned as a short audio content block (at most 30 s): format mp3 (default, LAME in WebAssembly, 96 kbps stereo), m4a (AAC, audio/mp4), or wav (16-bit, 24 kHz mono). MP3 falls back to M4A, then WAV if encoding is unavailable; M4A falls back to WAV. The answer names the actual format for a model that can listen, and as text the measurements for one that cannot: integrated loudness, the loudest 3 s and 400 ms, every second's loudness, the true peak, silent stretches, where the energy sits (below 250 Hz, to 4 kHz, above, and the octave slope; speech and most mixes slope -3 to -6 dB an octave), the stereo correlation and clipped samples; with solo mix also each stem's loudness (dialog, music, effects, ambience, by each track's role, and picture: what the video tracks play, their footage's own sound and any compound clip's mix), each its own integrated loudness where it sounds, so they do not add up to the mix's. edges measures, sample by sample, every place in the stretch where an audio clip meets the next on its track (a song's splice) and any clip start or end that is not clean: dip_db (a hole of a few milliseconds at the cut, as a butt cut's click guard leaves: -10 or deeper is heard as a tick), click_db (a sample step steeper than any around it and than the incoming file's own attack there, so a kick on the downbeat a cut lands on is no click), step_db (the level after against before; a join stepping 6 dB or more that the music makes there itself, on a new bar or hit, says so in step_note, and one inside a ring-out (the sound falling 6 dB or more over the second before) that neither file makes there is flagged at 6 dB, not 12), tail_cut_db (the clip's own file rings on that much louder than what follows: a tail cut dead) and cut_in_db (a clip coming in mid-sound), each with a verdict (clean, or what is wrong) and the fix (set_crossfade, set_fades); dropouts lists anywhere the sound falls to nothing for 3-100 ms inside sound (a lost packet, a hole). solo: mix (default), voice (the dialog tracks alone), music, effects or ambience; the picture's own sound plays only in mix. loudness hears it as export_video with that loudness delivers it (the whole mix is measured first, so it takes longer). audio false answers the measurements alone. Nothing is changed.
 

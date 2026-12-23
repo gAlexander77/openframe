@@ -31,7 +31,10 @@ async (page) => {
     const call = async (name, args) => {
       const r = await ve.mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
       if (r.result.isError) throw new Error(`${name}: ${r.result.content[0].text}`);
-      return JSON.parse(r.result.content[0].text);
+      const a = JSON.parse(r.result.content[0].text);
+      // Longer than a call waits on a busy machine: its job has the answer.
+      if (a.state === "running" && a.job_id) return call("job_status", { job_id: a.job_id, wait: 45 });
+      return name === "job_status" ? a.result : a;
     };
     const platformUrl = performance.getEntriesByType("resource").map((e) => e.name).find((n) => /\/src\/platform\/index\.ts(\?|$)/.test(n));
     const { platform } = await import(platformUrl);

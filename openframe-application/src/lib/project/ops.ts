@@ -277,9 +277,12 @@ export function splitClip(p: Project, clipId: Id, at: number): Project {
   const loc = findClip(p, clipId);
   if (!loc || at <= loc.clip.start || at >= clipEnd(loc.clip)) return p;
   const [l, r] = splitParts(loc.clip, at, p.fps);
-  return withTrack(p, loc.track.id, (t) =>
+  const q = withTrack(p, loc.track.id, (t) =>
     setClips(t, [...t.clips.filter((c) => c.id !== clipId), l, r]),
   );
+  // Both halves of an edit style's clip are the style's (ADR-158).
+  const made = q.autoEdit, both = (ids: Id[]) => (ids.includes(clipId) ? [...ids, r.id] : ids);
+  return made ? { ...q, autoEdit: { ...made, clips: both(made.clips), ...(made.pushed ? { pushed: both(made.pushed) } : {}) } } : q;
 }
 
 /** Split every clip under `at` on unlocked tracks, or only `clipIds`. */
@@ -1201,8 +1204,17 @@ export function settle(before: Project, after: Project, o: SettleOptions): Proje
       if (c) return { c, locked: t.locked };
     }
   };
+  // The first clip of each group with nothing on the main track (a ranked
+  // list, a chat): the whole group goes where that one does.
+  const leads = new Map<Id, Clip>();
+  for (const c of old.values()) if (c.group && !oldMain.clips.some((x) => x.group === c.group) && c.start < (leads.get(c.group)?.start ?? Infinity)) leads.set(c.group, c);
   /** Where a clip goes, and the frames that go off its own head. */
   const wanted = (was: Clip, music: boolean): { to: number; cut: number } | null => {
+    const lead = was.group ? leads.get(was.group) : undefined;
+    if (lead && lead !== was) {
+      const goes = wanted(lead, false);
+      return goes && { to: was.start + goes.to - lead.start, cut: 0 };
+    }
     const m = moves.find((x) => mostlyOn(was, x));
     const words = was.type === "text" && !!was.caption;
     if (m?.head && words) {

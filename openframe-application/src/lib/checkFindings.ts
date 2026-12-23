@@ -72,6 +72,7 @@ const GROUP: Record<string, CheckGroup> = {
   sound_cut_off: "sound",
   click_at_join: "sound",
   sound_cut_at_join: "sound",
+  cut_in_word: "sound",
 };
 
 /** A rule this file does not know yet (one added to the check later) goes
@@ -247,6 +248,14 @@ function words(f: Finding, name: string, inCompound: boolean, caption: boolean, 
         title: `${file ?? "A media file"} can't be found`,
         detail: "It was moved, renamed or deleted, or its drive or address is not there. Its clips play nothing and an export stops at them.",
         action: "Choose Manage media in the Media tab, then Locate beside its name.",
+      };
+    }
+    case "cut_in_word": {
+      const word = num(m, /the word "(.+)": about/), lost = num(m, /about ([\d.]+) s of it/);
+      return {
+        title: word ? `A cut goes through “${word}”` : "A cut goes through a word",
+        detail: lost ? `About ${lost} s of the word is left out.` : undefined,
+        action: "Drag that edge of the clip out until the whole word is heard, or trim it further so the word is gone.",
       };
     }
     case "source_upscaled":

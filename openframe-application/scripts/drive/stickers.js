@@ -20,6 +20,13 @@ async (page) => {
   };
   const ve = (fn, arg) => page.evaluate(fn, arg);
   const wait = (ms) => page.waitForTimeout(ms);
+  // The tabs that do not fit the row are in its More menu.
+  const tab = async (name) => {
+    const inRow = page.locator(".lib-tabs").getByRole("tab", { name, exact: true });
+    if (await inRow.count()) return inRow.click();
+    await page.locator(".lib-more").click();
+    await page.locator(".menu-item", { hasText: name }).first().click();
+  };
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(base);
@@ -59,7 +66,7 @@ async (page) => {
 
   // ---- stickers ------------------------------------------------------------------------
   const plain = await centerColor();
-  await page.click('.lib-tab:has-text("Stickers")');
+  await tab("Stickers");
   await page.locator('.card-add[aria-label="Add Fire sticker"]').click({ force: true });
   await page.waitForFunction(() => window.videoEditor.project().assets.some((a) => a.sticker === "fire"));
   let all = await clips();
@@ -126,7 +133,7 @@ async (page) => {
     window.videoEditor.select([]);
     window.videoEditor.seek(200);
   });
-  await page.click('.lib-tab:has-text("Text")');
+  await tab("Text");
   const n0 = (await clips()).length;
   await page.locator('.card-add[aria-label="Add Name and title"]').click({ force: true });
   all = await clips();
@@ -173,7 +180,7 @@ async (page) => {
     return s / n;
   };
 
-  await page.click('.lib-tab:has-text("Filters")');
+  await tab("Filters");
   await page.locator(".card", { hasText: "Mono" }).scrollIntoViewIfNeeded();
   await page.waitForFunction(() => [...document.querySelectorAll(".card")].some((c) => c.textContent === "Mono" && c.querySelector(".eng-preview.ready")), null, { timeout: 8000 });
   const mono = await cardPixels("Mono");
@@ -186,7 +193,7 @@ async (page) => {
   for (let i = 0; i < vivid.data.length; i += 4) vChroma = Math.max(vChroma, Math.max(vivid.data[i], vivid.data[i + 1], vivid.data[i + 2]) - Math.min(vivid.data[i], vivid.data[i + 1], vivid.data[i + 2]));
   check("filter cards show the real look (Mono is grey, Vivid is not)", chroma < 24 && vChroma > 120, { mono: chroma, vivid: vChroma });
 
-  await page.click('.lib-tab:has-text("Transitions")');
+  await tab("Transitions");
   const wipe = page.locator(".card", { hasText: "Wipe left" });
   await wipe.hover();
   await page.waitForFunction(() => [...document.querySelectorAll(".card")].some((c) => c.textContent === "Wipe left" && c.querySelector(".eng-preview.has-motion")), null, { timeout: 8000 });

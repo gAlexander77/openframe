@@ -1021,6 +1021,30 @@ it("returns a running job, reuses retries, and collects the complete finished an
   expect(row.result).toBeUndefined();
 });
 
+it("holds edits, and tools that open a project, while a style is being made", async () => {
+  const base = host(), opened: boolean[] = [];
+  let finish!: (value: unknown) => void, busy: string | undefined;
+  const h: McpHost = { ...base, busy: () => busy, autoEdit: async (_tool, _args, opening) => { opened.push(!!opening); return opening ? undefined : new Promise((resolve) => { busy = "Styling the edit"; finish = (v) => { busy = undefined; resolve(v); }; }); } };
+  const invoke = async (name: string, args: object) => text(await call(h, "tools/call", { name, arguments: args }));
+  const { job_id } = JSON.parse(await invoke("apply_edit_style", { style: "clean", wait: 0 }));
+  expect(await invoke("make_short", { asset_id: "a1" })).toContain("still at work");
+  expect(await invoke("undo", {})).toContain("still at work");
+  expect(opened).toEqual([false]);
+  // Looking, asking after the job and stopping it go on.
+  expect(JSON.parse(await invoke("describe_project", {}))).toHaveProperty("name");
+  expect(JSON.parse(await invoke("job_status", { job_id }))).toMatchObject({ state: "running" });
+  finish({ done: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(await invoke("undo", {})).not.toContain("still at work");
+});
+
+it("describe_project with a kind and fields answers both", async () => {
+  const h = host();
+  h.exec("add_text", { text: "Hello there", start: 0, duration: 2 });
+  const r = text(await call(h, "tools/call", { name: "describe_project", arguments: { kind: "text", fields: ["text"] } }));
+  expect(r).toContain("Hello there");
+});
+
 it("cancel_job aborts the host work and job_status never publishes its late answer", async () => {
   const base = host();
   let signal!: AbortSignal, finish!: (value: unknown) => void;

@@ -763,11 +763,15 @@ Turn off **Captions**, **Punch-ins**, **Music** or **Sound effects** to leave
 that part alone. **Split stack** also asks for a second video to play under
 the speaker.
 
+The editor waits while it works and shows how far it is. **Cancel** leaves
+everything as it was. If your project had music and you ask for other music,
+the old track is muted, not deleted.
+
 Everything it adds is an ordinary clip or setting, so change or delete any of
 it. If something was left out (no speech, no clear room for the title), the
 tab says so, and **things to check** opens the Check tab. The first time, the
-speech model downloads; after that it works offline. A minute of recording
-takes about a minute or two, mostly listening.
+speech model downloads; after that it works offline. A 30-second
+short takes about a minute and a half, mostly listening.
 
 An agent can do the same with `make_short` and `apply_edit_style`, place
 cutaways on the words that name them, and make a whole video from a plan of

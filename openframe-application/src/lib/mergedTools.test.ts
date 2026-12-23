@@ -243,6 +243,8 @@ describe("one call for another tool", () => {
       ["sync_audio", { clip_id: song, video_clip_id: v1, offset: 0 }, ["sync_to_clip", { clip_id: song, to_clip_id: v1, offset: 0 }]],
       ["analyze_music", { clip_id: song, correct: true, bpm: 120, first_downbeat: 0, cues: [{ at: 0, label: "intro" }] }, ["set_music_grid", { clip_id: song, bpm: 120, first_downbeat: 0, sections: [{ at: 0, label: "intro" }] }]],
       ["auto_captions", { captions: [{ start: 1, end: 2, text: "hi" }] }, ["add_captions", { captions: [{ start: 1, end: 2, text: "hi" }], replace: true }]],
+      // The look goes on the new captions alone, not over the ones kept.
+      ["auto_captions", { captions: [{ start: 1, end: 2, text: "hi" }], look: "pop", y: 0.2, replace: false }, ["add_captions", { captions: [{ start: 1, end: 2, text: "hi" }], look: "pop", y: 0.2, replace: false }]],
       ["preview_frames", { at: 2, max_width: 800 }, ["frame", 2]],
       ["export_video", { frame_at: 2, format: "jpg" }, ["exportFrame", expect.anything()]],
       ["export_video", { project_ids: ["p1"], loudness: -14 }, ["exportProjects", expect.anything()]],

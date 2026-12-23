@@ -1,8 +1,10 @@
-import type { Asset, AudioClip } from "./project/types";
+import { runCommand } from "./commands";
+import { checkProject, type Measured } from "./designCheck";
+import type { Asset, AudioClip, VideoClip } from "./project/types";
 import { createProject, createTrack, clipForAsset } from "./project/defaults";
-import { deleteClips, findClip, mainTrack, moveClip, setSpeed, splitClip, trimClip, updateTrack } from "./project/ops";
+import { clipEnd, deleteClips, findClip, mainTrack, moveClip, setSpeed, splitClip, trimClip, updateTrack } from "./project/ops";
 import { expect, it } from "vitest";
-import { merge, missing, movedWords, speechWindow, timelineWords, wordRanges, wordsIn } from "./transcript";
+import { merge, missing, movedWords, onSound, speechWindow, splitWords, timelineWords, wordRanges, wordsIn } from "./transcript";
 
 const w = (text: string, start: number, end: number) => ({ text, start, end });
 const words = [w("So", 0, 0.3), w("this", 0.4, 0.6), w("part", 0.65, 0.9), w("goes", 0.95, 1.2), w("away", 1.25, 1.5), w("now", 2.5, 2.8)];
@@ -103,4 +105,45 @@ it("puts words heard before an edit where they are said after it", () => {
   expect(at(deleteClips(p, ["a"]) as typeof p)).toEqual([["twelve", 12, 12.5]]);
   expect(at(updateTrack(p, mainTrack(p).id, { muted: true }) as typeof p)).toEqual([]);
   expect(findClip(p, "song")).toBeTruthy();
+});
+
+// The blind test of 2026-12-22: "Not" stamped in the pause before it, "another." run on through the one after.
+it("pulls words out of the pauses beside them", () => {
+  const quiet = [{ start: 5, end: 5.67 }, { start: 8, end: 9.4 }];
+  expect(onSound([w("quite", 4.5, 5.1), w("Not", 5.12, 5.9), w("another.", 7.5, 9.4), w("So", 9.6, 9.8), w("what", 9.85, 10)], quiet)).toEqual([
+    w("quite", 4.5, 5), w("Not", 5.67, 5.9), w("another.", 7.5, 8), w("So", 9.4, 9.8), w("what", 9.85, 10),
+  ]);
+  // Squeezed into the pause after it ("a century and a half.").
+  expect(onSound([w("half.", 4.94, 5.6)], quiet)).toEqual([w("half.", 4.94, 5)]);
+  // Quiet speech the detector took for a pause, and sound too far off to be the word, stay as heard.
+  expect(onSound([w("hush", 5.1, 5.5), w("later", 6.5, 7)], quiet)).toEqual([w("hush", 5.1, 5.5), w("later", 6.5, 7)]);
+});
+
+it("names a word a cut goes through, unless another piece plays the rest", () => {
+  const p = createProject();
+  const c = { ...(clipForAsset({ id: "a", kind: "audio", name: "speech", src: "speech", duration: 10, hasAudio: true, hasVideo: false }, 60, p.fps) as AudioClip), id: "c1", duration: 90, in: 4 };
+  const said = () => [w("before", 3.7, 4.3), w("whole", 5, 5.4), w("fuels", 6.8, 7.2)];
+  expect(splitWords(p, [c], said)).toEqual([
+    { clipId: "c1", text: "before", at: 2, lost: 0.3, side: "start" },
+    { clipId: "c1", text: "fuels", at: 5, lost: 0.2, side: "end" },
+  ]);
+  const rest = { ...c, id: "c2", start: 150, in: 7, duration: 30 };
+  expect(splitWords(p, [c, rest], said).map((x) => x.text)).toEqual(["before"]);
+});
+
+it("keeps the whole word when the fix a cut_in_word finding gives is run", () => {
+  const p0 = createProject();
+  const talk = { id: "talk", kind: "video" as const, name: "talk", src: "talk", duration: 20, hasAudio: true, hasVideo: true };
+  const clip = { ...(clipForAsset(talk, 60, p0.fps) as VideoClip), id: "c1", duration: 90, in: 4 };
+  let p = { ...p0, assets: [talk], tracks: [{ ...mainTrack(p0), clips: [clip, { ...clip, id: "c2", start: 150, in: 12 }] }] };
+  const said = () => [w("before", 3.7, 4.3), w("whole", 5, 5.4), w("fuels", 6.8, 7.2)];
+  const split = () => splitWords(p, mainTrack(p).clips as VideoClip[], said);
+  const fixes = () => checkProject(p, "any", { splitWords: split() } as Measured).findings.filter((f) => f.rule === "cut_in_word").map((f) => f.fix!);
+  expect(fixes()).toHaveLength(2);
+  for (let n = 0; split().length && n < 3; n++) {
+    const [, id, edge, to] = fixes()[0].match(/clip_id: "(\w+)", edge: "(\w+)", to: ([\d.]+), ripple: true/)!;
+    p = runCommand(p, "trim_clip", { clip_id: id, edge, to: +to, ripple: true }) as typeof p;
+  }
+  expect(split()).toEqual([]);
+  expect(clipEnd(mainTrack(p).clips[0])).toBe(mainTrack(p).clips[1].start);
 });

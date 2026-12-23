@@ -6,10 +6,12 @@ import { MiB } from "./memory";
 // Everything runs on this machine; only the model weights are downloaded,
 // once.
 
+import { findSilences } from "../lib/analysis/silence";
 import { monotonicWords, quietCuts, rms10ms, type Word } from "../lib/captions";
 import { projectDuration } from "../lib/project/ops";
 import type { Project } from "../lib/project/types";
 import { framesToSeconds } from "../lib/time";
+import { onSound } from "../lib/transcript";
 import { workerRequest } from "../lib/workerRequest";
 import { scheduleAudio } from "./audio";
 
@@ -114,6 +116,7 @@ export async function transcribePcm(
       words.push(...r.words);
     }
     onProgress({ stage: "transcribing", progress: 1 });
-    return monotonicWords(words);
+    const quiet = findSilences(pcm, RATE, { minSilence: 0.15, padding: 0 }).ranges.map((r) => ({ start: r.start + offset, end: r.end + offset }));
+    return onSound(monotonicWords(words), quiet);
   }, signal);
 }

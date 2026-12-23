@@ -64,6 +64,9 @@ export interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
+/** An edit asked for while a style or a short is being made. */
+export const stillAtWork = (label: string) => `"${label}" is still at work and nothing was changed: an edit now would end up inside it. Wait for it (job_status with wait) or stop it (job_status with its job_id and cancel true), then call again.`;
+
 /** What the handler needs from the running app. */
 export interface McpHost {
   name: string;
@@ -71,6 +74,8 @@ export interface McpHost {
   jobs?: JobRegistry;
   jobScope?(): { project: string; signal: AbortSignal };
   runJob?<T>(context: JobContext, work: () => Promise<T>): Promise<T>;
+  /** The style or short being made, which owns the timeline until it ends. */
+  busy?(): string | undefined;
   shotLog?(name: string, args: Record<string, unknown>): Promise<unknown>;
   createClips?(request: CreateClipsRequest): Promise<unknown>;
   /** make_short, build_video and apply_edit_style (ADR-158). opening: only
@@ -770,7 +775,7 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "preview_motion",
-    description: "See movement and timing: consecutive frames of a stretch of the timeline (default 8 a second, at most 36) as one contact sheet, plus, as text, the cuts on the main track and the markers (beats) in that stretch. Use it to check that cuts land on the beat, a move is smooth, or a transition reads; preview_frames is for whole-video overviews.",
+    description: "See movement and timing: consecutive frames of a stretch of the timeline (default 8 a second, at most 36) as one contact sheet, plus, as text, the cuts on the main track, where pictures above it come and go, and the markers (beats) in that stretch. Use it to check that cuts land on the beat, a move is smooth, or a transition reads; preview_frames is for whole-video overviews.",
     inputSchema: obj(
       {
         start: { type: "number", minimum: 0, description: "Timeline seconds" },
@@ -788,14 +793,15 @@ export const APP_TOOLS: AppTool[] = [
       const times = Array.from({ length: n }, (_, i) => +(start + ((end - start) * i) / (n - 1)).toFixed(3));
       // The sheet first: with no project open it says so.
       const image = await h.sheet(times, Number(a.tile_width ?? 240), Number(a.columns ?? 6));
-      const d = h.describe() as { tracks: { main?: boolean; clips: { start: number }[] }[]; markers: { at: number; label: string }[] };
+      const d = h.describe() as { tracks: { main?: boolean; clips: { type: string; start: number; end: number }[] }[]; markers: { at: number; label: string }[] };
       const inside = (t: number) => t >= start && t <= end;
       const cuts = (d.tracks.find((t) => t.main)?.clips ?? []).map((c) => c.start).filter((t) => t > 0 && inside(t));
+      const over = [...new Set(d.tracks.filter((t) => !t.main).flatMap((t) => t.clips).filter((c) => c.type === "video" || c.type === "image" || c.type === "compound").flatMap((c) => [c.start, c.end]))].filter((t) => t > 0 && inside(t)).sort((a, b) => a - b);
       const markers = d.markers.filter((m) => inside(m.at)).map((m) => ({ at: m.at, label: m.label }));
       return {
         content: [
           { type: "image", data: image, mimeType: "image/jpeg" },
-          { type: "text", text: JSON.stringify(appAnswer({ frames: times, cuts, markers })) },
+          { type: "text", text: JSON.stringify(appAnswer({ frames: times, cuts, ...(over.length ? { cutaways_in_or_out: over } : {}), markers })) },
         ],
       };
     },
@@ -839,13 +845,14 @@ export const APP_TOOLS: AppTool[] = [
       if (!asset) throw new Error(`No asset ${a.asset_id}; describe_project lists them`);
       const n = Number(a.count ?? 12);
       const times = asset.kind === "image" ? [0] : a.times ? (a.times as number[]).slice(0, 24) : Array.from({ length: n }, (_, i) => +((asset.duration * (i + 0.5)) / n).toFixed(2));
+      const left = a.times ? (a.times as number[]).slice(24) : [];
       // One frame is looked at for what is in it (a button, a widget, small
       // type): it is shown large. A sheet of many stays small enough to pass
       // a client (ADR-073), and says so when it was asked larger (ADR-150).
       const asked = Number(a.tile_width ?? (times.length === 1 ? 960 : 320));
       const width = times.length > 2 ? Math.min(asked, 640) : asked;
       const image = await h.mediaSheet(String(a.asset_id), times, width, Number(a.columns ?? 4), a.grid === true);
-      return { content: [{ type: "image", data: image, mimeType: "image/jpeg" }, ...(width < asked ? [{ type: "text" as const, text: `These ${times.length} frames are 640 wide, not ${asked}: a tile over 640 is for one or two frames (times with one or two entries).` }] : [])] };
+      return { content: [{ type: "image", data: image, mimeType: "image/jpeg" }, ...(width < asked ? [{ type: "text" as const, text: `These ${times.length} frames are 640 wide, not ${asked}: a tile over 640 is for one or two frames (times with one or two entries).` }] : []), ...(left.length ? [{ type: "text" as const, text: `24 frames a call: ${left.length} more are not shown, from ${left[0]} s on. Call again with those times.` }] : [])] };
     },
   },
   {
@@ -979,7 +986,7 @@ APP_TOOLS.push(
   },
   {
     name: "get_transcript",
-    description: "Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds and model (default base.en). A last word's end can run on into the silence after it: trust starts, and a sentence's end is where its last word was said, not where the next begins.",
+    description: "Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds and model (default base.en). Times are pulled onto the sound, so they are good to about 0.1 s in clean speech, less under music; check_project names a cut that goes through a word.",
     inputSchema: obj({ clip_id: clipId, asset_id: { type: "string", description: "Instead of a clip: a file in the project, read before any of it is placed (to choose make_short's start and end)" }, start: { type: "number", minimum: 0, description: "With asset_id: source seconds to read from; default 0" }, end: { type: "number", minimum: 0, description: "With asset_id: source seconds to read to; default the file's end" }, words: { type: "boolean", description: "false: the sentences alone (default true: every word too)" } }),
     call: async (h, a) => {
       if (!a.clip_id === !a.asset_id) throw new Error("give clip_id (a clip on the timeline) or asset_id (a file), one of them");
@@ -1769,6 +1776,10 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
           const { wait: hold, ...same } = args;
           const retried = app.open && jobsFor(host).all().find((j) => j.tool === name && j.state === "running" && jobArgs.get(j.job_id) === JSON.stringify(same));
           if (retried) return ok(req.id, json(jobAnswer(await jobsFor(host).wait(retried.job_id, Number(hold ?? 45)))));
+          // Another call of the same tool waits its turn below; one that opens
+          // a project, or edits this one some other way, would spoil the pass.
+          const pass = name === "job_status" || name === "cancel_job" || annotations(name).readOnlyHint ? undefined : host.busy?.();
+          if (pass && (app.open || !jobsFor(host).all().some((j) => j.tool === name && j.state === "running"))) throw new Error(stillAtWork(pass));
           await app.open?.(host, args);
           const before = name === "job_status" || annotations(name).readOnlyHint ? undefined : look();
           const invoke = async () => {
@@ -1816,7 +1827,8 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
         const { quiet, ...rest } = args;
         const before = host.describe();
         const changes = describeChanges(before, await host.exec(name, rest));
-        return ok(req.id, json(quiet === true ? quietAnswer(changes) : changes));
+        // A look goes on every caption: forty copies of it say nothing more.
+        return ok(req.id, json((quiet ?? name === "set_caption_look") === true ? quietAnswer(changes) : changes));
       } catch (e) {
         return ok(req.id, { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true });
       }

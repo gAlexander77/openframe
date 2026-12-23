@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Zap } from "../icons";
 import { EDIT_STYLE_IDS, EDIT_STYLES, type EditStyleId } from "../lib/editStyles";
 import { mainTrack } from "../lib/project/ops";
-import { applyEditStyle, makeShort, openShort, type ShortRequest, type StyleAnswer, useStyling } from "../state/autoEdit";
+import { applyEditStyle, makeShort, openShort, type ShortRequest, type StyleAnswer, useWorking } from "../state/autoEdit";
 import { store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { LookSample } from "./LookSample";
@@ -22,7 +22,7 @@ const LENGTHS = [15, 30, 45, 60, 90];
 
 export function StylesTab() {
   const project = useEditor((s) => s.project);
-  const busy = useStyling();
+  const busy = !!useWorking();
   const [o, setO] = useState(kept);
   const set = (patch: Partial<typeof kept>) => setO((kept = { ...kept, ...patch }));
   const videos = project.assets.filter((a) => a.kind === "video");

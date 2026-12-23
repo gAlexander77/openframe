@@ -205,7 +205,7 @@ let gestureDoc: Project | null = null;
 let gestureOff = false;
 /** An open run (beginRun): its edits undo as one step, this entry, which
  * holds the document from before the first (null until that edit). */
-let run: { entry: HistoryEntry | null } | null = null;
+let run: { entry: HistoryEntry | null; owner?: symbol } | null = null;
 
 /** Record `doc` (the document before an edit) as an undo step, or, inside
  * a run that already has its step, fold the edit into that one. */
@@ -361,19 +361,30 @@ export const store = {
   /** A run of whole edits that undoes as one step (ADR-072): a native color
    * picker sends a value per pointer move, each an ordinary edit through its
    * caller's path, and the run folds them into one undo entry until endRun.
-   * Opening one inside an open run does nothing; undo, redo and load end it. */
-  beginRun() {
-    run ??= { entry: null };
+   * Opening one inside an open run does nothing; undo, redo and load end it.
+   * A run with an `owner` is a long piece of work (a style being made): only
+   * its owner ends it, and undo and redo wait for it. */
+  beginRun(owner?: symbol) {
+    if (!run || (owner && !run.owner)) run = { entry: null, owner };
   },
-  endRun() {
+  endRun(owner?: symbol) {
+    if (run?.owner === owner) run = null;
+  },
+  /** End the owner's run and put the document back as it was before it. */
+  cancelRun(owner: symbol) {
+    if (run?.owner !== owner) return;
+    const { entry } = run;
     run = null;
+    if (!entry || past.at(-1) !== entry) return;
+    past.pop();
+    restore(entry.project);
   },
 
   /** The undo and redo steps, nearest first (Premiere's History panel). */
   history: () => ({ undo: past.map((e) => e.label).reverse(), redo: future.map((e) => e.label).reverse() }),
 
   undo() {
-    if (dropGesture()) return;
+    if (run?.owner || dropGesture()) return;
     run = null;
     const entry = past.pop();
     if (!entry) return;
@@ -381,7 +392,7 @@ export const store = {
     restore(entry.project);
   },
   redo() {
-    if (dropGesture()) return;
+    if (run?.owner || dropGesture()) return;
     run = null;
     const entry = future.pop();
     if (!entry) return;

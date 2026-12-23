@@ -54,8 +54,13 @@ export function montage(p: Project, from: { clips?: Id[]; assets?: Id[] }, every
     }
     same.set(m.id, next);
   });
+  // Shots the beats ran out before stay in the film: one from another track
+  // where it was, one of the main track's after the last, uncut.
+  const rest = new Set(picked.slice(made.length).map((c) => c.id)), mine = mainTrack(p);
+  let end = timelineEnd([mainTrack(project)]);
+  const after = mine.clips.filter((c) => rest.has(c.id)).map((c) => ({ ...c, start: (end += c.duration) - c.duration }) as Clip);
   return {
-    project: { ...project, tracks: project.tracks.map((t) => (t.main ? { ...t, clips: t.clips.map((c) => same.get(c.id) ?? c) } : t)) },
+    project: { ...project, tracks: project.tracks.map((t) => (t.main ? { ...t, clips: [...t.clips.map((c) => same.get(c.id) ?? c), ...after] } : { ...t, clips: [...t.clips, ...(p.tracks.find((x) => x.id === t.id)?.clips ?? []).filter((c) => rest.has(c.id))].sort((x, y) => x.start - y.start) })) },
     ids: made.map((m) => same.get(m.id)?.id ?? m.id),
     left: media.length - made.length,
   };

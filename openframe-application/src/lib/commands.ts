@@ -2365,7 +2365,7 @@ export const COMMANDS: Command[] = [
     name: "set_edge_mode",
     description:
       "What fills the canvas around a picture that is moved, shrunk, spun or shaken off it (After Effects' Motion Tile with Mirror Edges): mirror reflects the picture at its edges, seamless, the usual choice under camera shake, zoom-out and spin moves; repeat tiles it; none (default) leaves the canvas empty there. Pairs with set_wiggle and with scale below 1.",
-    input: S.obj({ clip_ids: S.ids("Visual clips"), edge: S.str("Edge mode", { enum: ["none", "mirror", "repeat"] }) }, ["clip_ids", "edge"]),
+    input: S.obj({ clip_ids: S.ids("Visual clips"), edge: S.str("What fills the frame where the picture ends: mirror its edge, repeat its last pixels, or none (the canvas shows)", { enum: ["none", "mirror", "repeat"] }) }, ["clip_ids", "edge"]),
     run: (p, a) =>
       (a.clip_ids as Id[]).reduce((q, id) => {
         const { clip } = clipOrThrow(q, id);

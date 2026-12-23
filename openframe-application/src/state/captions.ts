@@ -8,7 +8,7 @@ import { ASR_MODELS, transcribeTimeline, type TranscribeProgress } from "../engi
 import { captionReading, currentCaptions, type Caption, DEFAULT_LINES, growToRead, parseSubtitles, toSrt, toVtt, readableCaptions, wordsToCaptions } from "../lib/captions";
 import { lookWords } from "../lib/captionLooks";
 import { checkProject } from "../lib/designCheck";
-import { runCommand } from "../lib/commands";
+import { LockedTrackError, runCommand } from "../lib/commands";
 import { trackRole, assetsOf } from "../lib/audioRoles";
 import { movedWords, timelineWords } from "../lib/transcript";
 import * as ops from "../lib/project/ops";
@@ -18,6 +18,7 @@ import { withScripts } from "../lib/scriptWords";
 import { CAPTION_LOOKS } from "../lib/captionLooks";
 import type { Project, TextStyle } from "../lib/project/types";
 import { platform } from "../platform";
+import { sayRefused } from "./lockNotice";
 import { store } from "./store";
 import { dismiss, toast, updateToast } from "./toast";
 import { projectWork } from "./projectWork";
@@ -87,6 +88,9 @@ function addStyled(p: Project, captions: Caption[], replace: boolean, args: Reco
 
 export async function generateCaptions(opts: { model: string; language: string | null; replace: boolean; oneWord?: boolean; look?: string }) {
   if (running) return;
+  // Said before the listening, not after it.
+  const locked = opts.replace && store.get().project.tracks.find((t) => t.locked && t.clips.some((c) => c.type === "text" && c.caption));
+  if (locked) return sayRefused(new LockedTrackError(locked, "add_captions"), "");
   running = new AbortController();
   setCaptionsUi({ busy: { stage: "mixing", progress: 0 } });
   const signal = AbortSignal.any([running.signal, projectWork.capture()]);
@@ -121,7 +125,7 @@ export async function generateCaptions(opts: { model: string; language: string |
     store.edit("Auto captions", (p) => addStyled(p, caps, opts.replace, opts.look && opts.look !== "classic" ? { look: opts.look } : {}));
     toast(`Added ${caps.length} captions`);
   } catch (e) {
-    if ((e as Error).name !== "AbortError") toast(captionsError(e), "error");
+    if ((e as Error).name !== "AbortError") sayRefused(e, captionsError(e));
   } finally {
     dismiss(id);
     running = null;

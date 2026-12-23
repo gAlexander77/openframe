@@ -1,7 +1,37 @@
 # Next agent handoff - OpenFrame
 
-**Updated:** 2026-12-12. This is the current owner direction for the next
+**Updated:** 2026-12-22. This is the current owner direction for the next
 Claude Code or Codex pickup. Read it before resuming previous tasks.
+
+## State at 2026-12-22
+
+- **The owner asked** for an audit of the whole app, short-form editing in
+  current styles, and an MCP server an agent can make a finished video
+  with, delivered as **a pull request the owner reviews**. The branch is
+  `modern-editing`. Do not merge it for them and do not start CI
+  ([[ADR-082 CI runs only when the owner starts it]]).
+- **What it holds** is in [[History]] under this date and in ADR-152 to
+  ADR-158, one commit an area.
+- **Start here as an agent:** `make_short` from a recording, `build_video`
+  from a plan, `apply_edit_style` on a timeline ([[Agent playbook]]). A
+  client is offered 99 tools; every older name still runs through
+  `call_tool`, and `?tools=full` lists them all.
+- **Adding a tool or a merged one:** `src/lib/mergedTools.ts` and
+  `TOOL_GROUPS` in `src/lib/mcpGuide.ts`; regenerate the generated docs
+  with `UPDATE_MCP_DOCS=1`.
+- **Not verified:** anything in the desktop app (it did not start from this
+  session). First, close the window right after an edit and reopen it: the
+  save on close and a new window permission are only tested in the web
+  build. This machine's policy blocked `main.rs`'s own tests.
+- **Drives that fail here on `f35e5ac` too:** `clip-template` (no subject
+  found without a GPU), `frame-blend`, `web-capabilities` (HEVC),
+  `media-relink`, `window-header` and `desktop-session-jobs` (they need the
+  desktop app), `music-structure` (a private track). `viewer-compare` and
+  `longgop-cut` fail on both when another drive plays video at the same
+  time, and so does the playback step of `bg-removal` on the new code (not
+  tried on the old): run them alone. The `sizes-`
+  sweeps take four to seven minutes each.
+- **Known limits** are in [[Roadmap]], "Left from the 2026-12-22 round".
 
 ## Promo review follow-up - 2026-12-12
 

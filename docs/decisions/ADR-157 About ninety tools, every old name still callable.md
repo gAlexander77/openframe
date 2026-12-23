@@ -124,9 +124,9 @@ picture ratio and one shows how far along the video is; sharing the word
 
 | List | Before | After |
 |---|---|---|
-| default | 207 tools, 76,700 tokens | 99 tools, 52,100 tokens |
-| `core` | 59 tools, 22,000 tokens | 56 tools, 27,900 tokens |
-| `full` | | 224 tools, 85,800 tokens |
+| default | 207 tools, 76,700 tokens | 99 tools, 52,300 tokens |
+| `core` | 59 tools, 22,000 tokens | 56 tools, 28,000 tokens |
+| `full` | | 224 tools, 86,000 tokens |
 
 The short list grew: fewer tools, and the ones on it do more. What it
 gained is reach, not size.

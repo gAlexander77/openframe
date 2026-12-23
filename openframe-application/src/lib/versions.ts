@@ -1389,12 +1389,15 @@ function captionScale(m: Project, q: Project): number {
  * master's caption (under the middle, clear of the apps' buttons there)
  * goes where captions sit on this frame (centered, y 0.36 as add_captions
  * places them, wrapping at the captions' width), all at one height; its
- * box kept inside the title-safe area. */
-function placeOpenCaption(m: Project, q: Project, c: TextClip, k: number): TextClip {
+ * box kept inside the title-safe area. `placed`: on the open project one
+ * put over the middle, or wrapped narrower than the tall column, was set so
+ * by hand or by its look, and stays so. */
+function placeOpenCaption(m: Project, q: Project, c: TextClip, k: number, placed = false): TextClip {
   const z = titleZone(q);
-  const floor = minTextSize(q.width, q.height) / c.style.size, wrap = +Math.min(1 - z.left - z.right, CAPTION_WRAP).toFixed(3);
+  const floor = minTextSize(q.width, q.height) / c.style.size, wide = +Math.min(1 - z.left - z.right, CAPTION_WRAP).toFixed(3);
+  const wrap = placed && c.style.maxWidth < captionFit(m, { ...c.style, maxWidth: 1 }, 0).style.maxWidth ? c.style.maxWidth : wide;
   let kk = Math.max(k, floor);
-  let v: TextClip = { ...c, style: { ...scaleStyle(c.style, kk, Infinity), maxWidth: wrap }, ...(m.height > m.width ? { transform: { ...c.transform, x: 0, y: captionY(q, 0.36) } } : {}) };
+  let v: TextClip = { ...c, style: { ...scaleStyle(c.style, kk, Infinity), maxWidth: wrap }, ...(m.height > m.width ? { transform: { ...c.transform, x: 0, y: placed && c.transform.y < 0 ? c.transform.y : captionY(q, 0.36) } } : {}) };
   // A word wider than the safe width cannot wrap (a countdown's LIFTOFF.
   // at twice the captions' size on a square): it shrinks to fit, never
   // under the readable size, as a title does (refitClip), measured as
@@ -1420,7 +1423,7 @@ export function withCanvas(p: Project, width: number, height: number): Project {
   const place = height > width && p.width >= p.height ? "tall" : captionPlace({ w: p.width, h: p.height }, { w: width, h: height });
   if (!place) return q;
   const k = place === "open" ? captionScale(p, q) : 1;
-  return { ...q, tracks: q.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.type !== "text" || !c.caption ? c : place === "tall" ? placeCaption(p, q, c) : placeOpenCaption(p, q, c, k))) })) };
+  return { ...q, tracks: q.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.type !== "text" || !c.caption ? c : place === "tall" ? placeCaption(p, q, c) : placeOpenCaption(p, q, c, k, true))) })) };
 }
 
 /** The master in another shape. Compound timelines first, since a

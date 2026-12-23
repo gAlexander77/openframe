@@ -18,6 +18,7 @@ import { merge, missing, speechWindow, wordRanges, wordsIn, type Heard } from ".
 import { assetWords } from "../lib/scriptWords";
 import { edit } from "./actions";
 import { projectWork } from "./projectWork";
+import { assetsOf, trackRole } from "../lib/audioRoles";
 import { store } from "./store";
 import { dismiss, toast, updateToast } from "./toast";
 
@@ -49,6 +50,13 @@ export function speechClips(p: Project, track: Track): SpeechClip[] {
   return track.clips
     .filter((c): c is SpeechClip => (c.type === "video" || c.type === "audio") && !c.muted && !c.freeze && !c.speedCurve && !c.reverse && !!ops.getAsset(p, c.assetId)?.hasAudio)
     .sort((a, b) => a.start - b.start);
+}
+
+/** The clips that talk: everything with sound that is not music, an effect
+ * or a silenced cutaway. */
+export function voices(p: Project): SpeechClip[] {
+  const role = assetsOf(p);
+  return p.tracks.filter((t) => !t.muted && !["music", "effects", "ambience"].includes(trackRole(t, role) ?? "")).flatMap((t) => speechClips(p, t)).filter((c) => !c.disabled && c.volume > 0);
 }
 
 /** Clips with sound the transcript leaves out (speed curve or reverse),
@@ -121,7 +129,7 @@ export async function hearAsset(p: Project, assetId: Id, opts: { model?: string;
       signal.throwIfAborted();
       const lo = Math.max(from, at - 1), hi = Math.min(to, at + 61);
       const pcm = await decodeMono(asset, lo, hi, 16000, progress => onProgress({ stage: "mixing", progress }), signal);
-      audioSeconds += pcm.length / 16000;
+      audioSeconds += Math.min(to, at + 60) - at;
       const result = await transcribePcm(pcm, lo, { model, language }, onProgress, signal);
       words.push(...result.filter(w => w.start >= at && w.start < Math.min(to, at + 60)));
     }
@@ -218,6 +226,9 @@ export function deleteWords(picks: Map<Id, Set<number>>) {
   if (!cuts.length) return;
   edit(`Delete ${n} ${n === 1 ? "word" : "words"}`, (q) => cuts.reduce((r, x) => runCommand(r, "cut_ranges", { clip_id: x.id, ranges: x.ranges, ripple: true }), q));
 }
+
+/** Every word heard in a file so far, cut out of the edit or not. */
+export const heardWords = (assetId: Id): Word[] => heard.get(assetId)?.words ?? [];
 
 /** Read only the already-heard source window; never queues speech work. */
 export function cachedAssetWords(assetId: Id, from: number, to: number): Word[] | undefined {

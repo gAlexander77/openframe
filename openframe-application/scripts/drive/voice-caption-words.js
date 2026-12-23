@@ -13,7 +13,10 @@ async (page) => {
   const call = async (name, args = {}) => {
     const r = await page.evaluate(([name, args]) => window.videoEditor.mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }), [name, args]);
     if (r.result?.isError || r.error) throw new Error(name + ": " + JSON.stringify(r));
-    return JSON.parse(r.result.content.find((c) => c.type === "text").text);
+    const a = JSON.parse(r.result.content.find((c) => c.type === "text").text);
+    // Longer than a call waits on a busy machine: its job has the answer.
+    if (a.state === "running" && a.job_id) return call("job_status", { job_id: a.job_id, wait: 45 });
+    return name === "job_status" ? a.result : a;
   };
   await call("set_project", { width: 1080, height: 1920 });
   await call("add_color_clip", { color: "#000000", start: 0, duration: 14 });

@@ -28,6 +28,7 @@ import { CLICK_DB, DIP_DB, TAIL_DB, type EdgeReport } from "./analysis/edges";
 import { continues, wholeSoundEffect } from "./audio";
 import { mediaUsage } from "./mediaLibrary";
 import { crossfadeJoin } from "./crossfadeJoin";
+import type { SplitWord } from "./transcript";
 import { calloutsOffFrame, textOverCallouts } from "./versionCallouts";
 import type { Clip, CompoundClip, Id, Project, TextClip, Track, VisualClip } from "./project/types";
 import { layerAt, type Layer } from "./render/plan";
@@ -85,6 +86,8 @@ export interface Measured {
   fontsMissing?: string[];
   /** Media whose files cannot be read (ADR-155). */
   mediaMissing?: Id[];
+  /** Spoken words a cut goes through, for speech that was transcribed. */
+  splitWords?: SplitWord[];
 }
 
 /** A turned title's letters in its own frame: its middle on the canvas, its
@@ -794,6 +797,12 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
       const on = uses.get(id);
       if (on) add({ rule: "media_missing", level: "error", clip_id: on[0].clipId, clip_ids: on.map((u) => u.clipId), at: sec(on[0].start), message: `${getAsset(p, id)?.name ?? id} can't be read: its file was moved, renamed or deleted, or its drive or address is not there`, fix: "put the file back, or import_media the file from where it is now and point the clips at it: call_tool relink_media" });
     }
+  }
+
+  // A cut inside a word: the word is clipped, and its caption often gone.
+  for (const w of measured.splitWords ?? []) {
+    const to = Math.max(0, w.side === "end" ? w.at + w.lost + 0.05 : w.at - w.lost - 0.05);
+    add({ rule: "cut_in_word", level: "tip", clip_id: w.clipId, at: +w.at.toFixed(2), message: `The cut at ${w.at.toFixed(2)} s goes through the word "${w.text}": about ${w.lost} s of it is left out`, fix: `trim_clip {clip_id: "${w.clipId}", edge: "${w.side}", to: ${+to.toFixed(2)}, ripple: true} keeps the whole word; or cut the word out. Listen with preview_audio: word times are good to about 0.1 s` });
   }
 
   // Black: the main track should start at 0 and run without holes.

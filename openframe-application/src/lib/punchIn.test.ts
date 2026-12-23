@@ -70,6 +70,11 @@ describe("punch_in_cuts", () => {
     expect(() => runCommand(talk(), "punch_in_cuts", { moments: [{ start: 40, end: 42 }] })).toThrow("no video on the main track");
   });
 
+  it("a moment that runs on past a cut to another file stops at the cut", () => {
+    const q = runCommand(shots(["v", 0, 2], ["b", 0, 1], ["v", 5, 2]), "punch_in_cuts", { moments: [{ start: 1, end: 4 }] });
+    expect(main(q).filter((c) => c.punch).map((c) => [c.assetId, c.start, clipEnd(c)])).toEqual([["v", 30, 60]]);
+  });
+
   it("knows a jump cut from a split and from a cutaway between two pieces", () => {
     // Split with nothing removed: the file goes on, nothing to hide.
     expect(() => runCommand(shots(["v", 0, 2], ["v", 2, 2]), "punch_in_cuts", {})).toThrow("no jump cuts on the main track");

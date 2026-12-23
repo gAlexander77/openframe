@@ -10,6 +10,13 @@ async (page) => {
   page.setDefaultTimeout(8000);
   const details = {};
   const check = (name, ok, extra = {}) => (details[name] = { ok: !!ok, ...extra });
+  // The tabs that do not fit the row are in its More menu.
+  const tab = async (name) => {
+    const inRow = page.locator(".lib-tabs").getByRole("tab", { name, exact: true });
+    if (await inRow.count()) return inRow.click();
+    await page.locator(".lib-more").click();
+    await page.locator(".menu-item", { hasText: name }).first().click();
+  };
   for (const [w, h] of [
     [1280, 720],
     [1920, 1080],
@@ -45,7 +52,7 @@ async (page) => {
     const rowIndex = await page.evaluate((mu) => window.videoEditor.project().tracks.findIndex((t) => t.id === mu), ids.mu);
     const row = await page.locator(".tl-row").nth(rowIndex).boundingBox();
 
-    await page.getByRole("tab", { name: "Transitions" }).click();
+    await tab("Transitions");
     const card = page.locator(".card").first();
     await card.waitFor();
     const drag = async (x, during) => {

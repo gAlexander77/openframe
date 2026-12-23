@@ -9,6 +9,7 @@ import { fillerRanges } from "./fillers";
 import { WEAK, type Word } from "./captions";
 import type { StyleId } from "./music/styles";
 import type { TextStyle } from "./project/types";
+import { saidTo as saidUntil } from "./transcript";
 
 export interface EditStyle {
   label: string;
@@ -140,9 +141,6 @@ export const DEFAULT_EDIT_STYLE: EditStyleId = "boldPunch";
 export const SOUND_GAP = 3;
 
 const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}%$€£']+/gu, "");
-/** Where a word was really said: a recognizer runs a word on through the pause after it. */
-const saidUntil = (w: Word) => w.start + Math.min(w.end - w.start, 0.3 + 0.07 * w.text.trim().length);
-
 /** Every place `phrase` is said: whole words in a row, in any case and
  * punctuation, as indexes of its first and last word. */
 export function phraseAt(words: Word[], phrase: string): [number, number][] {

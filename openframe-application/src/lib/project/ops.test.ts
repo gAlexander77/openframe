@@ -344,6 +344,21 @@ describe("settle", () => {
     expect(capStarts(settle(s, deleteClips(s, ["new"], true), { magnet: false, linkage: true }))).toEqual([0, 30, 60]);
   });
 
+  it("moves a group over a trimmed shot as one, and both halves of a style's clip are the style's (ADR-158)", () => {
+    const text = (id: string, start: number, duration: number, group?: string) => ({ ...createTextClip(id, start, duration), id, ...(group ? { group } : {}) });
+    let p = project([0, 90, 0], [90, 90, 0]);
+    // A list over the second shot: its title from the start, items one by one.
+    p = { ...p, tracks: [{ ...createTrack("video", "Items"), clips: [text("i1", 110, 20, "g"), text("i2", 150, 30, "g")] }, { ...createTrack("video", "Title"), clips: [text("title", 95, 80, "g")] }, ...p.tracks] };
+    const at = (s: Project) => ["title", "i1", "i2"].map((id) => findClip(s, id)!.clip.start);
+    const s = settle(p, trimClip(p, "c2", "start", 120, true), linked);
+    const by = at(s)[0] - 95;
+    expect(at(s)).toEqual([95 + by, 110 + by, 150 + by]);
+    const styled = splitAt({ ...p, autoEdit: { style: "boldPunch", clips: ["title"], pushed: ["c2"] } }, 130);
+    expect(styled.autoEdit!.clips).toHaveLength(2);
+    expect(styled.autoEdit!.pushed).toHaveLength(2);
+    expect([...styled.autoEdit!.clips, ...styled.autoEdit!.pushed!].every((id) => findClip(styled, id))).toBe(true);
+  });
+
   it("keeps the captions after a shot deleted with its own caption on their shots (ADR-106)", () => {
     // Ripple-deleting c2 and its caption: the caption track rippled by the
     // caption's 28 frames, c3 by its 30, so c3's caption landed 2 frames

@@ -95,6 +95,9 @@ of the documentation and how agents use it as shared working memory.
   styles are built (tempo, swing, progressions, drums, builds and drops,
   mix and master, with sources), what generate_music does with it, and
   what it measures since nobody can listen
+- [[Short-form edit styles]] — the edit styles of current TikTok, Reels and
+  Shorts, measured: caption size and place, cut length, punch-ins, sounds,
+  and which style suits what
 - [[Professional NLE features]] — VEGAS, Premiere and Resolve depth: trim
   modes, J/K/L, keyframes, color, audio, formats, interchange
 - [[Web media engine]] — mediabunny, WebCodecs, WebGL2, Web Audio,
@@ -591,3 +594,10 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-149 A short tool list for small models, and descriptions with a budget]] - a short tool list a client asks for, and descriptions cut to their opening sentences.
 - [[ADR-150 A font file is media, one frame is shown large and ruled, and the check knows what a callout points at]] - what making an app's promo over MCP found: font files imported, a frame shown large with a ruled grid, a caption over a callout's part named, an end card and side-by-side titles that hold in every shape.
 - [[ADR-151 Promo checks report source enlargement and version-specific fixes]] - inspect zooms and repair caption and title collisions in individual deliverables.
+- [[ADR-152 One check guards locked tracks, and set_param writes only what reopens]] - what a random-command audit found, one lock check for every command, and the file loader as the judge of a value.
+- [[ADR-153 The app brings its caption fonts, and the spoken word pops, sits on a pill or lights up]] - seven font families in the app, loaded before the first draw, and four ways to show the spoken word.
+- [[ADR-154 Short-form elements are laid out in units of the short side, and step time is planned, not drawn]] - social cards, chats, ranked lists, name cards and before/after wipes as grouped ordinary clips.
+- [[ADR-155 A head trim carries the shot's own words and sound, and the last edit is kept as the app closes]] - two ways work was lost without a word, and what holds it now.
+- [[ADR-156 The library is one row of names, and defaults follow the canvas]] - named tabs with a More menu, defaults for 9:16, and buttons for what only agents could do.
+- [[ADR-157 About ninety tools, every old name still callable]] - what was merged, what left the list, and how the old names keep working.
+- [[ADR-158 A finished short in one call]] - make_short, build_video and apply_edit_style, and why a style is a row of numbers.

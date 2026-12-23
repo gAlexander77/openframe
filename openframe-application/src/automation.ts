@@ -4,6 +4,7 @@ import { memorySnapshot } from "./engine/memory";
 import { jobs, runJob } from "./state/jobs";
 import { findAssetHighlights, type HighlightRequest } from "./state/highlights";
 import { createClips } from "./state/clips";
+import { passRunning } from "./state/autoEdit";
 import { autoEditTool } from "./state/buildVideo";
 import { exportProjects } from "./state/export";
 import { createProxies, deleteProxies } from "./state/proxies";
@@ -50,7 +51,7 @@ import { saveTimeline, type TimelineFormat } from "./state/interchange";
 import { APP_NAME } from "./lib/brand";
 import { catalogNames, EFFECTS } from "./lib/catalog";
 import { toOtio } from "./lib/interchange/otio";
-import { direct, handleMcp, shotLooks, type JsonRpcRequest, type JsonRpcResponse, type McpHost } from "./lib/mcp";
+import { direct, handleMcp, shotLooks, stillAtWork, type JsonRpcRequest, type JsonRpcResponse, type McpHost } from "./lib/mcp";
 import { framesToSeconds, secondsToFrames } from "./lib/time";
 import { sourceFrames } from "./engine/analyze";
 import { checkProject, type CheckKind } from "./lib/designCheck";
@@ -77,6 +78,8 @@ const automation = {
   /** Run one command as an undoable edit. Throws with every problem named.
    * add_sticker returns a promise: its picture is drawn first. */
   exec(name: string, args: unknown = {}) {
+    const pass = passRunning();
+    if (pass) throw new Error(stillAtWork(pass));
     // The pure registry has no session playhead; source edits without a
     // destination mark use the same fallback as the source monitor.
     if (name === "edit_from_source" && args && typeof args === "object" && !Array.isArray(args)) {
@@ -111,8 +114,14 @@ const automation = {
       const problems = validate(args, COMMANDS.find((c) => c.name === name)!.input);
       if (problems.length) throw new Error(problems.join("; "));
       // set_sound's other parts go on first, so the filter is measured over them.
-      if (name === "set_sound" && Object.keys(others).length > 1) store.editDocument(commandLabel(name, others), (p) => runAgentCommand(p, name, others, report, store.get().linkage));
-      return keepFilterLoudness(filter).then((notes) => ({ ...describe(), notes }));
+      // Refused or failed, neither is there: one call, one undo step.
+      const owner = Symbol(name);
+      store.beginRun(owner);
+      return (async () => {
+        if (name === "set_sound" && Object.keys(others).length > 1) store.editDocument(commandLabel(name, others), (p) => runAgentCommand(p, name, others, report, store.get().linkage));
+        const notes = await keepFilterLoudness(filter);
+        return { ...describe(), notes };
+      })().catch((e) => { store.cancelRun(owner); throw e; }).finally(() => store.endRun(owner));
     }
     // Agents see and edit the whole document, whichever timeline the user
     // has open; edit_compound reaches inside compound clips (ADR-037).
@@ -318,6 +327,7 @@ async function agentCall(req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
 const mcpHost: McpHost = {
   shotLog: (name, args) => (needProject(), shotLogTool(name, args)),
   jobs, runJob,
+  busy: passRunning,
   jobScope: () => (needProject(), { project: store.document().id, signal: projectWork.signal() }),
   createClips: request => (needProject(), createClips(request)),
   autoEdit: autoEditTool,

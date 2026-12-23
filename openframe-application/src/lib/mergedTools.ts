@@ -412,7 +412,8 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
         if (!has(a, "query", "kind", "limit")) return null;
         const tracks = a.track_ids as string[] | undefined;
         if (tracks && tracks.length !== 1) throw new Error("query and kind search every track, or one: give one track id in track_ids");
-        return ["find_clips", { ...omit(a, "track_ids"), ...(tracks ? { track_id: tracks[0] } : {}) }, "with query or kind"];
+        // Rows are short already: what narrows the timeline's own answer is no part of a search.
+        return ["find_clips", { ...omit(a, "track_ids", "fields", "clips", "clip_ids"), ...(tracks ? { track_id: tracks[0] } : {}) }, "with query or kind"];
       },
     },
     {
@@ -457,8 +458,7 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
       to: (a) => {
         if (a.captions === undefined) return null;
         // The two tools' defaults differed; one tool has one.
-        const { look, style, y, ...rest } = omit(a, "wait"), own = { ...rest, replace: a.replace ?? true }, dress = { ...(style === undefined ? {} : { style }), ...(y === undefined ? {} : { y }) };
-        return look === undefined ? ["add_captions", { ...own, ...dress }, "with captions"] : ["batch", { commands: [{ command: "add_captions", args: own }, { command: "set_caption_look", args: { look, ...dress } }] }, "with captions"];
+        return ["add_captions", { ...omit(a, "wait"), replace: a.replace ?? true }, "with captions"];
       },
     },
     {

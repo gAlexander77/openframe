@@ -23,6 +23,7 @@ import { framesToSeconds } from "../lib/time";
 import { currentScreen } from "./project";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
+import { voices } from "./transcript";
 import { dismiss, toast, updateToast } from "./toast";
 
 /** The longest stretch one call hears: a 30 s MP3 is about 360 KB. */
@@ -274,6 +275,7 @@ export async function previewAudio(req: AuditionRequest): Promise<AuditionAnswer
   const solo = req.solo ?? "mix";
   const stems = stemsOf(p);
   const ids = solo === "mix" ? p.tracks.map((t) => t.id) : stems[ROLE[solo]];
+  if (!ids.length && solo === "voice" && voices(p).length) throw new Error("The voice here is the video's own sound, which plays only in mix: leave solo out, and mute the music's track (edit_track) to hear it alone.");
   if (!ids.length) throw new Error(`No ${ROLE[solo as Exclude<Solo, "mix">]} tracks to hear. describe_project names each audio track's role; edit_track update role sets one.`);
   const heard = solo === "mix" ? p : isolateTracks(p, ids);
   const signal = projectWork.capture();

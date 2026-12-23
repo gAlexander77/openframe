@@ -45,8 +45,8 @@ async (page) => {
   const tools = (await rpc("tools/list")).result.tools;
   const overview = (await call("help"))[0].text;
   details.guideOnce = {
-    // The browser build adds its word on export to the instructions.
-    ok: init.instructions.length < 800 && overview.includes("To make a video:") && !tools.some((t) => t.description.includes("To make a video:") || t.description.includes(init.instructions.slice(0, 80))),
+    // Under 700 (mcp.test.ts) and the browser build's word on export.
+    ok: init.instructions.length < 950 && overview.includes("To make a video:") && !tools.some((t) => t.description.includes("To make a video:") || t.description.includes(init.instructions.slice(0, 80))),
     instructions: init.instructions.length,
     initializeBytes: JSON.stringify(init).length,
     toolsListBytes: JSON.stringify(tools).length,

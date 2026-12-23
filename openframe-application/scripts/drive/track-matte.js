@@ -61,7 +61,9 @@ async (page) => {
   // Inside the O's stroke (left side of the ring), its hole, and a corner.
   // The hole's point keeps off x 0.5, the green/magenta bar border, where
   // a viewer a pixel narrower samples a blend of the two.
-  const ring = [0.5 - 0.09, 0.45], hole = [0.52, 0.45], corner = [0.08, 0.1];
+  // The ring's point is mid-stroke in the bundled Inter and in the system
+  // fonts that stood in for it.
+  const ring = [0.5 - 0.105, 0.45], hole = [0.52, 0.45], corner = [0.08, 0.1];
   const exec = (name, args) => page.evaluate(({ name, args }) => window.videoEditor.exec(name, args), { name, args });
 
   await exec("set_track_matte", { clip_id: ids.bars, matte_clip_id: ids.text, mode: "alpha" });

@@ -10,17 +10,18 @@ import { measureMix } from "../engine/mixdown";
 import { useSyncExternalStore } from "react";
 import { assetsOf, trackRole } from "../lib/audioRoles";
 import { normalizeGain } from "../lib/analysis/loudness";
+import { titleZone } from "../lib/align";
 import type { Rect01 } from "../lib/analysis/subject";
 import type { Word } from "../lib/captions";
 import { placeClipText } from "../lib/clipTemplate";
-import { runCommand } from "../lib/commands";
+import { LockedTrackError, runCommand } from "../lib/commands";
 import { checkProject } from "../lib/designCheck";
 import { DEFAULT_EDIT_STYLE, EDIT_STYLE_IDS, EDIT_STYLES, type Cue, type EditStyle, joinRanges, type KeyMoment, keyMoments, placeCues, type PlacedCue, planCuts, spacedSounds, wholeWords, WORD_SLACK } from "../lib/editStyles";
 import { punchInCuts, punchMoments } from "../lib/punchIn";
 import { cutRanges, splitAtSourceTimes } from "../lib/project/cut";
 import { clipForAsset, createTrack } from "../lib/project/defaults";
 import { addClip, addTrack, clipEnd, deleteClips, findClip, getAsset, mainTrack, projectDuration, pruneEmptyTracks, setLevel, sourceTimeAt, updateClip } from "../lib/project/ops";
-import type { Asset, Id, Project, VideoClip, VisualClip } from "../lib/project/types";
+import type { Asset, Id, Project, TextClip, VideoClip, VisualClip } from "../lib/project/types";
 import { canvasSize } from "../lib/canvas";
 import { headFocus, headIn, headsOn, inPixels } from "../lib/heads";
 import type { SubjectNote } from "../lib/reframe";
@@ -28,7 +29,7 @@ import { withScripts } from "../lib/scriptWords";
 import { SFX } from "../lib/sfx";
 import { framesToSeconds, secondsToFrames } from "../lib/time";
 import { timelineWords } from "../lib/transcript";
-import { reshape, type VersionRatio } from "../lib/versions";
+import { boxOf, reshape, type VersionRatio } from "../lib/versions";
 import { analyzeScenes, analyzeSilences, duckUnderSpeech, knownCuts } from "./ai";
 import { autoCaptions } from "./captions";
 import { measureForCheck } from "./check";
@@ -39,8 +40,8 @@ import { projectWork } from "./projectWork";
 import { addSoundEffects } from "./sfx";
 import { store } from "./store";
 import { lookAtShots } from "./subjects";
-import { clipWords, hearClip, keepHeard, type SpeechClip, speechClips } from "./transcript";
-import { dismiss, toast, updateToast } from "./toast";
+import { clipWords, hearClip, keepHeard, type SpeechClip, voices } from "./transcript";
+import { toast } from "./toast";
 
 export interface StyleRequest {
   style?: string;
@@ -63,6 +64,8 @@ export interface ShortRequest extends StyleRequest {
   file?: string;
   start?: number;
   end?: number;
+  /** Passages in the order they play, instead of start and end. */
+  parts?: { start: number; end: number }[];
   max_length?: number;
   ratio?: VersionRatio;
   keep_pauses?: boolean;
@@ -79,13 +82,6 @@ export const added = (before: Project, after: Project) => {
   const had = ids(before);
   return after.tracks.flatMap((t) => t.clips.filter((c) => !had.has(c.id)).map((c) => c.id));
 };
-
-/** The clips that talk: everything with sound that is not music, an effect
- * or a silenced cutaway. */
-function voices(p: Project): SpeechClip[] {
-  const role = assetsOf(p);
-  return p.tracks.filter((t) => !t.muted && !["music", "effects", "ambience"].includes(trackRole(t, role) ?? "")).flatMap((t) => speechClips(p, t)).filter((c) => !c.disabled && c.volume > 0);
-}
 
 /** Problems with a request, every one of them, before anything is made. */
 export function styleProblems(p: Project | null, a: StyleRequest): string[] {
@@ -119,6 +115,19 @@ function withoutStyle(p: Project): Project {
   });
   const { autoEdit: _was, ...rest } = punchInCuts(p, { off: true }).project;
   return rest;
+}
+
+/** The captions under the head, not over its mouth. On a tall canvas always
+ * as low as the tallest of them clears what the phone apps draw over the
+ * bottom, which is where the design check draws the line too. */
+export function captionsLow(p: Project, head?: Rect01): Project {
+  const captions = p.tracks.flatMap((t) => t.clips).filter((c): c is TextClip => c.type === "text" && !!c.caption);
+  const tall = p.height > p.width;
+  if (!captions.length || (!tall && !head)) return p;
+  const reach = Math.max(...captions.map((c) => boxOf(p, c).bottom / p.height - 0.5 - c.transform.y));
+  const y = Math.floor(1000 * (tall ? 0.5 - titleZone(p).bottom - reach : Math.min(0.36, head!.bottom - 0.5 + 0.07))) / 1000;
+  const now = captions[0].transform.y;
+  return now < y && (tall || now > head!.top - 0.5) ? runCommand(p, "set_caption_look", { y }) : p;
 }
 
 /** A slow push from the clip's own framing to `k` times it. A clip whose
@@ -176,17 +185,23 @@ function graded(p: Project, grade: EditStyle["grade"]): Project {
   return runCommand(p, "set_filter", { clip_id: added(before, p)[0], type: grade.filter, intensity: grade.intensity });
 }
 
+/** A head measured taller than this share of the frame is a close-up. */
+const CLOSE_UP = 0.25;
+
 /** A title in the style's own type: in the band over the speaker, else
  * wherever it is clear of the head on screen then (canvas fractions) and of
- * the captions. A face that fills the frame leaves only its forehead
- * (`tight`); no `id` when there is no room at all. */
+ * the captions. A close-up fills the frame and leaves only its forehead
+ * (`tight`): the head is measured as the upper half of the person, which on
+ * a close-up ends at the eyes, so "under the head" would be on the nose.
+ * No `id` when there is no room at all. */
 export function titled(p: Project, text: string, start: number, end: number, style: EditStyle, head?: Rect01): { project: Project; id?: Id; tight?: boolean } {
   const before = p;
   p = runCommand(p, "add_text", { text, start, duration: end - start, x: p.height > p.width ? -0.04 : 0, y: -0.27, style: style.hook });
   const [id] = added(before, p);
   const face = head ? [inPixels(p, head)] : [], under = { left: 0, right: p.width, top: p.height * 0.32, bottom: p.height };
   let placed = { project: p, findings: [] as unknown[] }, tight = false;
-  for (const avoid of [[...face, under], face, [under]]) {
+  const close = !!head && head.bottom - head.top > CLOSE_UP;
+  for (const avoid of [[...face, under], ...(close ? [[under], face] : [face, [under]])]) {
     placed = placeClipText(p, id, "hook", { layout: "full" }, avoid);
     tight = !!head && avoid.length === 1 && avoid[0] === under;
     if (!placed.findings.length) break;
@@ -203,6 +218,8 @@ export interface StyleAnswer {
   key_moments: { text: string; at: number }[];
   cues: { phrase?: string; at: number; until: number }[];
   hook: boolean;
+  /** A thin line along the bottom that fills as the video plays. */
+  progress_bar?: boolean;
   music?: { clip_id: string; under_voice_lu: number };
   loudness?: number;
   findings: ReturnType<typeof checkProject>["findings"];
@@ -291,13 +308,7 @@ export async function dress(a: StyleRequest, signal: AbortSignal, step: (n: numb
     if (captions && key.length) store.edit("Key words", (p) => key.reduce((q, w) => {
       try { return runCommand(q, "highlight_words", { words: [w] }); } catch { return q; }
     }, p));
-    // Under a head in the middle of the frame, not over its mouth.
-    if (head && name !== "stack") store.edit("Captions clear of the face", (p) => {
-      // Two lines there still clear what the phone apps draw over the bottom.
-      const y = Math.min(p.height > p.width ? 0.09 : 0.36, head.bottom - 0.5 + 0.07);
-      const now = p.tracks.flatMap((t) => t.clips).find((c) => c.type === "text" && c.caption);
-      return now && "transform" in now && now.transform.y < y && now.transform.y > head.top - 0.5 ? runCommand(p, "set_caption_look", { y: +y.toFixed(3) }) : p;
-    });
+    if (name !== "stack") store.edit("Captions clear of the face", (p) => captionsLow(p, head));
   }
 
   step(0.55, "Titles");
@@ -346,8 +357,13 @@ export async function dress(a: StyleRequest, signal: AbortSignal, step: (n: numb
     step(0.75, "Music");
     await attempt("Music", async () => {
       const role = assetsOf(doc());
-      let clip = doc().tracks.filter((t) => trackRole(t, role) === "music").flatMap((t) => t.clips)[0]?.id;
+      const there = doc().tracks.filter((t) => trackRole(t, role) === "music" && !t.muted && t.clips.length);
+      let clip = there[0]?.clips[0]?.id;
       if (asked?.asset_id || asked?.style || !clip) {
+        if (there.length) {
+          store.edit("Mute the other music", (p) => ({ ...p, tracks: p.tracks.map((t) => (there.some((x) => x.id === t.id) ? { ...t, muted: true } : t)) }));
+          notes.push(`The music that was there (${there.map((t) => t.name).join(", ")}) is muted, not deleted: two songs would play at once.`);
+        }
         const song = asked?.asset_id;
         if (song) {
           store.edit("Music", (p) => ({ ...p, assets: p.assets.map((x) => (x.id === song ? { ...x, role: "music" as const } : x)) }));
@@ -381,10 +397,14 @@ export async function dress(a: StyleRequest, signal: AbortSignal, step: (n: numb
   let measured = await measure();
   stop();
   // Plain letters over a bright shot: a thin outline on every caption, which
-  // on the dark shots is not seen.
-  const faint = doc().tracks.flatMap((t) => t.clips).some((c) => c.type === "text" && c.caption && !c.style.stroke && !c.style.background && (measured?.contrast?.[c.id]?.ratio ?? 21) < 3);
-  if (faint) {
-    store.edit("Captions that read", (p) => runCommand(p, "set_caption_look", { style: { stroke: { color: "#000000", width: 2 } } }));
+  // on the dark shots is not seen; a dark box behind a title.
+  const faint = doc().tracks.filter((t) => !t.locked).flatMap((t) => t.clips).filter((c) => c.type === "text" && !c.style.stroke?.width && !c.style.background && (measured?.contrast?.[c.id]?.ratio ?? 21) < 3 && (c.caption || mine.includes(c.id)));
+  if (faint.length) {
+    const titles = faint.filter((c) => c.type === "text" && !c.caption);
+    await attempt("Words that read", async () => store.edit("Words that read", (p) => titles.reduce(
+      (q, c) => runCommand(q, "set_text", { clip_id: c.id, style: { background: { color: "#000000a6", padding: 14, radius: 10 } } }),
+      titles.length < faint.length ? runCommand(p, "set_caption_look", { style: { stroke: { color: "#000000", width: 2 } } }) : p,
+    )));
     measured = await measure();
     stop();
   }
@@ -402,6 +422,7 @@ export async function dress(a: StyleRequest, signal: AbortSignal, step: (n: numb
     key_moments: moments.map((m) => ({ text: m.text, at: +m.at.toFixed(2) })),
     cues: placed.map((c) => ({ ...(c.phrase ? { phrase: c.phrase } : {}), at: +c.start.toFixed(2), until: +c.end.toFixed(2) })),
     hook: hooked,
+    ...(style.bar ? { progress_bar: true } : {}),
     ...(music ? { music } : {}),
     ...(mix && Number.isFinite(mix.integrated) ? { loudness: +mix.integrated.toFixed(1) } : {}),
     findings,
@@ -409,38 +430,54 @@ export async function dress(a: StyleRequest, signal: AbortSignal, step: (n: numb
   };
 }
 
-let working = false;
+interface Working { label: string; text: string; progress: number; cancel: () => void }
+let working: Working | null = null;
 const watchers = new Set<() => void>();
-const setWorking = (on: boolean) => {
-  working = on;
+const setWorking = (now: Working | null) => {
+  working = now;
   watchers.forEach((w) => w());
 };
-/** Is a pass running? */
-export const useStyling = () => useSyncExternalStore((w) => { watchers.add(w); return () => void watchers.delete(w); }, () => working);
+/** The pass being made, if one is. It owns the timeline until it ends:
+ * WorkingDialog holds the editor, passRunning the agents' edits. */
+export const useWorking = () => useSyncExternalStore((w) => { watchers.add(w); return () => void watchers.delete(w); }, () => working);
+export const passRunning = () => working?.label;
+const alone = () => { if (working) throw new Error(`"${working.label}" is still at work: wait for it, or cancel it`); };
 
-/** One progress toast, one undo step and one cancel for the whole pass. */
+/** One undo step and one cancel for the whole pass. Canceled or failed, the
+ * timeline is as it was: nobody asked for half a style. */
 export async function pass<T>(label: string, work: (signal: AbortSignal, step: (n: number, text: string) => void) => Promise<T>): Promise<T> {
-  if (working) throw new Error("Another edit is still being made: wait for it, or cancel it");
-  setWorking(true);
-  const cancel = new AbortController();
+  alone();
+  const cancel = new AbortController(), owner = Symbol(label);
   const signal = AbortSignal.any([cancel.signal, projectWork.capture()]);
-  const tid = toast(label, "progress", undefined, { label: "Cancel", run: () => cancel.abort() });
-  store.beginRun();
+  const now = { label, text: "Starting", progress: 0, cancel: () => cancel.abort() };
+  setWorking(now);
+  store.beginRun(owner);
   try {
-    return await projectWork.within(signal, () => work(signal, (n, text) => updateToast(tid, { progress: n, text: `${label}: ${text}` })));
+    return await projectWork.within(signal, () => work(signal, (progress, text) => setWorking({ ...now, text, progress })));
+  } catch (e) {
+    store.cancelRun(owner);
+    throw e;
   } finally {
-    store.endRun();
-    dismiss(tid);
-    setWorking(false);
+    store.endRun(owner);
+    setWorking(null);
   }
+}
+
+/** A locked track the pass would change: said before a minute of work. */
+function lockedFor(p: Project, a: StyleRequest) {
+  const talk = new Set(voices(p).map((c) => c.id)), roles = assetsOf(p);
+  return p.tracks.find((t) => t.locked && (t.main || (a.music !== false && trackRole(t, roles) === "music") || t.clips.some((c) => talk.has(c.id) || p.autoEdit?.clips.includes(c.id) || (a.captions !== false && c.type === "text" && c.caption))));
 }
 
 /** apply_edit_style: a style on what is on the timeline now, in place of
  * the one put there before. */
 export async function applyEditStyle(a: StyleRequest = {}): Promise<StyleAnswer> {
+  alone();
   if (store.get().nest.length) store.closeCompound(0);
   const p = store.get().project;
   refuse(styleProblems(p, a));
+  const stuck = lockedFor(p, a);
+  if (stuck) throw new LockedTrackError(stuck, "apply_edit_style");
   if (!mainTrack(p).clips.length) throw new Error("The main track is empty: place the talking video first (add_media_clip), or make_short starts from a recording");
   const done = await pass("Styling the edit", (signal, step) => dress(a, signal, step));
   toast(`${STYLES[done.style].label} style applied`);
@@ -449,7 +486,7 @@ export async function applyEditStyle(a: StyleRequest = {}): Promise<StyleAnswer>
 
 export interface ShortAnswer extends StyleAnswer {
   project: { id: string; name: string; width: number; height: number };
-  source: { asset_id: string; from: number; to: number };
+  source: { asset_id: string; from?: number; to?: number; parts?: { from: number; to: number }[] };
   /** Seconds of pauses, fillers and dead air taken out. */
   cut_seconds: number;
   shots: number;
@@ -462,13 +499,15 @@ const SHORT_MAX = 60;
  * project ends the work of the one before, so a tool call opens it before
  * its job starts (lib/mcp.ts AppTool.open). */
 export async function openShort(a: ShortRequest): Promise<void> {
+  alone();
   const source = store.document();
   const problems = styleProblems(source, a);
   if (!a.asset_id === !a.file) problems.push("give asset_id (an imported video) or file (a path or URL), one of them");
   const from = a.asset_id ? getAsset(source, a.asset_id) : undefined;
   if (a.asset_id && !from) problems.push(`no asset ${a.asset_id}; describe_project lists them`);
   if (from && from.kind !== "video") problems.push(`${from.name} is not a video`);
-  if (a.start !== undefined && a.end !== undefined && a.end - a.start < 1) problems.push("end must be at least a second after start");
+  if (a.parts && (a.start !== undefined || a.end !== undefined)) problems.push("give parts, or start and end, not both");
+  for (const [i, x] of (a.parts ?? [a]).entries()) if (x.start !== undefined && x.end !== undefined && x.end - x.start < 1) problems.push(`${a.parts ? `parts[${i}]: ` : ""}end must be at least a second after start`);
   refuse(problems);
   const file = from?.name ?? a.file!.split(/[\\/]/).at(-1)!;
   await openWith(a.name ?? a.hook ?? `${file.replace(/\.\w+$/, "")} short`, [a.asset_id, a.second_asset_id, a.music ? a.music.asset_id : undefined, ...(a.cues ?? []).map((c) => c.asset_id)]);
@@ -476,6 +515,7 @@ export async function openShort(a: ShortRequest): Promise<void> {
 
 /** A new project holding these assets of the open one, and its brand kit. */
 export async function openWith(name: string, assetIds: (Id | undefined)[]): Promise<void> {
+  alone();
   const source = store.document();
   const wanted = new Set([...assetIds, ...Object.values(source.brand?.logos ?? {})]);
   const carried = source.assets.filter((x) => wanted.has(x.id));
@@ -504,15 +544,19 @@ export async function makeShort(a: ShortRequest): Promise<ShortAnswer> {
     step(0.02, "Opening the recording");
     const asset = a.file ? await importOne(a.file, signal) : getAsset(store.get().project, a.asset_id!);
     if (!asset || asset.kind !== "video") throw new Error("The recording is not a video");
-    const begin = Math.max(0, a.start ?? 0), until = Math.min(asset.duration, a.end ?? asset.duration), max = a.max_length ?? SHORT_MAX;
-    if (until - begin < 1) throw new Error(`start and end must leave at least a second of the ${asset.duration.toFixed(1)} s recording`);
+    const max = a.max_length ?? SHORT_MAX;
     const notes: string[] = [];
-    // Listening to an hour to use its first minute wastes the hour: pauses
-    // rarely take out more than half.
-    const to = Math.min(until, begin + max * 2.5);
-    if (a.end === undefined && asset.duration - begin > max * 1.5) notes.push(`The recording is ${Math.round(asset.duration)} s long and no end was given, so the short starts at ${begin} s and stops by ${max} s of it. To choose the moment, read get_transcript's sentences and pass start and end.`);
-    // A little more on both sides, for the words start and end fall inside.
-    const lo = Math.max(0, begin - WORD_SLACK), hi = Math.min(asset.duration, to + WORD_SLACK);
+    const parts = (a.parts?.length ? a.parts : [a]).map((x) => {
+      const begin = Math.max(0, x.start ?? 0), until = Math.min(asset.duration, x.end ?? asset.duration);
+      if (until - begin < 1) throw new Error(`start and end must leave at least a second of the ${asset.duration.toFixed(1)} s recording`);
+      // Listening to an hour to use its first minute wastes the hour: pauses
+      // rarely take out more than half.
+      const to = Math.min(until, begin + max * 2.5);
+      // A little more on both sides, for the words start and end fall inside.
+      return { begin, to, lo: Math.max(0, begin - WORD_SLACK), hi: Math.min(asset.duration, to + WORD_SLACK) };
+    });
+    const { begin } = parts[0];
+    if (!a.parts?.length && a.end === undefined && asset.duration - begin > max * 1.5) notes.push(`The recording is ${Math.round(asset.duration)} s long and no end was given, so the short starts at ${begin} s and stops by ${max} s of it. To choose the moment, read get_transcript's sentences and pass start and end.`);
     const w = asset.width ?? 1920, h = asset.height ?? 1080;
     // Full HD whatever the source: the titles are drawn at this size.
     const [width, height] = canvasSize(w, h, 1080);
@@ -522,29 +566,49 @@ export async function makeShort(a: ShortRequest): Promise<ShortAnswer> {
     const media = asset;
     store.edit("Recording", (p) => {
       p = { ...p, width, height, canvasFixed: true, fps };
-      const clip = clipForAsset(media, 0, fps) as VideoClip;
-      return addClip(p, mainTrack(p).id, { ...clip, in: lo, duration: Math.max(1, secondsToFrames(hi - lo, fps)) });
+      return parts.reduce((q, { lo, hi }) => addClip(q, mainTrack(q).id, { ...(clipForAsset(media, projectDuration(q), fps) as VideoClip), in: lo, duration: Math.max(1, secondsToFrames(hi - lo, fps)) }), p);
     });
-    const whole = mainTrack(store.get().project).clips[0] as VideoClip & SpeechClip;
+    const wholes = [...mainTrack(store.get().project).clips].sort((x, y) => x.start - y.start) as (VideoClip & SpeechClip)[];
+    /** One reading of each part, in turn: they share a decoder and a model. */
+    const each = async <T>(read: (c: VideoClip & SpeechClip) => Promise<T>) => {
+      const out: (T | undefined)[] = [];
+      for (const c of wholes) out.push(await read(c).catch(quiet));
+      return out;
+    };
     step(0.05, "Listening and looking");
     const style = STYLES[a.style ?? DEFAULT_EDIT_STYLE];
     const quiet = (e: unknown) => { signal.throwIfAborted(); notes.push(e instanceof Error ? e.message : String(e)); return undefined; };
     // Three readings of one recording, none of which edits: side by side.
     const [cuts, silences, heard] = await Promise.all([
-      knownCuts(media.src)?.filter((t) => t > lo && t < hi) ?? analyzeScenes(whole.id).then((s) => s.cuts).catch(quiet),
-      media.hasAudio && !a.keep_pauses ? analyzeSilences(whole.id, { minSilence: style.pause, padding: 0.1 }).catch(quiet) : undefined,
-      media.hasAudio ? hearClip(store.get().project, whole, {}, signal).catch(quiet) : undefined,
+      knownCuts(media.src) ?? each((c) => analyzeScenes(c.id)).then((all) => all.flatMap((s) => s?.cuts ?? [])),
+      media.hasAudio && !a.keep_pauses ? each((c) => analyzeSilences(c.id, { minSilence: style.pause, padding: 0.1 })) : [],
+      media.hasAudio ? each((c) => hearClip(store.get().project, c, {}, signal)) : [],
     ]);
     signal.throwIfAborted();
-    const [first, last] = wholeWords(heard?.words ?? [], begin, to);
-    const plan = planCuts(heard?.words ?? [], silences?.ranges ?? [], { from: first, to: last, max, keepPauses: a.keep_pauses });
-    const out = joinRanges([{ start: lo, end: first }, ...plan.ranges, { start: last, end: hi }], lo, hi);
-    if (plan.seconds < 0.5) throw new Error("Nothing is left after the pauses are cut: is there speech in this stretch? keep_pauses keeps it whole");
+    let room = max;
+    const plans = parts.map(({ begin, to, lo, hi }, i) => {
+      const words = heard[i]?.words ?? [], [first, last] = wholeWords(words, begin, to);
+      if (i && room < 1) return { first, last, seconds: 0, out: [{ start: lo, end: hi }] };
+      const plan = planCuts(words, silences[i]?.ranges ?? [], { from: first, to: last, max: room, keepPauses: a.keep_pauses });
+      room -= plan.seconds;
+      return { first, last: plan.stoppedAt ?? last, seconds: plan.seconds, out: joinRanges([{ start: lo, end: first }, ...plan.ranges, { start: last, end: hi }], lo, hi) };
+    });
+    const kept = plans.reduce((n, x) => n + x.seconds, 0), unused = plans.filter((x) => !x.seconds).length;
+    if (unused && kept) notes.push(`${max} s is full after ${plans.length - unused} of the ${plans.length} parts: raise max_length, or shorten a part.`);
+    if (kept < 0.5) throw new Error("Nothing is left after the pauses are cut: is there speech in this stretch? keep_pauses keeps it whole");
 
     step(0.4, "Framing the speaker");
     // Framed shot by shot before the pauses go: pieces of one shot then
     // share one framing, and a cut between them does not jump.
-    if (cuts?.length) store.edit("Split at the shots", (p) => splitAtSourceTimes(p, whole.id, cuts));
+    /** Which part each clip came from. */
+    const of = new Map(wholes.map((c, i) => [c.id, i]));
+    store.edit("Split at the shots", (p) => wholes.reduce((q, c, i) => {
+      const inside = cuts.filter((t) => t > parts[i].lo && t < parts[i].hi);
+      if (!inside.length) return q;
+      const next = splitAtSourceTimes(q, c.id, inside);
+      for (const id of added(q, next)) of.set(id, i);
+      return next;
+    }, p));
     const subjects: SubjectNote[] = [];
     const shots = mainTrack(store.get().project).clips.length;
     const looks = await lookAtShots(store.get().project, signal);
@@ -561,7 +625,8 @@ export async function makeShort(a: ShortRequest): Promise<ShortAnswer> {
       for (const { id } of [...mainTrack(p).clips]) {
         const c = findClip(p, id)?.clip as VideoClip | undefined;
         if (!c) continue;
-        const own = joinRanges(out, c.in, sourceTimeAt(c, clipEnd(c), p.fps));
+        const plan = plans[of.get(id) ?? 0];
+        const own = joinRanges(plan.out, c.in, sourceTimeAt(c, clipEnd(c), p.fps));
         if (own.length) p = cutRanges(p, id, own, true).project;
       }
       return p;
@@ -571,8 +636,8 @@ export async function makeShort(a: ShortRequest): Promise<ShortAnswer> {
     toast(`${p.name}: ${done.seconds.toFixed(0)} s, ready to review`);
     return {
       project: { id: p.id, name: p.name, width: p.width, height: p.height },
-      source: { asset_id: media.id, from: +first.toFixed(2), to: +(plan.stoppedAt ?? last).toFixed(2) },
-      cut_seconds: +((plan.stoppedAt ?? last) - first - plan.seconds).toFixed(2),
+      source: { asset_id: media.id, ...(a.parts?.length ? { parts: plans.filter((x) => x.seconds).map((x) => ({ from: +x.first.toFixed(2), to: +x.last.toFixed(2) })) } : { from: +plans[0].first.toFixed(2), to: +plans[0].last.toFixed(2) }) },
+      cut_seconds: +plans.reduce((n, x) => n + (x.seconds ? x.last - x.first - x.seconds : 0), 0).toFixed(2),
       shots,
       ...done,
       notes: [...notes, ...done.notes],

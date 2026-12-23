@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { runCommand } from "./commands";
 import { beatHits, hasBeats, montage, shotsOf } from "./montage";
-import { createProject } from "./project/defaults";
+import { clipForAsset, createProject, createTrack } from "./project/defaults";
 import { mainTrack } from "./project/ops";
 import type { Asset, Project, VideoClip } from "./project/types";
 
@@ -32,6 +32,21 @@ describe("montage", () => {
     const [a, b, c] = ids(p);
     const clips = mainTrack(montage(p, { clips: [c, b] }, 1).project).clips;
     expect(clips.map((x) => [x.id, x.start, x.duration])).toEqual([[a, 0, 120], [b, 120, 15], [c, 135, 15]]);
+  });
+
+  it("keeps the shots the beats ran out before: on the main track after the last, on another where they were", () => {
+    let p = film(3); // two shots' worth
+    const [a, b, c] = ids(p);
+    const m = montage(p, { clips: [a, b, c] }, 1);
+    expect(m).toMatchObject({ ids: [a, b], left: 1 });
+    expect(ids(m.project)).toEqual([a, b, c]);
+    const kept = mainTrack(m.project).clips;
+    expect(kept.at(-1)!.duration).toBe(120);
+    expect(kept.at(-1)!.start).toBe(kept.at(-2)!.start + kept.at(-2)!.duration);
+    const over = { ...clipForAsset(video("a"), 270, p.fps), id: "over", duration: 60 };
+    p = { ...p, tracks: [{ ...createTrack("video", "Over"), clips: [over] }, ...p.tracks] };
+    const q = montage(p, { clips: [a, b, c, over.id] }, 1).project;
+    expect(q.tracks.filter((t) => !t.main).flatMap((t) => t.clips)).toEqual([over]);
   });
 
   it("lays library media after what is there, and says what the beats ran out before", () => {

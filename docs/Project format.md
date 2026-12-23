@@ -56,7 +56,9 @@ Everything not given gets its default. This is a complete file:
 ```
 Project { schema: 1, id, name, width, height, canvasFixed?, fps, sampleRate, background,
           assets: Asset[], mediaFolders?: string[], tracks: Track[], markers: Marker[], luts?: LutFile[],
-          compounds?: Compound[], brand?: Brand }
+          compounds?: Compound[], brand?: Brand,
+          autoEdit?: { style, clips: clip ids, pushed?: clip ids } }   (the edit style last applied: what
+          it added and pushed in on, which the next style takes away first)
 Brand   { name?, colors: { primary, secondary, accent, background, text },
           fonts: { heading, body }, logos?: { main?, light?, dark?, icon? } (image asset ids),
           url?, tagline? }   (set_brand; a logo whose asset is gone is dropped on load)

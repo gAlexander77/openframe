@@ -115,6 +115,12 @@ describe("findSilences", () => {
     expect(findSilences(pcm, RATE, { minSpeech: 0, minSilence: 0.6 }).ranges).toEqual([]);
   });
 
+  it("a short syllable between two short gaps is speech", () => {
+    // 0.1 s quiet, 0.06 s of sound, 0.1 s quiet, inside a second of talk either side.
+    const pcm = synth(2.26, (t) => t < 1 || (t >= 1.1 && t < 1.16) || t >= 1.26);
+    expect(findSilences(pcm, RATE, { minSilence: 0.2, padding: 0.02 }).ranges).toEqual([]);
+  });
+
   it("does not chatter when the level hovers at the threshold", () => {
     // Alternating windows at -49 and -51 dBFS around a -50 threshold: with
     // hysteresis this is one state, not a comb of tiny silences.

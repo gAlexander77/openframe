@@ -9,6 +9,7 @@ import { PlayerPanel } from "./components/Player";
 import { ScopesPanel } from "./components/Scopes";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { PreferencesDialog } from "./components/PreferencesDialog";
+import { WorkingDialog } from "./components/WorkingDialog";
 import { Splitter } from "./components/Splitter";
 import { Timeline } from "./components/Timeline";
 import { TitleBar } from "./components/TitleBar";
@@ -180,6 +181,7 @@ export default function App() {
       {prefs && <PreferencesDialog onClose={() => setPrefs(false)} />}
       <DragGhost />
       <ExportDialog />
+      <WorkingDialog />
       <Toasts />
     </div>
   );

@@ -40,6 +40,21 @@ async (page) => {
   details.short = { ok: bold.width === 1080 && bold.height === 1920 && bold.seconds > 5 && bold.seconds < 9 && bold.main >= 4 && bold.punched > 0 && bold.adjust === 1 && bold.music === 1 && bold.titles.includes("Nobody tells you this") && bold.captions.join(" ").toLowerCase().includes("ninety") && bold.look === "pop", ...bold, ids: undefined, styled: bold.styled.length };
   await shot("styles-short");
 
+  // ---- while one is made the editor and agents wait; canceled, nothing changed
+  const doc = () => page.evaluate(() => JSON.stringify(window.videoEditor.project().tracks));
+  const was = await doc();
+  await tab.getByRole("button", { name: "Quiet word" }).click();
+  await tab.getByRole("button", { name: "Apply to timeline" }).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.waitFor();
+  const told = await page.evaluate(async () => (await window.videoEditor.mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_text", arguments: { text: "x", start: 0, duration: 1 } } })).result);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+z");
+  const stayed = await dialog.isVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  details.canceled = { ok: stayed && !!told.isError && told.content[0].text.includes("still at work") && (await doc()) === was, stayed, told: told.content[0].text.slice(0, 80) };
+
   // ---- another style takes the place of the first; one undo brings it back
   await tab.getByRole("button", { name: "Moving pill" }).click();
   await tab.getByRole("button", { name: "Apply to timeline" }).click();
@@ -62,11 +77,17 @@ async (page) => {
     const out = {}, clips = () => window.videoEditor.project().tracks.flatMap((t) => t.clips.map((c) => ({ ...c, track: t.name })));
     const fps = window.videoEditor.project().fps, sec = (f) => (f * fps.den) / fps.num;
     const [b] = await window.videoEditor.import([{ name: "shots.mp4", src: location.origin + "/fixtures/media/three-shots.mp4" }]);
-    const cued = await call("apply_edit_style", { style: "clean", cues: [{ phrase: "the OLD factory", asset_id: b.id }, { phrase: "nobody said this", text: "No" }] });
+    // A song of the user's own: asked for other music, it is muted and kept.
+    const [song] = await window.videoEditor.import([{ name: "song.mp3", src: location.origin + "/fixtures/media/music-30s.mp3" }]);
+    window.videoEditor.exec("add_media_clip", { asset_id: song.id, start: 0, duration: 5 });
+    const cued = await call("apply_edit_style", { style: "clean", music: { style: "lofi" }, cues: [{ phrase: "the OLD factory", asset_id: b.id }, { phrase: "nobody said this", text: "No" }] });
     const cut = clips().find((c) => c.track === "Cutaways"), word = clips().find((c) => c.caption && /old|factory/i.test(c.text));
     // The word's own time inside its caption.
     const at = word.start + (word.wordTimes?.[word.text.toLowerCase().split(/\s+/).indexOf("the")] ?? 0);
     out.cue = { ok: !!cut && sec(at - cut.start) >= 0 && sec(at - cut.start) <= 0.3 && cut.volume === 0 && cued.notes.some((n) => n.includes("nobody said this")), before: cut && sec(at - cut.start), notes: cued.notes, error: cued.error };
+    const beds = window.videoEditor.project().tracks.filter((t) => t.kind === "audio" && t.clips.some((c) => c.duration > 60) && t.name !== "SFX");
+    const own = beds.find((t) => t.clips.some((c) => c.assetId === song.id));
+    out.one_song = { ok: own?.muted === true && beds.some((t) => t !== own && !t.muted) && cued.notes.some((n) => n.includes("muted, not deleted")), beds: beds.map((t) => [t.name, !!t.muted, t.clips.length]) };
     // Two at once run one after the other: the second takes the first's place.
     const both = await Promise.all([call("apply_edit_style", { style: "clean", music: false }), call("apply_edit_style", { style: "quiet", music: false })]);
     const looks = new Set(clips().filter((c) => c.caption).map((c) => c.style.font));

@@ -1858,7 +1858,11 @@ where they come from: [[Short-form edit styles]].
 - **Make a short** (`make_short`): a recording, or a stretch of one, in a new
   vertical project. Framed on the speaker shot by shot, pauses and fillers
   cut, stopped at a sentence's end within the length asked for, then the
-  style. What was already heard in the recording is not heard again.
+  style. `parts` takes several passages, in the order to play them. What was
+  already heard in the recording is not heard again.
+- **While one is being made** the editor shows its progress and waits, with
+  Cancel. Canceled or failed, the timeline is as it was. A locked track it
+  would change is named before it starts.
 - **Build a video** (`build_video`, agents only): shots in order from a plan,
   each with its picture, spoken line, region, move, title, callout,
   transition and sound. The lines' voices set the shots' lengths and the
@@ -1870,6 +1874,9 @@ where they come from: [[Short-form edit styles]].
 - **Key words**: the ones given, else numbers and strong words, colored in
   the captions and punched in on (1.3 times in Bold punch) until the phrase
   ends. `punch_in_cuts` takes the same `moments` by itself.
+- **Words stay whole**: transcripts are laid over the pauses in the sound, and
+  the check names a cut that goes through a word (`cut_in_word`) with the
+  trim that keeps it.
 - **Limits**: the speaker is found by what stands out, not by a face
   detector, so two people or a busy background can be framed wrong; the
   answer's `framing` says when a frame cuts its subject.

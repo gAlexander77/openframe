@@ -44,6 +44,23 @@ title) is left out and named in `notes`; the rest is still made.
 Opening a project ends the jobs of the one before, which ended the call that
 had just opened it. The same call sent again follows the running job.
 
+**A pass owns the timeline until it ends.** It takes a minute or more and is
+one undo step, so an edit made in between joined that step and an undo pulled
+the ground from under it. While one runs the editor waits behind a dialog with
+one button, Cancel; undo and redo wait; an agent's edit is refused with the job
+to wait for. Canceled or failed, the timeline is exactly as it was. What would
+stop it halfway (a locked track, a second pass) is said before it starts.
+
+**A short may be cut from several passages.** `parts` lists stretches of the
+recording in the order to play them, so the strongest sentence can open. Each
+is laid, read and cut by its own plan, and they share one length limit.
+
+**Word times are pulled onto the sound.** Whisper's stamps are off by up to
+0.6 s beside a pause, which is where cuts fall. Every transcript is laid over
+the pauses measured in the same audio (`onSound`, `lib/transcript.ts`): a word
+does not start or end inside one. `check_project` says when a cut still goes
+through a word (`cut_in_word`).
+
 **What was heard comes along.** Reading a transcript to choose the moment and
 then hearing the same minute again cost 40 s of a short's time, so the words
 and shot list of a file move into the new project with it.
@@ -64,5 +81,11 @@ and shot list of a file move into the new project with it.
   wrong; the answer's `framing` says when a frame cuts its subject.
 - Key words are picked by simple rules (numbers, strong words, long words)
   when none are given. An agent that names them does better.
+- Captions sit under the middle of a tall frame, as low as the phone apps
+  leave room for. On a close-up that is still the speaker's mouth or chin.
+- The hook goes over the head. On a close-up that fills the frame it sits on
+  the forehead, and `notes` says so.
+- Music that was already there is muted, not deleted, when a call asks for
+  another song.
 - The music is made to length after the cuts are known, so it cannot be
   prepared while the speech is being read.

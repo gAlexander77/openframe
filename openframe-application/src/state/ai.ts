@@ -533,7 +533,7 @@ export function cutToBeat(from = montageSources()) {
     return m.project;
   }, "There are no beats after that point to cut to")) return;
   store.select(ids);
-  finish("beats", `Cut ${plural(ids.length, "clip")} to the beat${left ? `; the beats ended before ${left} more` : ""}`);
+  finish("beats", `Cut ${plural(ids.length, "clip")} to the beat${left ? `; the beats ended before ${left} more${from.clips ? ", kept uncut" : ""}` : ""}`);
 }
 
 /** An effect hit on every marked beat under the picture. */

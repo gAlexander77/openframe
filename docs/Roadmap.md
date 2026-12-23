@@ -31,10 +31,16 @@ None.
   translated captions (waits on a non-English speech fixture). Borders
   and shadows on pictures shipped (ADR-070, ADR-099).
 - **Proxies on the web** via mediabunny `Conversion` (short-GOP 720p).
-- **Buttons for the agent tools of 2026-11-19** (ADR-147, ADR-148): counting
-  titles, the credits roll, caption keywords, the progress bar, J/L cut,
-  punch-ins, the angle switch, the slideshow and a frame saved as JPEG are
-  agent and assistant tools only.
+- **Desktop check of the 2026-12-22 round**: close the window right after
+  an edit and reopen (the new `core:window:allow-destroy`), export a short
+  with the bundled fonts, and `--render` one.
+- **Left from the 2026-12-22 round**: captions and hooks that steer around
+  a face on a close-up (the head is guessed, not detected); an end card in
+  `make_short`; shorter `check_project` answers; inspector controls that run no
+  command skip the lock check; a social card's box does not grow with
+  edited words, except a comment's and a message's; J and L cut sound is
+  not retimed under a speed curve or a reverse; making a compound of a clip
+  whose background was removed, without its matte, loses the matte.
 - **A drive for the `epic_edit` playbook**, as the documentary, the short
   and the ad (`app-promo-flow.js`, ADR-150) have: a playbook run in order
   finds what its tools alone hide.

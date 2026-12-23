@@ -120,8 +120,11 @@ export function detectSilences(levels: Float32Array, window: number, duration: n
     i = j;
   }
 
-  // 3. A blip of sound too short to be speech joins the silence around it.
-  for (const r of runs) if (!r.quiet && r.end - r.start < o.minSpeech - EPS) r.quiet = true;
+  // 3. A blip of sound too short to be speech joins the silence around it:
+  //    a click in a pause. Between two gaps as short as those inside words
+  //    it is a syllable ("fossil fuels" lost its middle at tight settings).
+  const pause = runs.map((r) => r.quiet && r.end - r.start >= 0.15 - EPS);
+  runs.forEach((r, i) => { if (!r.quiet && r.end - r.start < o.minSpeech - EPS && (pause[i - 1] || pause[i + 1])) r.quiet = true; });
   const merged: typeof runs = [];
   for (const r of runs) {
     const last = merged.at(-1);

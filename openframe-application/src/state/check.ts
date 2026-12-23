@@ -21,11 +21,13 @@ import { mediaUsage } from "../lib/mediaLibrary";
 import type { Id, Project } from "../lib/project/types";
 import { joinEdge } from "./audition";
 import { fontsOf } from "../lib/textRuns";
+import { splitWords } from "../lib/transcript";
 import { fontDraws } from "./fonts";
 import { measureBehind } from "./behind";
 import { findMissing } from "./missing";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
+import { heardWords, voices } from "./transcript";
 
 export interface MeasureProgress {
   /** 0..1 */
@@ -63,6 +65,8 @@ export async function measureForCheck(p: Project, opts: { progress?: (p: Measure
   const uses = mediaUsage(p.tracks, p.compounds);
   const lost = await findMissing(p.assets.filter((a) => uses.has(a.id)));
   if (lost.length) out.mediaMissing = lost;
+  const split = splitWords(p, voices(p), heardWords);
+  if (split.length) out.splitWords = split;
   const { targets, skipped } = contrastTargets(p);
   const frames = [...new Set(targets.flatMap((t) => [...t.samples, ...(t.fades ?? [])].map((s) => s.frame)))].sort((a, b) => a - b);
   const tails = opts.sound === false ? [] : tailTargets(p);

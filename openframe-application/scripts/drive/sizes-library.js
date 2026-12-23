@@ -259,7 +259,7 @@ async (page) => {
     await step(`${at}-audio`, () => tab("Audio"));
     await step(`${at}-audio-music`, () => page.getByRole("region", { name: "Generate music" }).scrollIntoViewIfNeeded());
     if (full) await step(`${at}-audio-sfx`, () => page.locator(".sfx-play").last().scrollIntoViewIfNeeded());
-    for (const t of ["Text", "Effects", "Transitions", "Filters", "Adjustment"]) await step(`${at}-${t.toLowerCase()}`, () => tab(t));
+    for (const t of ["Text", "Styles", "Effects", "Transitions", "Filters", "Adjustment"]) await step(`${at}-${t.toLowerCase()}`, () => tab(t));
     await step(`${at}-stickers`, () => tab("Stickers"));
     if (full) await step(`${at}-stickers-nomatch`, () => page.getByPlaceholder("Search stickers").fill("no such sticker"));
     await step(`${at}-captions`, () => tab("Captions"));
@@ -316,6 +316,7 @@ async (page) => {
       await step(`${at}-empty-media`, () => tab("Media"));
       await step(`${at}-empty-audio`, () => tab("Audio"));
       await step(`${at}-empty-captions`, () => tab("Captions"));
+      await step(`${at}-empty-styles`, () => tab("Styles"));
       await step(`${at}-empty-ai`, () => tab("AI tools"));
       await step(`${at}-empty-markers`, () => tab("Markers"));
     }

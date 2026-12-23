@@ -2343,3 +2343,134 @@ soft and where the final layout obscures the very control being shown.
 - [[ADR-151 Promo checks report source enlargement and version-specific fixes]]
   records the sampling limits. [[Web capability log]] lists the eight
   headless drives. Native desktop delivery remains unverified in this pass.
+
+## 2026-12-22 - An audit, short-form editing and a smaller tool list
+
+The owner asked for every fault to be found and fixed, for the depth of
+Premiere and VEGAS behind CapCut's simplicity, and for an MCP server that
+lets an agent build a finished short in today's styles. Six branches ran
+side by side in their own worktrees and landed one by one on
+`modern-editing`.
+
+**A finished short in one call** ([[ADR-158 A finished short in one call]],
+[[Short-form edit styles]]). `make_short`, `build_video` and
+`apply_edit_style`, and a Styles tab for a person.
+
+- **Punch-ins were placed as if pixels were fractions.** The pictures
+  looked almost right. The arithmetic now lives in `lib/heads.ts` with a
+  test.
+- **The hook sat across the speaker's face** and no check said so. It was
+  seen by opening the contact sheet, so open it.
+- **Analysis is three times faster.** Frames are read from the decoder's own
+  planes when it gives them (14.7 to 3.0 ms a frame at 1080p) and find the
+  same cuts.
+
+**Work the editor lost or misplaced** ([[ADR-155 A head trim carries the shot's own words and sound, and the last edit is kept as the app closes]]).
+Captions slid off their words after a head trim, the last edit was gone
+after a reload, and missing media played black in silence.
+
+- **A closing page can count only on synchronous storage**, so OPFS alone
+  cannot save the last edit.
+- **A Tauri window with a JavaScript close listener needs
+  `core:window:allow-destroy`** to close at all.
+- **Comparing clip starts cannot see a magnetic head trim**: the start does
+  not move.
+- **A drive that fails only under load found a real bug.** A longer wait
+  looked like the cure. The cause was the player's clock overwriting a seek
+  made while it played, and a preview forgetting where to return to after
+  an edit.
+
+**Commands keep the document whole** ([[ADR-152 One check guards locked tracks, and set_param writes only what reopens]]).
+Random commands, with the document checked after each
+(`commands.fuzz.test.ts`), found twenty that edited locked tracks and a
+`set_param` that wrote projects which did not reopen.
+
+- **A rule every command must remember gets forgotten.** Check the result
+  in one place.
+- **Fresh seeds kept finding bugs** after earlier ranges passed.
+- **Compare a failing drive with HEAD** before blaming the change or the
+  machine: one `speed` failure was a real lost frame, the rest were not
+  ours.
+
+**Captions of 2026's shorts** ([[ADR-153 The app brings its caption fonts, and the spoken word pops, sits on a pill or lights up]]).
+Seven font families ship with the app, and seven looks use them.
+
+- **A title on a canvas does not make the browser load its font.** Load the
+  faces before the first draw.
+- **Whisper leaves gaps of one to four frames between words**, which blink
+  when captions are one word each.
+- **Two neighboring words that pop at once nearly touch**: one gives up
+  exactly the room the other takes.
+
+**Cards, chats, lists, name cards, before and after** ([[ADR-154 Short-form elements are laid out in units of the short side, and step time is planned, not drawn]]).
+
+- **Lay an element out in units of the short side** and a version moves it
+  instead of refitting it. Its outline's margin has to be inside the safe
+  area too.
+- **A wipe's line drawn as the picture's border cannot drift** from the
+  mask.
+- **Step time belongs in the plan**, so preview and export agree.
+- **Plain value noise shows its grid** in a film burn. Turned octaves hide
+  it.
+
+**About ninety tools** ([[ADR-157 About ninety tools, every old name still callable]]).
+A client is offered 99 tools and about 52,300 tokens, down from 207 and
+76,700.
+
+- **Follow your own playbook.** The `social_short` title failed
+  `check_project`, and only making the short showed it.
+- **An edit must name what it made.** `remove_silences` left pieces whose
+  ids the next step needed.
+- **A list is not the answers.** `job_status` without an id returned every
+  finished job's result, pictures as base64 included.
+- **Read the tool list as the client gets it.** Shortening it had dropped
+  the fields of 28 parameters, such as the steps of a `batch`, and every
+  test passed.
+
+**One row of named tabs** ([[ADR-156 The library is one row of names, and defaults follow the canvas]]).
+
+- **A button pinned inside a scrolling card overlaps the fields** passing
+  under it. Pin it outside the scroller.
+- **A test that clicks the fifth tab breaks when a tab is added.** Click it
+  by name.
+- **Two lanes changed one helper for different reasons.** Captions were
+  given a size cap on wide canvases, and titles, which used the same
+  helper, shrank with them. A unit test caught it in the merge.
+
+**Two readers who had not written it.** A fresh agent made a 31 s short from
+the server's own help in 12 and a half minutes and gave it 6.5 out of 10. A
+reviewer read the merged branch and reproduced twelve bugs that 2,300 passing
+tests had missed.
+
+- **Whisper's word times are worst where cuts fall.** "Not" was stamped
+  0.6 s early, in the pause before it. Measured pauses fix what a better
+  guess cannot.
+- **Joining short sounds to the silence around them cut "fossil" out of
+  "fossil fuels".** Only a sound beside a real pause is a click.
+- **A long edit needs an owner.** One undo step over a minute of work took in
+  whatever the person did meanwhile, and an undo halfway left captions over
+  an empty track under the words "ready to review".
+- **Check before opening, not after.** A second `make_short` ended the first
+  and was then refused, leaving an empty project.
+- **An id list goes stale when a clip is split.** The half with the new id
+  belonged to no style and was never taken away.
+- **A test of the geometry passed while the title sat on the nose**: real
+  heads on a close-up are measured only down to the eyes.
+- **Fixtures that failed to download look like bugs.** Fourteen drives failed
+  for want of one file. Trying the download again fixed them, and one of
+  them then found numbers cut off in a narrow inspector that nobody had seen.
+- **Run a failing drive on the base commit before explaining it.** Seven
+  failed there too; two that did not were a font that now really loads and
+  a tab that had moved.
+- **Compare playback one build at a time.** `longgop-cut` dropped 27 frames
+  beside another drive and none alone, on the old build and the new one.
+- **A drive must follow the job it started.** A song or a voiceover takes
+  longer than a call waits when the machine is busy, and "running" was read
+  as the finished answer.
+- **Say what an agent may not do while a job runs, in the refusal itself**:
+  which job, how to wait, how to stop it.
+
+**On this machine.** An Application Control policy blocks new executables
+at times: `cargo clippy` ran only on a later try, and `main.rs`'s own tests
+never did. The session had no desktop, so the app itself was not started. Vite keeps a second copy of a module after a hot update: restart
+it before trusting a drive that imports `/src` modules.

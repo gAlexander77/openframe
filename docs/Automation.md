@@ -724,7 +724,14 @@ single things afterwards with the other tools.
 `get_transcript` takes `asset_id` for a file that is not on the timeline yet,
 and what it heard is used again by `make_short`. Cues name the words they
 belong to, so they stay right wherever the cuts fall. The new project becomes
-the open one; the source project is saved.
+the open one; the source project is saved. To open on the strongest line and
+go back, give `parts` instead of `start` and `end`:
+`"parts": [{ "start": 60.8, "end": 74.2 }, { "start": 5, "end": 16.6 }]`.
+
+While one of these runs, other edits are refused with the job to wait for
+(`job_status` with `wait`, or `cancel`), because they would end up inside it.
+Reading, previews and `job_status` go on. A canceled one leaves the timeline
+as it was.
 
 **From a plan:** `build_video` takes `shots`, each with one of `asset_id`,
 `file` or `color`, and any of `line`, `duration` or `beats`, `region` and

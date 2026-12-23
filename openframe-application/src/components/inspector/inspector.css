@@ -73,7 +73,9 @@
 .insp-row.plain > .insp-control { flex: 1 1 120px; }
 .insp-row.plain > .insp-control:has(> .segmented, > .style-toggles, > .spoken-word, > .flip-pair) { flex: 1 1 auto; }
 /* A color field stays beside its label down to its narrowest hex box. */
-.insp-row.plain > .insp-control:has(> .color-input) { flex: 1 1 124px; }
+.insp-row.plain > .insp-control:has(> .color-input) { flex: 1 1 132px; }
+/* Two canvas sides side by side, four digits each. */
+.insp-row.plain > .insp-control:has(> .size-fields) { flex: 1 1 130px; }
 .insp-row.plain > .insp-control:has(> .toggle:only-child) { flex: 0 0 auto; }
 /* A control as wide as a slider and its number, beside a key cluster. */
 .insp-row > .insp-wide { grid-column: 2 / span 2; min-width: 0; }
@@ -101,7 +103,7 @@
    carries the whole name as its tip. */
 .inspector-panel select.field { text-overflow: ellipsis; }
 .insp-num { display: flex; align-items: center; justify-content: flex-end; gap: 2px; font-size: var(--fs-xs); color: var(--text-2); }
-.insp-num .field { width: 100%; height: 24px; padding: 0 6px; text-align: right; background: var(--bg-inset); }
+.insp-num .field { width: 100%; height: 24px; padding: 0 2px; text-align: right; background: var(--bg-inset); }
 .insp-unit { color: var(--text-3); font-size: 10px; min-width: 12px; }
 
 .insp-slider {
@@ -173,7 +175,7 @@ button.key-ease:hover, .key-ease.eased { color: var(--accent); }
 .color-input { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 .color-input input[type="color"] { flex: none; width: 26px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: 4px; background: none; cursor: pointer; }
 /* The hex field gives up its spare width before the row overflows. */
-.color-input .field { flex: 0 1 84px; min-width: 64px; height: 24px; }
+.color-input .field { flex: 0 1 84px; min-width: 70px; height: 24px; padding: 0 6px; }
 .color-input .icon-btn { flex: none; }
 .text-area { width: 100%; min-height: 64px; padding: 8px; resize: vertical; line-height: 1.4; margin-bottom: 6px; }
 

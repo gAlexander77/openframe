@@ -90,12 +90,13 @@ const open = (tool: "make_short" | "build_video") => async (h: McpHost, a: Recor
 export const autoEditTools: AppTool[] = [
   {
     name: "make_short",
-    description: "A recording of someone talking, or a stretch of one, made into a finished vertical short in one call, in a new project: framed on the speaker, pauses and ums cut, punch-ins, captions, hook, cutaways on spoken phrases, color, sound effects, music under the voice, levels, then checked. Read get_transcript first and pass start and end for the best 20 to 60 s, a hook, highlight_words and cues. Every part is an ordinary clip afterwards, so fix single things with the other tools; undo takes the whole pass back. Answers what was cut and added, the check's findings and six frames.",
+    description: "A recording of someone talking, or a stretch of one, made into a finished vertical short in one call, in a new project: framed on the speaker, pauses and ums cut, punch-ins, captions, hook, cutaways on spoken phrases, color, sound effects, music under the voice, levels, then checked. Read get_transcript first and pass start and end for the best 20 to 60 s (or parts, passages from anywhere in it, in the order they should play), a hook, highlight_words and cues. Every part is an ordinary clip afterwards, so fix single things with the other tools; undo takes the whole pass back. Answers what was cut and added, the check's findings and six frames.",
     inputSchema: obj({
       asset_id: str("The recording: a video in the open project"),
       file: str("Or a file to import: an absolute path or a URL"),
       start: num("Source seconds it starts at; default 0", { minimum: 0 }),
       end: num("Source seconds it ends at; default the recording's end, within max_length", { minimum: 0 }),
+      parts: list(obj({ start: num("Source seconds", { minimum: 0 }), end: num("Source seconds", { minimum: 0 }) }, ["start", "end"]), "Instead of start and end: passages in the order they play, the strongest line first"),
       ...styling,
       ratio: str("The canvas; default 9:16", { enum: ["9:16", "1:1", "4:5", "16:9", "original"] }),
       max_length: num("Seconds at most, stopping at a sentence's end; default 60", { minimum: 3, maximum: 180 }),
@@ -133,7 +134,7 @@ export const autoEditTools: AppTool[] = [
   },
   {
     name: "apply_edit_style",
-    description: "Put a named short-form look on the talking video already on the timeline, in one undo step: punch-ins on cuts and key words, cutaways and titles on spoken phrases, captions, hook, color, sound effects, music under the voice, levels, then the check. Applying another look takes the last one away first, so looks can be tried in turn. Cut the pauses first (remove_silences). make_short does all of it from a recording. Answers what was added, the check's findings and six frames.\n\nThe looks: " + EDIT_STYLE_IDS.map((id) => `${id}: ${EDIT_STYLES[id].blurb}`).join(" "),
+    description: "Put a named short-form look on the talking video already on the timeline, in one undo step: punch-ins on cuts and key words, cutaways and titles on spoken phrases, captions, hook, color, sound effects, music under the voice, levels, then the check. Bold punch also draws a thin progress bar along the bottom. Applying another look takes the last one away first, so looks can be tried in turn. Cut the pauses first (remove_silences). make_short does all of it from a recording. Answers what was added, the check's findings and six frames.\n\nThe looks: " + EDIT_STYLE_IDS.map((id) => `${id}: ${EDIT_STYLES[id].blurb}`).join(" "),
     inputSchema: obj(styling),
     call: run("apply_edit_style"),
   },

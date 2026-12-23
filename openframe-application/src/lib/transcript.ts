@@ -7,7 +7,7 @@ import { clipEnd, framesForSource, isTimed, sourceOffset, sourceRange, sourceTim
 import { assetsOf, trackRole } from "./audioRoles";
 import { secondsToFrames } from "./time";
 import { frameOfSource } from "./project/cut";
-import type { AudioClip, Project, VideoClip } from "./project/types";
+import type { AudioClip, Id, Project, VideoClip } from "./project/types";
 import { framesToSeconds } from "./time";
 
 /** Only hear the played source window, with sentence context at either edge.
@@ -127,7 +127,64 @@ export function merge(h: Heard | undefined, from: number, to: number, words: Wor
  * pause runs on through the silence: its length is capped at what its
  * letters take to say slowly. "another." before 2 s of quiet had its middle
  * past the cut that ended the clip, and fell out of the transcript. */
-const middle = (w: Word) => w.start + Math.min(w.end - w.start, 0.3 + 0.07 * w.text.trim().length) / 2;
+const middle = (w: Word) => (w.start + saidTo(w)) / 2;
+
+/** A word's own sound, without the pause Whisper lets it run into. */
+export const saidTo = (w: Word) => w.start + Math.min(w.end - w.start, 0.3 + 0.07 * w.text.trim().length);
+
+/** Sound this soon after a pause and before a word's stamp is that word. */
+const EARLY = 0.35;
+
+/**
+ * Word stamps pulled onto the sound. Whisper's are off by up to 0.6 s beside
+ * a pause: "Not" was stamped in the middle of the quiet before it, so a cut
+ * at its start kept half a second of nothing and one at its end cut the word.
+ * `quiet` are the pauses in the same seconds. A word that starts in a pause
+ * starts where the sound comes back; one that runs into a pause ends there;
+ * the first word after a pause starts with the sound that follows it.
+ */
+export function onSound(words: Word[], quiet: Range[]): Word[] {
+  const out = words.map((w) => ({ ...w }));
+  for (const q of quiet) {
+    for (const w of out) {
+      if (w.end <= q.start || w.start >= q.end) continue;
+      const before = q.start - w.start, after = w.end - q.end;
+      // Said on the side that holds more of it; a sliver is no word, unless
+      // the rest is all in the pause.
+      if (before > 0 && (after <= 0 || (before >= 0.08 && before >= after))) w.end = q.start;
+      else if (after > 0) w.start = q.end;
+    }
+    const i = out.findIndex((w) => w.start >= q.end), next = out[i];
+    if (next && next.start - q.end <= EARLY && next.start > q.end && (i === 0 || out[i - 1].end <= q.end)) next.start = q.end;
+  }
+  return out;
+}
+
+/** A word a cut goes through. */
+export interface SplitWord {
+  clipId: Id;
+  text: string;
+  /** Timeline seconds of the cut. */
+  at: number;
+  /** Seconds of the word left out. */
+  lost: number;
+  /** The end of the clip it is at. */
+  side: "start" | "end";
+}
+
+/** Words the edges of these clips go through, by what each file was heard to
+ * say: a tenth of a second or more on both sides. A word whose other part
+ * another clip of the file plays (a split, a punch-in) is whole. */
+export function splitWords(p: Project, clips: (AudioClip | VideoClip)[], wordsOf: (assetId: Id) => Word[]): SplitWord[] {
+  const windows = clips.map((c) => ({ c, from: sourceTimeAt(c, c.start, p.fps), to: sourceTimeAt(c, clipEnd(c), p.fps) }));
+  return windows.flatMap(({ c, from, to }) => (["start", "end"] as const).flatMap((side): SplitWord[] => {
+    const cut = side === "start" ? from : to;
+    const w = wordsOf(c.assetId).find((x) => x.start < cut - 0.1 && saidTo(x) > cut + 0.1);
+    if (!w || windows.some((o) => o.c !== c && o.c.assetId === c.assetId && o.from <= cut + 0.02 && o.to >= cut - 0.02 && (side === "start" ? o.from < cut : o.to > cut))) return [];
+    const lost = side === "start" ? cut - w.start : saidTo(w) - cut;
+    return [{ clipId: c.id, text: w.text.trim(), at: framesToSeconds(side === "start" ? c.start : clipEnd(c), p.fps), lost: +lost.toFixed(2), side }];
+  }));
+}
 
 export interface Sentence {
   text: string;
@@ -148,7 +205,7 @@ export interface Sentence {
 export function sentencesOf(words: Word[]): Sentence[] {
   const out: Sentence[] = [];
   let cur: Word[] = [];
-  const said = (w: Word) => w.start + Math.min(w.end - w.start, 0.3 + 0.07 * w.text.trim().length);
+  const said = saidTo;
   const flush = () => {
     if (cur.length) out.push({ text: cur.map((w) => w.text.trim()).join(" ").replace(/\s+([,.!?;:])/g, "$1"), start: +cur[0].start.toFixed(2), end: +said(cur[cur.length - 1]).toFixed(2) });
     cur = [];

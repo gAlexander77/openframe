@@ -470,7 +470,7 @@ export function addAdElement(p: Project, element: AdElement, o: AdOptions): { pr
   }
   // What gave to fit, so a smaller card is never a surprise to fix by hand.
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  if (shown.fit < 1) notes.push(`To fit the room there, ${shown.give < 1 ? `its logo was made ${pct(shown.give)} and ` : ""}its type ${pct(shown.fit)} of their size: fewer words, or another position, keep it larger.`);
+  if (shown.fit < 1) notes.push(`To fit the room there, ${shown.give < 1 && parts.some((x) => x.clip.type === "image") ? `its logo was made ${pct(shown.give)} and ` : ""}its type ${pct(shown.fit)} of their size: fewer words, or another position, keep it larger.`);
   const group = parts.length > 1 ? uid("g") : undefined;
   const clips = parts.map((x) => {
     const start = Math.min(end - 1, o.start + secondsToFrames(x.delay, p.fps));
