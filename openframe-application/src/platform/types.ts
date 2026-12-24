@@ -67,6 +67,11 @@ export interface Platform {
     load(src: string): Promise<string | null>;
     save(src: string, json: string): Promise<void>;
   };
+  /** Desktop: every frame's content score (lib/analysis/scenes.ts) over
+   * seconds [from, to) of the file's own clock, each frame shrunk to
+   * `width` x `height`, decoded by FFmpeg. Throws where FFmpeg is missing or
+   * cannot read the file: the caller then decodes in the webview (ADR-160). */
+  sceneScores?(src: string, window: { from: number; to: number; width: number; height: number }, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<{ times: number[]; scores: number[] }>;
   kind: "desktop" | "web";
   /** Chat replay picker (32 MiB maximum); explicit locations are absolute desktop paths or web URLs. */
   openChatReplay(path?: string, signal?: AbortSignal): Promise<{ name: string; text: string } | null>;

@@ -393,13 +393,24 @@ export async function frameScores(
     const track = await input.getPrimaryVideoTrack();
     if (!track || !(await track.canDecode())) throw new Error(`${asset.name} has no picture this app can decode`);
     const t0 = await mediaOrigin(track, await input.getPrimaryAudioTrack());
+    const width = opts.width ?? 128;
+    const report = throttle(onProgress);
+    if (platform.sceneScores && !opts.lumaOnly) {
+      const height = Math.max(1, Math.round((width * (await track.getDisplayHeight())) / (await track.getDisplayWidth())));
+      try {
+        const got = await platform.sceneScores(proxySource(asset, "analysis", false), { from: t0 + from, to: t0 + to, width, height }, report, signal);
+        return { times: Float64Array.from(got.times, (t) => t - t0), scores: Float32Array.from(got.scores) };
+      } catch (e) {
+        signal?.throwIfAborted();
+        console.warn("Scoring frames in the webview:", e);
+      }
+    }
     const weights = opts.lumaOnly ? LUMA_WEIGHTS : DEFAULT_WEIGHTS;
     const times: number[] = [];
     const scores: number[] = [];
     let prev: Uint8Array | null = null;
     let spare: Uint8Array | undefined;
-    const report = throttle(onProgress);
-    for await (const { timestamp, rgba } of smallFrames(track, opts.width ?? 128, undefined, t0 + from, t0 + to, signal, true)) {
+    for await (const { timestamp, rgba } of smallFrames(track, width, undefined, t0 + from, t0 + to, signal, true)) {
       const hsv = rgbaToHsv(rgba, spare);
       scores.push(prev ? contentScore(prev, hsv, weights) : 0);
       times.push(timestamp - t0);

@@ -72,7 +72,11 @@ decoded 128 px wide, converted to HSV in OpenCV's 8-bit ranges (H 0–179,
 S and V 0–255, which is what PySceneDetect's thresholds are tuned in), and
 each frame gets a **content score**: the mean absolute per-pixel difference
 from the previous frame, averaged over H, S and V. Only the scores are
-kept, so analysis memory does not grow with the video's length.
+kept, so analysis memory does not grow with the video's length. On the
+desktop FFmpeg decodes the frames and Rust scores them
+(`src-tauri/src/scenes.rs`, [[ADR-160 Scene scores come from FFmpeg on the
+desktop]]); without FFmpeg, and in the browser, the webview does both. The
+cuts are decided in one place either way.
 
 - **AdaptiveDetector (default).** A frame is a cut when its score is at
   least 3× the mean of its 2 neighbors on each side *and* at least 15. A

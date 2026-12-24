@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdout, Stdio},
+    process::{Child, ChildStderr, ChildStdout, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -46,7 +46,7 @@ pub struct Measures {
     audio_db: Vec<f32>,
 }
 #[derive(Default)]
-struct Running {
+pub(crate) struct Running {
     children: Mutex<Vec<Arc<Mutex<Child>>>>,
     canceled: AtomicBool,
 }
@@ -60,7 +60,7 @@ impl Running {
             let _ = child.lock().unwrap().kill();
         }
     }
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if self.canceled.load(Ordering::SeqCst) {
             Err("canceled".into())
         } else {
@@ -77,13 +77,13 @@ pub struct Shotlog {
     job: ffmpeg::job::KillOnClose,
 }
 // A pipe has one reader, while cancellation retains access to the process handle.
-struct Process {
+pub(crate) struct Process {
     child: Arc<Mutex<Child>>,
-    stdout: ChildStdout,
+    pub(crate) stdout: ChildStdout,
     errors: Option<std::thread::JoinHandle<String>>,
 }
 impl Process {
-    fn finish(&mut self, running: &Running) -> Result<(), String> {
+    pub(crate) fn finish(&mut self, running: &Running) -> Result<(), String> {
         let status = loop {
             running.check()?;
             if let Some(s) = self
@@ -135,6 +135,19 @@ impl Shotlog {
         output_args: &[&str],
         running: &Running,
     ) -> Result<Process, String> {
+        self.spawn_draining(exe, args, path, output_args, running, last_text)
+    }
+    /// `drain` reads the child's stderr to its end, on a thread of its own,
+    /// and answers what a failure should say.
+    pub(crate) fn spawn_draining(
+        &self,
+        exe: &Path,
+        args: &[&str],
+        path: &Path,
+        output_args: &[&str],
+        running: &Running,
+        drain: impl FnOnce(ChildStderr) -> String + Send + 'static,
+    ) -> Result<Process, String> {
         running.check()?;
         // Register under the same lock cancellation uses, so cancel cannot miss a new child.
         let mut children = running.children.lock().unwrap();
@@ -148,22 +161,8 @@ impl Shotlog {
         #[cfg(windows)]
         self.job.assign(&child);
         let stdout = child.stdout.take().ok_or("Missing ffmpeg output pipe")?;
-        let mut stderr = child.stderr.take().ok_or("Missing ffmpeg error pipe")?;
-        let errors = std::thread::spawn(move || {
-            // Drain continuously, retaining only the final error text.
-            let mut tail = Vec::new();
-            let mut buf = [0; 4096];
-            while let Ok(n) = stderr.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                tail.extend_from_slice(&buf[..n]);
-                if tail.len() > 8192 {
-                    tail.drain(..tail.len() - 8192);
-                }
-            }
-            String::from_utf8_lossy(&tail).into_owned()
-        });
+        let stderr = child.stderr.take().ok_or("Missing ffmpeg error pipe")?;
+        let errors = std::thread::spawn(move || drain(stderr));
         let child = Arc::new(Mutex::new(child));
         children.push(child.clone());
         Ok(Process {
@@ -172,6 +171,30 @@ impl Shotlog {
             errors: Some(errors),
         })
     }
+    /// Run `work` as the job `job`, which `shotlog_cancel` stops.
+    pub(crate) fn run<T>(
+        &self,
+        job: &str,
+        work: impl FnOnce(&Running) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let running = Arc::new(Running::default());
+        {
+            let mut jobs = self.running.lock().unwrap();
+            if jobs.contains_key(job) {
+                return Err(format!("Job {job} is already running"));
+            }
+            jobs.insert(job.into(), running.clone());
+        }
+        let result = work(&running);
+        running.kill();
+        // Every Process reaps its child before the job leaves the map.
+        self.running.lock().unwrap().remove(job);
+        if running.canceled.load(Ordering::SeqCst) {
+            Err("canceled".into())
+        } else {
+            result
+        }
+    }
     fn measure(
         &self,
         tools: (&Path, &Path),
@@ -179,15 +202,7 @@ impl Shotlog {
         job: &str,
         progress: &dyn Fn(f64),
     ) -> Result<Measures, String> {
-        let running = Arc::new(Running::default());
-        {
-            let mut jobs = self.running.lock().unwrap();
-            if jobs.contains_key(job) {
-                return Err(format!("Shot-log job {job} is already running"));
-            }
-            jobs.insert(job.into(), running.clone());
-        }
-        let result = (|| {
+        self.run(job, |running| {
             let info = ffmpeg::probe(tools.1, path)?;
             running.check()?;
             let video = info.video.ok_or("The file has no video stream")?;
@@ -195,13 +210,13 @@ impl Shotlog {
             std::thread::scope(|scope| {
                 let audio = info
                     .audio
-                    .map(|_| scope.spawn(|| self.audio(tools.0, path, &running)));
+                    .map(|_| scope.spawn(|| self.audio(tools.0, path, running)));
                 let timing = (fps, info.duration);
-                let mut result = self.video(tools.0, path, &running, timing, progress, true);
+                let mut result = self.video(tools.0, path, running, timing, progress, true);
                 // Hardware decoders fail on some codecs (FFV1 lost the Vulkan
                 // device on the lead's machine): decode once more in software.
                 if result.is_err() && !running.canceled.load(Ordering::SeqCst) {
-                    result = self.video(tools.0, path, &running, timing, progress, false);
+                    result = self.video(tools.0, path, running, timing, progress, false);
                 }
                 if result.is_err() {
                     running.kill();
@@ -221,15 +236,7 @@ impl Shotlog {
                 progress(1.0);
                 Ok(measured)
             })
-        })();
-        running.kill();
-        // Every Process reaps its child before the job leaves the map.
-        self.running.lock().unwrap().remove(job);
-        if running.canceled.load(Ordering::SeqCst) {
-            Err("canceled".into())
-        } else {
-            result
-        }
+        })
     }
     fn audio(&self, exe: &Path, path: &Path, running: &Running) -> Result<Vec<f32>, String> {
         let mut process = self.spawn(
@@ -362,7 +369,22 @@ fn fill_steps(result: &mut Measures, steps: usize) {
         result.dy.push(0.0);
     }
 }
-fn read_block(reader: &mut impl Read, buf: &mut [u8]) -> Result<usize, String> {
+/// Drain continuously, retaining only the final error text.
+fn last_text(mut stderr: ChildStderr) -> String {
+    let mut tail = Vec::new();
+    let mut buf = [0; 4096];
+    while let Ok(n) = stderr.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        tail.extend_from_slice(&buf[..n]);
+        if tail.len() > 8192 {
+            tail.drain(..tail.len() - 8192);
+        }
+    }
+    String::from_utf8_lossy(&tail).into_owned()
+}
+pub(crate) fn read_block(reader: &mut impl Read, buf: &mut [u8]) -> Result<usize, String> {
     let mut n = 0;
     while n < buf.len() {
         match reader.read(&mut buf[n..]) {

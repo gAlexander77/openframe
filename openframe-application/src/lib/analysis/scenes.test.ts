@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
+import fixture from "./scenes.fixture.json";
 
 const px = (...rgb: number[]) => rgbaToHsv([rgb[0], rgb[1], rgb[2], 255]);
 
@@ -14,6 +15,13 @@ describe("rgbaToHsv", () => {
     expect([...px(255, 1, 0)]).toEqual([0, 255, 255]);
     expect([...px(255, 0, 3)]).toEqual([0, 255, 255]); // 359.3 degrees wraps to 0
   });
+});
+
+// src-tauri/src/scenes.rs answers the same numbers from the same file.
+it("scores the frames the desktop's Rust is tested on", () => {
+  const hsv = fixture.rgb.map((rgb) => rgbaToHsv(new Uint8Array((rgb.length / 3) * 4).map((_, i) => (i % 4 < 3 ? rgb[(i >> 2) * 3 + (i % 4)] : 255))));
+  expect(hsv.map((frame) => [...frame])).toEqual(fixture.hsv);
+  expect(contentScore(hsv[0], hsv[1])).toBeCloseTo(fixture.score, 9);
 });
 
 describe("contentScore", () => {

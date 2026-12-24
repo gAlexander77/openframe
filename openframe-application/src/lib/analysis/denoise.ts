@@ -34,7 +34,7 @@ function spectra(x: Float32Array) {
     }
     fft(re, im);
     const m = new Float32Array(N / 2 + 1);
-    for (let b = 0; b <= N / 2; b++) m[b] = Math.hypot(re[b], im[b]);
+    for (let b = 0; b <= N / 2; b++) m[b] = Math.sqrt(re[b] * re[b] + im[b] * im[b]); // Math.hypot is 4x slower
     mags.push(m);
   }
   return mags;

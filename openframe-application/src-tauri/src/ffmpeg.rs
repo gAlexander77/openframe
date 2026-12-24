@@ -160,7 +160,7 @@ struct RawError {
     string: String,
 }
 
-fn rate(r: &str) -> Option<f64> {
+pub(crate) fn rate(r: &str) -> Option<f64> {
     let (n, d) = r.split_once('/')?;
     let (n, d): (f64, f64) = (n.parse().ok()?, d.parse().ok()?);
     let fps = n / d;

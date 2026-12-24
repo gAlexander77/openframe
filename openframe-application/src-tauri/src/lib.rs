@@ -10,6 +10,7 @@ mod models;
 mod project;
 mod project_files;
 mod render;
+mod scenes;
 mod shotlog;
 
 use std::sync::Arc;
@@ -113,6 +114,7 @@ pub fn run() {
             describer::describer_prepare,
             describer::describer_ask,
             describer::describer_stop,
+            scenes::scene_scores,
             shotlog::shotlog_measure,
             shotlog::shotlog_cancel,
             shotlog::shotlog_frames,

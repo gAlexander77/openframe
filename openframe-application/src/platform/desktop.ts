@@ -78,6 +78,25 @@ function writeJob(id: number): WritableStream<StreamTargetChunk> {
   });
 }
 
+/** Run a job shotlog_cancel ends, telling `onProgress` how far it is. */
+async function measuring<T>(command: string, args: Record<string, unknown>, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
+  const job = crypto.randomUUID(), channel = new Channel<number>();
+  channel.onmessage = onProgress;
+  // Abort can arrive during probing, before the native job is registered.
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const cancel = () => {
+    const stop = () => void invoke("shotlog_cancel", { job }).catch(() => {});
+    stop(); timer ??= setInterval(stop, 100);
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const measured = await invoke<T>(command, { ...args, job, on_progress: channel });
+    signal?.throwIfAborted();
+    return measured;
+  } finally { clearInterval(timer); signal?.removeEventListener("abort", cancel); }
+}
+
 // Requests from the MCP server in Rust arrive as events; the webview's MCP
 // handler answers them (ADR-008/009). Installed once, harmless while off.
 let mcpListening = false;
@@ -109,27 +128,12 @@ export const desktop: Platform = {
     stop: () => invoke<void>("describer_stop"),
   },
   shotlog: {
-    async measure(src, onProgress, signal) {
-      signal?.throwIfAborted();
-      const job = crypto.randomUUID(), channel = new Channel<number>();
-      channel.onmessage = onProgress;
-      // Abort can arrive during probing, before the native job is registered.
-      let timer: ReturnType<typeof setInterval> | undefined;
-      const cancel = () => {
-        const stop = () => void invoke("shotlog_cancel", { job }).catch(() => {});
-        stop(); timer ??= setInterval(stop, 100);
-      };
-      signal?.addEventListener("abort", cancel, { once: true });
-      try {
-        const measured = await invoke<import("../lib/shotlog").Measures>("shotlog_measure", { path: src, job, on_progress: channel });
-        signal?.throwIfAborted();
-        return measured;
-      } finally { clearInterval(timer); signal?.removeEventListener("abort", cancel); }
-    },
+    measure: (src, onProgress, signal) => measuring<import("../lib/shotlog").Measures>("shotlog_measure", { path: src }, onProgress, signal),
     frames: (path, times, width) => invoke<string[]>("shotlog_frames", { path, times, width }),
     load: path => invoke<string | null>("shotlog_load", { path }),
     save: (path, json) => invoke<void>("shotlog_save", { path, json }),
   },
+  sceneScores: (src, window, onProgress, signal) => measuring("scene_scores", { path: src, ...window }, onProgress, signal),
   async fetchModel(url, init = {}) {
     const [status, body] = await invoke<[number, string]>("model_request", { url, method: init.method ?? "GET", body: init.body ?? null });
     return new Response(body, { status, headers: { "Content-Type": "application/json" } });
