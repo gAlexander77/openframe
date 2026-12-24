@@ -45,11 +45,11 @@ describe("editBox", () => {
 
   it("trims the wrap-wide text area to half an em past the box", () => {
     const c = editBox(flat, "center", still, viewer, 1920); // 48 px type
-    expect([c.clipLeft, c.clipRight]).toEqual([224 - 24, 224 - 24]);
+    expect([c.clipStart, c.clipEnd]).toEqual([224 - 24, 224 - 24]);
     const l = editBox(flat, "left", still, viewer, 1920);
-    expect([l.clipLeft, l.clipRight]).toEqual([0, 10 + 768 - 320 - 24]);
+    expect([l.clipStart, l.clipEnd]).toEqual([0, 10 + 768 - 320 - 24]);
     const wide = editBox({ ...flat, width: 1600, textWidth: 1560 }, "center", still, viewer, 1920);
-    expect([wide.clipLeft, wide.clipRight]).toEqual([0, 0]);
+    expect([wide.clipStart, wide.clipEnd]).toEqual([0, 0]);
   });
 
   it("widens the text area to a word longer than the wrap width", () => {

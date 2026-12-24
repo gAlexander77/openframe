@@ -972,7 +972,7 @@ Narrate a script, directed: every line is read on this computer (Kokoro), whole,
 | `caption_words` | integer |  | Caption each line this many words at a time (1-3; 2 or 3 for a short's pop captions) instead of one caption a line: each word timed to the voice (heard by Whisper, its start fitted to the voice's own start and pauses), its times kept for the spoken-word highlight (caption_style.highlight); a retake captions its line the same way (1..3) |
 | `enhance` | boolean |  | Even out each voice with the Enhance voice compressor (default true; finish raw has none) |
 | `caption_look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | The captions' look, as set_caption_look takes it; caption_style and caption_y go over it |
-| `caption_style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The captions' style, as a title's style takes it; its fields are add_text's style (help add_text) |
+| `caption_style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth, vertical, bend } |  | The captions' style, as a title's style takes it; its fields are add_text's style (help add_text) |
 | `caption_y` | number |  | Captions' vertical offset from center, canvas fraction (default 0.36, or 0.05 on a tall canvas, above the apps' captions and buttons) |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
 
@@ -1683,7 +1683,7 @@ Add a text (title) clip. Position x/y are offsets from the canvas center as frac
 | `duration` | number | yes | Seconds (0.001..) |
 | `x` | number |  | Horizontal offset, -0.5..0.5 |
 | `y` | number |  | Vertical offset, -0.5..0.5 |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth, vertical, bend } |  | The text's look; fields left out keep their value (or the default look for new text) |
 | `style.font` | string |  | Font family |
 | `style.size` | number |  | Pixels at 1080p canvas height (4..) |
 | `style.color` | string |  | CSS color |
@@ -1724,7 +1724,9 @@ Add a text (title) clip. Position x/y are offsets from the canvas center as frac
 | `style.accent` | string |  | Color the highlightSweep marker and the underlineWipe line draw in; an empty string returns to the default |
 | `style.letterSpacing` | number |  | Pixels between letters at 1080p (wide-tracked labels: 6 to 20) (-20..200) |
 | `style.lineHeight` | number |  | Line spacing, a multiple of the size (default 1.2; 0.9-1.0 for tight display headlines) (0.5..3) |
-| `style.maxWidth` | number |  | Lines wrap past this fraction of the canvas width; a new title defaults to the safe width where it stands (0.9 centered, 0.62 centered on 9:16, clear of the apps' buttons) (0.1..1) |
+| `style.maxWidth` | number |  | Lines wrap past this fraction of the canvas width (a vertical title's columns: of its height); a new title defaults to the safe width where it stands (0.9 centered, 0.62 centered on 9:16, clear of the apps' buttons) (0.1..1) |
+| `style.vertical` | "none" \| "mixed" \| "upright" |  | Write in columns, top to bottom and right to left, for Japanese, Chinese and Korean titles and tall videos: mixed (Latin words and numbers lie on their side), upright (every letter stands) or none (across, the default). align left starts at the top; on 9:16 y -0.1 leaves the most room. Ends a bend |
+| `style.bend` | number |  | Curve the title along an arc, degrees of a circle: 90 a gentle arch, -90 a smile, 360 a full circle, 0 straight. Ends vertical (-360..360) |
 | `role` | "headline" \| "subhead" \| "body" \| "label" \| "cta" \| "badge" |  | Style it from the brand kit (set_brand) first, then apply style on top: headline (heading font, about 9% of the frame high, with a shadow), subhead, body, label (small capitals in the accent color), cta (a pill button in the primary color) or badge (a box in the accent color) |
 | `track_id` | string |  | Track id; default above everything at that time |
 | `anchor` | { clip_id, x, y } |  | Pin it to a point of a clip's picture instead of giving x and y: its center goes there and follows that clip's position, scale and keys (frame_region zooms and pans included) through later edits |
@@ -1754,7 +1756,7 @@ Change text clips' words, style, word art or counter. text needs exactly one cli
 | `clip_id` | string |  | Text clip id; alternatively use clip_ids |
 | `clip_ids` | string[] |  | Text clips receiving the same style; text requires one clip |
 | `text` | string |  | New words; one clip only |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth, vertical, bend } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 | `word_art` | string |  | A Word art look (list_catalog text_templates) |
 | `counter` | { from, to, count_seconds, decimals, format, ease, off } |  | Count a number where the text holds {n}; off: true stops it |
 | `counter.from` | number |  | The number it starts at |
@@ -1826,7 +1828,7 @@ Caption what the people on the timeline say, using local Whisper and the shared 
 | `words_per_caption` | integer |  | Words per caption, with spoken-word times for highlight; omitted makes whole readable lines (or what the look is made for: quiet one word, stack three) (1..3) |
 | `start` | number |  | Start of the timeline stretch in seconds (default 0) (0..) |
 | `end` | number |  | End of the timeline stretch in seconds (default timeline end) (0..) |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth, vertical, bend } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 | `y` | number |  | Vertical offset from canvas center, a fraction of its height |
 | `look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | Caption look, as set_caption_look takes it; style and y override it |
 | `language` | string |  | Speech language (default en, English); choose a multilingual model for other languages |
@@ -1859,7 +1861,7 @@ Restyle every caption at once (CapCut's caption templates, and its caption panel
 | `x` | number |  | Every caption's horizontal offset from the center, a canvas fraction (-0.04 centers them between a tall canvas's app rails) (-0.5..0.5) |
 | `size` | number |  | Every caption's type size, pixels at 1080p (1..) |
 | `maxWidth` | number |  | The width every caption wraps within, a fraction of the canvas width (0.05..1) |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth, vertical, bend } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 | `highlight_words` | { words, clip_ids, match_case, color, gradient, weight, italic, underline, scale, font, clear } |  | Style chosen words in every caption (default color yellow) |
 | `highlight_words.words` | string[] | yes | Words or short phrases to style wherever they are said, whole words only |
 | `highlight_words.clip_ids` | string[] |  | Text clips to style instead of every caption |
@@ -2023,7 +2025,7 @@ Roll credits: lines of text travel up the frame at one steady speed, from below 
 | `duration` | number |  | Seconds the whole roll takes, first line in to last line out; default as long as line_seconds needs (0.5..) |
 | `line_seconds` | number |  | Seconds a line takes to cross the frame when duration is not given; default 6 (1..60) |
 | `x` | number |  | Horizontal offset from the center, -0.5..0.5; default 0 |
-| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
+| `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth, vertical, bend } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 
 Example:
 

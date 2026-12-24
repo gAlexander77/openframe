@@ -6,15 +6,34 @@ import { shapeExtent } from "../shapes";
 import { widestCount } from "../counter";
 import type { Project, TextClip, VisualClip } from "../project/types";
 
-/** A text clip's raster size. The engine registers its rasterizer at load;
- * without one (unit tests) a box from the style stands in. */
+/** What a drawn title covers, in the pixels of a raster of its own (the
+ * same center as the drawn one's): the bounds of its letters, outlines and
+ * box, and every pixel they cover. */
+export interface Ink {
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  covered: Uint8Array;
+}
+
+/** A text clip's raster size, and its ink. The engine registers its
+ * rasterizer at load; without one (unit tests) a box from the style stands
+ * in. */
 let measureText = (c: TextClip, w: number, h: number): { width: number; height: number; layout?: { pad: number; lines?: string[] } } => ({
   width: c.style.maxWidth * w,
   height: ((c.style.size * h) / 1080) * c.style.lineHeight * Math.max(1, c.text.split("\n").length),
 });
-export function setTextMeasure(fn: typeof measureText) {
+let measureInk: ((c: TextClip, w: number, h: number) => Ink) | undefined;
+export function setTextMeasure(fn: typeof measureText, ink?: typeof measureInk) {
   measureText = fn;
+  measureInk = ink;
 }
+/** A title's ink (check_project judges by it), or undefined without the
+ * engine's rasterizer (unit tests). */
+export const textInk = (p: Project, c: TextClip) => measureInk?.(c, p.width, p.height);
 
 /** Size of a clip's source in project pixels before transform, and whether
  * it keeps its native size (text, color) or fits the canvas (media). */

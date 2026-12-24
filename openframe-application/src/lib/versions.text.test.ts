@@ -26,6 +26,7 @@ vi.stubGlobal("OffscreenCanvas", class {
     };
   }
 });
+vi.stubGlobal("Path2D", class { roundRect() {} });
 afterAll(() => vi.unstubAllGlobals());
 
 it("retains the measured 1080p gap after a tracked headline wraps above a boxed subhead", () => {

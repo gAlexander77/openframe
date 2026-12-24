@@ -81,6 +81,13 @@ export function titleWrap(p: Pick<Project, "width" | "height">, x = 0): number {
   return +Math.max(0.25, Math.min(1 - s.left - s.right, room)).toFixed(3);
 }
 
+/** How long a vertical title's columns may be at height `y`, a fraction of
+ * the frame's height: titleWrap's room, from the top and bottom. */
+export function columnWrap(p: Pick<Project, "width" | "height">, y = 0): number {
+  const s = safeArea(p);
+  return +Math.max(0.25, Math.min(1 - s.top - s.bottom, 2 * Math.min(0.5 + y - s.top, 0.5 - y - s.bottom))).toFixed(3);
+}
+
 /** One clip of an element, before placement: its look, when it enters
  * after the element starts, and where it sits in the element's own layout
  * (pixels from the element's center). */

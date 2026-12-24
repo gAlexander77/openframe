@@ -18,7 +18,7 @@ import { minTextSize } from "./brandKit";
 import { contrastFixes, endsByItself, hex, titleLook, type Backdrop, type PixelBox, type Tail, type TitleLook, type UnevenFade } from "./contrast";
 import { ANIMATIONS } from "./catalog";
 import { paramAt } from "./keyframes";
-import { textPad } from "./render/size";
+import { type Ink, textInk, textPad } from "./render/size";
 import { fontsOf } from "./textRuns";
 import { lookReach } from "./textLook";
 import { frameAt, framesToSeconds, secondsToFrames } from "./time";
@@ -178,12 +178,9 @@ function throughLayer(p: Project, layer: Layer, b: PixelBox): PixelBox {
   return { left: Math.min(...pts.map((q) => q[0])), right: Math.max(...pts.map((q) => q[0])), top: Math.min(...pts.map((q) => q[1])), bottom: Math.max(...pts.map((q) => q[1])) };
 }
 
-/** A seen title's letters at project frame `f` (default the middle of its
- * time on screen), in the project's canvas pixels, through the compound
- * clips that show it: with its opacity and the scale it is drawn at. The
- * box check_project judges, and the one versions keep inside the zone
- * (`room`: an outline's reach more on every side). */
-export function seenLetters(p: Project, s: SeenText, f = s.start + Math.floor(s.duration / 2), room = 0): { box: PixelBox; opacity: number; scale: number; mid: number; turned?: Turned } | null {
+/** The layers a seen title is drawn through at project frame `f`, outermost
+ * first, with the timeline it is on and the frame that shows there. */
+function seenThrough(p: Project, s: SeenText, f: number): { layers: Layer[]; view: Project; at: number } | null {
   const layers: Layer[] = [];
   let at = f;
   let view: Project = p;
@@ -195,10 +192,76 @@ export function seenLetters(p: Project, s: SeenText, f = s.start + Math.floor(s.
     at = Math.max(0, frameAt(sourceTimeAt(v, at, p.fps), p.fps));
     view = { ...p, tracks: k.tracks };
   }
-  const g = letterBox(view, s.c, at, room);
+  return { layers, view, at };
+}
+
+/** x' = a x + c y + e, y' = b x + d y + f, as a canvas's setTransform. */
+type Affine = [number, number, number, number, number, number];
+const after = (m: Affine, n: Affine): Affine => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+const turnOf = (m: Affine) => m[0] * m[3] - m[1] * m[2];
+/** Where a layer puts its picture, measured from the picture's middle. */
+function placeOf(p: Project, l: Layer): Affine {
+  const rad = (l.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+  const sx = l.scale * (l.flipX ? -1 : 1), sy = (l.scaleY ?? l.scale) * (l.flipY ? -1 : 1);
+  return [cos * sx, sin * sx, -sin * sy, cos * sy, p.width / 2 + l.x * p.width, p.height / 2 + l.y * p.height];
+}
+
+/** A seen title's ink at project frame `f`: the pixels its letters (with
+ * their box and outline) cover, where they lie on the canvas, and the box
+ * around them there. A line's box (seenLetters) is taller than its letters:
+ * what touches or leaves the frame is judged by this (ADR-166). Undefined
+ * without the engine's rasterizer. */
+interface SeenInk { ink: Ink; on: Affine; box: PixelBox }
+function seenInk(p: Project, s: SeenText, f = s.start + Math.floor(s.duration / 2)): SeenInk | undefined {
+  const seen = seenThrough(p, s, f);
+  const layer = seen && layerAt(seen.view, s.c as VisualClip, seen.at);
+  if (layer?.source.kind !== "text") return undefined;
+  const ink = textInk(p, layer.source.clip);
+  if (!ink || ink.right <= ink.left) return undefined;
+  const on = [...seen!.layers.map((l) => after(placeOf(p, l), [1, 0, 0, 1, -p.width / 2, -p.height / 2])), placeOf(p, layer)].reduce(after);
+  const corners = [ink.left, ink.right].flatMap((x) => [ink.top, ink.bottom].map((y) => after(on, [1, 0, 0, 1, x - ink.width / 2, y - ink.height / 2])));
+  const xs = corners.map((m) => m[4]), ys = corners.map((m) => m[5]);
+  return { ink, on, box: { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) } };
+}
+
+/** How much of the canvas two titles' ink covers together: the width and
+ * height it spans, or null when under about 4 x 4 pixels of a 1080-tall
+ * frame touch. */
+function inkShared(p: Project, a: SeenInk, b: SeenInk): { w: number; h: number } | null {
+  const unit = p.height / 1080, px = Math.sqrt(Math.abs(turnOf(a.on))), turn = turnOf(b.on);
+  if (!px || !turn) return null;
+  const step = Math.max(1, Math.floor((2 * unit) / px));
+  const [ba, bb, bc, bd, be, bf] = b.on;
+  const back = after([bd / turn, -bb / turn, -bc / turn, ba / turn, (bc * bf - bd * be) / turn, (bb * be - ba * bf) / turn], a.on);
+  let n = 0, left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (let j = a.ink.top; j < a.ink.bottom; j += step)
+    for (let i = a.ink.left; i < a.ink.right; i += step) {
+      if (!a.ink.covered[j * a.ink.width + i]) continue;
+      const x = i + 0.5 - a.ink.width / 2, y = j + 0.5 - a.ink.height / 2;
+      const bx = Math.floor(back[0] * x + back[2] * y + back[4] + b.ink.width / 2), by = Math.floor(back[1] * x + back[3] * y + back[5] + b.ink.height / 2);
+      if (bx < b.ink.left || by < b.ink.top || bx >= b.ink.right || by >= b.ink.bottom || !b.ink.covered[by * b.ink.width + bx]) continue;
+      n++;
+      const cx = a.on[0] * x + a.on[2] * y, cy = a.on[1] * x + a.on[3] * y;
+      left = Math.min(left, cx);
+      right = Math.max(right, cx);
+      top = Math.min(top, cy);
+      bottom = Math.max(bottom, cy);
+    }
+  const each = step * px;
+  return n >= 4 && n * each * each >= (4 * unit) ** 2 ? { w: right - left + each, h: bottom - top + each } : null;
+}
+
+/** A seen title's letters at project frame `f` (default the middle of its
+ * time on screen), in the project's canvas pixels, through the compound
+ * clips that show it: with its opacity and the scale it is drawn at. The
+ * box check_project judges, and the one versions keep inside the zone
+ * (`room`: an outline's reach more on every side). */
+export function seenLetters(p: Project, s: SeenText, f = s.start + Math.floor(s.duration / 2), room = 0): { box: PixelBox; opacity: number; scale: number; mid: number; turned?: Turned } | null {
+  const seen = seenThrough(p, s, f);
+  const g = seen && letterBox(seen.view, s.c, seen.at, room);
   if (!g) return null;
   let { box, opacity, scale } = g;
-  for (const l of layers.reverse()) {
+  for (const l of seen.layers.reverse()) {
     box = throughLayer(p, l, box);
     opacity *= l.opacity;
     scale *= Math.min(Math.abs(l.scale), Math.abs(l.scaleY ?? l.scale));
@@ -549,7 +612,7 @@ function titleZoneFix(c: TextClip, kinds: Zone[], box: Box, z: Edges, nested: bo
     if (bw <= cw - 0.004) out.push(`set_param transform.x ${r3(t.x + (box.right > z.right ? z.right - box.right - 0.003 : z.left - box.left + 0.003))}`);
     else {
       const w = down2(c.style.maxWidth - (bw - cw) - 0.01);
-      out.push(w >= 0.2 && c.text.trim().includes(" ") ? `set_text style.maxWidth ${w} and set_param transform.x ${r3((z.left + z.right) / 2)} (a narrower wrap, centered between the rails)` : `set_text style.size ${Math.floor((c.style.size * (cw - 0.01)) / bw)} or less and set_param transform.x ${r3((z.left + z.right) / 2)}`);
+      out.push(w >= 0.2 && !c.style.vertical && c.text.trim().includes(" ") ? `set_text style.maxWidth ${w} and set_param transform.x ${r3((z.left + z.right) / 2)} (a narrower wrap, centered between the rails)` : `set_text style.size ${Math.floor((c.style.size * (cw - 0.01)) / bw)} or less and set_param transform.x ${r3((z.left + z.right) / 2)}`);
     }
   }
   if (ys) {
@@ -609,13 +672,20 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   // The apps' zones a box reaches into, and one fix for every caption that
   // reaches into the same ones (ADR-124): the captions move and size together.
   const zonesOf = (b: Box): Zone[] => (vertical ? (["bottom", "right", "top", "left"] as const).filter((k) => (k === "bottom" ? b.bottom > z.bottom + 0.001 : k === "right" ? b.right > z.right + 0.001 : k === "top" ? b.top < z.top - 0.001 : b.left < z.left - 0.001)) : []);
+  // How far a title reaches, by its letters: the empty rest of a line may
+  // leave the safe area, or lie under an app's button.
+  const reachOf = (s: SeenText, lines: PixelBox): Box => {
+    const b = fracBox(lines);
+    if (!zonesOf(b).length && Math.max(-b.left, b.right, -b.top, b.bottom) <= z.safe + 0.001) return b;
+    return fracBox(seenInk(p, s)?.box ?? lines);
+  };
   const captionFixes = new Map<string, string>();
   if (vertical) {
     const byZones = new Map<string, { c: TextClip; box: Box }[]>();
     for (const s of texts) {
       if (!s.c.caption || s.via.length) continue;
       const g = seenLetters(p, s);
-      const box = g && fracBox(g.box);
+      const box = g && reachOf(s, g.box);
       const kinds = box ? zonesOf(box) : [];
       if (kinds.length) byZones.set(kinds.join("+"), [...(byZones.get(kinds.join("+")) ?? []), { c: s.c, box: box! }]);
     }
@@ -632,7 +702,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
     const outer = s.via[0], inner = s.via.at(-1);
     const where0 = outer ? { clip_id: c.id, compound_clip_id: outer.id } : { clip_id: c.id };
     const inside = (fix: string) => (inner ? `edit_compound compound_id "${inner.compoundId}" running, on clip_id "${c.id}": ${fix}` : fix);
-    const box = fracBox(g.box);
+    const box = reachOf(s, g.box);
     const where = `its box runs x ${box.left}..${box.right}, y ${box.top}..${box.bottom} (fractions from the center)`;
     const name = c.caption ? "A caption" : `"${c.text.slice(0, 24)}"${outer ? ` (in compound clip ${outer.id})` : ""}`;
     const place = (fix: string) => (outer ? `set_param transform.x/y or transform.scale on the compound clip ${outer.id}, or ${inside(fix)}` : fix);
@@ -932,8 +1002,9 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
 
 /**
  * Text drawn over text (ADR-121): two titles, or a title and a caption, on
- * screen at once whose letters' boxes (with their own box or outline)
- * cross by more than a few pixels, judged once both have played their in
+ * screen at once whose letters (with their own box or outline) cover the
+ * same few pixels or more (ADR-166; their lines' boxes, without the
+ * engine to draw them), judged once both have played their in
  * and before either's out (one passing another as it animates in or out is
  * not read there). The third film
  * test's lower third sat on its voiceover's captions and the check passed
@@ -949,7 +1020,7 @@ export function textOverlaps(p: Project, texts: SeenText[]) {
   const frac = (v: number) => +v.toFixed(3);
   const tol = (4 * p.height) / 1080;
   const settled = (s: SeenText): [number, number] => [s.start + (s.via.length ? 0 : (s.c.animIn?.duration ?? 0)), s.start + s.duration - 1 - (s.via.length ? 0 : (s.c.animOut?.duration ?? 0))];
-  type Hit = { s: SeenText; box: PixelBox; at: number; w: number; h: number };
+  type Hit = { s: SeenText; box: PixelBox; at: number; w: number; h: number; what: string };
   const over = new Map<string, { s: SeenText; box: PixelBox; hits: Hit[] }>();
   const pairs: { a: SeenText; box: PixelBox; b: Hit }[] = [];
   for (const [i, a] of texts.entries()) {
@@ -977,14 +1048,24 @@ export function textOverlaps(p: Project, texts: SeenText[]) {
         w = Math.min(ax + ua.hw, bx + ub.hw) - Math.max(ax - ua.hw, bx - ub.hw);
         h = Math.min(ay + ua.hh, by + ub.hh) - Math.max(ay - ua.hh, by - ub.hh);
       }
-      if (w <= tol || h <= tol) continue;
+      // Letters reach past a tight line's box, so near counts as crossing
+      // until they are looked at.
+      const near = 0.3 * Math.max(a.c.style.size * ga.scale, b.c.style.size * gb.scale) * (p.height / 1080);
+      if (w <= -near || h <= -near) continue;
+      const ia = seenInk(p, a, f), ib = seenInk(p, b, f);
+      if (ia && ib) {
+        const shared = inkShared(p, ia, ib);
+        if (!shared) continue;
+        ({ w, h } = shared);
+      } else if (w <= tol || h <= tol) continue;
+      const what = ia && ib ? "letters" : "boxes", boxA = ia?.box ?? ga.box, boxB = ib?.box ?? gb.box;
       // A title over captions: one finding for the title, every caption in it.
-      const [title, cap, tb, cb] = a.c.caption && !b.c.caption ? [b, a, gb.box, ga.box] : [a, b, ga.box, gb.box];
+      const [title, cap, tb, cb] = a.c.caption && !b.c.caption ? [b, a, boxB, boxA] : [a, b, boxA, boxB];
       if (!title.c.caption && cap.c.caption) {
         const o = over.get(title.key) ?? { s: title, box: tb, hits: [] };
-        o.hits.push({ s: cap, box: cb, at: f, w, h });
+        o.hits.push({ s: cap, box: cb, at: f, w, h, what });
         over.set(title.key, o);
-      } else pairs.push({ a, box: ga.box, b: { s: b, box: gb.box, at: f, w, h } });
+      } else pairs.push({ a, box: boxA, b: { s: b, box: boxB, at: f, w, h, what } });
     }
   }
   const name = (s: SeenText) => (s.c.caption ? `the caption "${s.c.text.slice(0, 24)}"` : `"${s.c.text.slice(0, 24)}"`);
@@ -1021,7 +1102,7 @@ export function textOverlaps(p: Project, texts: SeenText[]) {
       clip_ids: [s.c.id, ...hits.map((x) => x.s.c.id)],
       ...(s.via.length ? { compound_clip_id: s.via[0].id } : {}),
       at: sec(first.at),
-      message: `${name(s)} is drawn across ${hits.length === 1 ? name(first.s) : `${hits.length} captions`} (${sec(Math.min(...hits.map((x) => x.s.start)))}-${sec(Math.max(...hits.map((x) => x.s.start + x.s.duration)))} s; at ${sec(first.at)} s their boxes share ${Math.round(first.w)} x ${Math.round(first.h)} px): both are hard to read`,
+      message: `${name(s)} is drawn across ${hits.length === 1 ? name(first.s) : `${hits.length} captions`} (${sec(Math.min(...hits.map((x) => x.s.start)))}-${sec(Math.max(...hits.map((x) => x.s.start + x.s.duration)))} s; at ${sec(first.at)} s their ${first.what} share ${Math.round(first.w)} x ${Math.round(first.h)} px): both are hard to read`,
       fix: [move, capMove].filter(Boolean).join(", or ") || `there is no room for both inside the frame's ${p.height > p.width ? "zone clear of the apps (y " + frac(zone.top - 0.5) + ".." + frac(0.5 - zone.bottom) + ")" : "title-safe area"}: make it or the captions smaller (set_text style.size, set_caption_look size), or show it before or after them (trim_clip)`,
     };
     out.push({ finding, frame: first.at, clearY: fits(dy) && !keyed ? frac(s.c.transform.y + dy / p.height) : undefined });
@@ -1033,7 +1114,7 @@ export function textOverlaps(p: Project, texts: SeenText[]) {
       clip_id: a.c.id,
       clip_ids: [a.c.id, b.s.c.id],
       at: sec(b.at),
-      message: `${name(a)} and ${name(b.s)} are drawn across each other at ${sec(b.at)} s (their boxes share ${Math.round(b.w)} x ${Math.round(b.h)} px): both are hard to read`,
+      message: `${name(a)} and ${name(b.s)} are drawn across each other at ${sec(b.at)} s (their ${b.what} share ${Math.round(b.w)} x ${Math.round(b.h)} px): both are hard to read`,
       fix: "move one of them (set_param transform.x/y, align_clips), or show them one after the other (trim_clip)",
     };
     const [dy] = [b.box.top - gap - box.bottom, b.box.bottom + gap - box.top]

@@ -11,6 +11,7 @@
 import type { AnimationDef, AnimState } from "./catalog";
 import { ease } from "./keyframes";
 import type { Animation, TextClip } from "./project/types";
+import { graphemes } from "./textShape";
 
 export type KineticUnit = "letter" | "word" | "line";
 export const KINETIC_UNITS: KineticUnit[] = ["letter", "word", "line"];
@@ -158,30 +159,22 @@ export interface Atom {
   word: number;
 }
 
-const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
-
-/** A line's letters (grapheme clusters, so an emoji or an accented letter
- * stays whole), without the spaces. */
-function letters(line: string): { start: number; end: number }[] {
-  const out: { start: number; end: number }[] = [];
-  if (segmenter) {
-    for (const s of segmenter.segment(line)) if (/\S/.test(s.segment)) out.push({ start: s.index, end: s.index + s.segment.length });
-    return out;
-  }
-  for (let i = 0; i < line.length; i++) if (/\S/.test(line[i])) out.push({ start: i, end: i + 1 });
-  return out;
-}
+/** A line's letters, without the spaces. */
+const letters = (line: string) => graphemes(line).filter((g) => /\S/.test(g.text));
 
 /**
  * Split laid-out lines into the pieces to draw: letters when any animation
  * moves letters, else words, else whole lines. Every atom knows which
- * letter, word and line it is, counted across the whole text.
+ * letter, word and line it is, counted across the whole text. `joined`
+ * says which lines go on with the word the line before broke off (Japanese
+ * and Chinese wrap inside one).
  */
-export function layoutAtoms(lines: string[], fine: KineticUnit): { atoms: Atom[]; letters: number; words: number; lines: number } {
+export function layoutAtoms(lines: string[], fine: KineticUnit, joined: boolean[] = []): { atoms: Atom[]; letters: number; words: number; lines: number } {
   const atoms: Atom[] = [];
   let letter = 0, word = 0;
   lines.forEach((text, line) => {
     const words = [...text.matchAll(/\S+/g)].map((m) => ({ start: m.index!, end: m.index! + m[0].length }));
+    if (joined[line]) word--;
     if (fine === "line") {
       if (words.length) atoms.push({ line, start: words[0].start, end: words[words.length - 1].end, letter, word });
       letter += letters(text).length;

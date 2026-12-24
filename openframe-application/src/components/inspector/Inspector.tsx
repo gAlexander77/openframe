@@ -42,6 +42,7 @@ import { ColorInput, KeyCluster, patchClip, rangeGesture, Row, Section, Segmente
 import { parseTyped } from "../../lib/numberInput";
 import { colorAt, colorKey } from "../../lib/textAnim";
 import { fontWeight, WEIGHT_NAMES } from "../../lib/textLook";
+import { MAX_BEND } from "../../lib/textShape";
 import { useFontWeights } from "../../state/fontWeights";
 import { BorderSection, CompositingSection, ShadowSection, ShapeSection } from "./GraphicsSection";
 import { SectionKey } from "./KeyTools";
@@ -68,7 +69,7 @@ import { aiStore, setBackgroundRemoval, stabilizeClip, useAi } from "../../state
 import { applyTextStyle, deleteTextStyle, saveTextStyle, useTextStyles } from "../../state/textStyles";
 import { beginTrackBox, cancelTrackBox, cancelTracking, cannotTrack, trackMotion, useTrackBox, useTracking } from "../../state/tracking";
 import { LEVELS, type StabilizeLevel } from "../../lib/analysis/stabilize";
-import { canListSystemFonts, importFonts, loadSystemFonts, pickFontFiles, useFonts } from "../../state/fonts";
+import { canListSystemFonts, fontDraws, importFonts, loadSystemFonts, pickFontFiles, useFonts } from "../../state/fonts";
 import "./inspector.css";
 
 const TAB_LABEL: Record<Tab, string> = {
@@ -1313,6 +1314,16 @@ function EffectsSection({ clip }: { clip: Clip }) {
 function FontPicker({ value, onChange, word }: { value: string; onChange: (font: string) => void; word?: boolean }) {
   const { imported, system } = useFonts();
   const known = new Set([...FONTS, ...imported, ...system]);
+  // Installed families are listed only once asked for: one that draws is
+  // here all the same (Yu Gothic, named by an assistant).
+  const [missing, setMissing] = useState("");
+  useEffect(() => {
+    let on = true;
+    void fontDraws(value).then((draws) => on && setMissing(draws ? "" : value));
+    return () => {
+      on = false;
+    };
+  }, [value, imported]);
   const option = (f: string) => (
     <option key={f} value={f} style={{ fontFamily: `"${f}"` }}>
       {f}
@@ -1321,7 +1332,7 @@ function FontPicker({ value, onChange, word }: { value: string; onChange: (font:
   return (
     <div className="font-picker">
       <select className="field" value={value} aria-label={word ? "Word font" : "Font"} data-tip={value} onChange={(e) => onChange(e.target.value)}>
-        {!known.has(value) && <option value={value}>{value} (not on this computer)</option>}
+        {!known.has(value) && <option value={value}>{value}{missing === value ? " (not on this computer)" : ""}</option>}
         <optgroup label="Built in">{FONTS.map(option)}</optgroup>
         {imported.length > 0 && <optgroup label="Imported">{imported.map(option)}</optgroup>}
         {system.length > 0 && <optgroup label="On this computer">{system.filter((f) => !FONTS.includes(f) && !imported.includes(f)).map(option)}</optgroup>}
@@ -1527,6 +1538,17 @@ function TextTab({ clip }: { clip: TextClip }) {
             <Segmented value={s.align} onChange={(v) => style({ align: v }, "Align")} options={[{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }]} />
           </div>
         </Row>
+        <Row label="Direction">
+          <Segmented
+            value={s.vertical ?? "none"}
+            onChange={(v) => style({ vertical: v === "none" ? undefined : v, bend: undefined }, "Text direction")}
+            options={[
+              { value: "none", label: "Across" },
+              { value: "mixed", label: "Vertical", tip: "Columns, right to left; Latin words lie on their side" },
+              { value: "upright", label: "Upright", tip: "Columns, right to left; every letter stands" },
+            ]}
+          />
+        </Row>
         <Row label="Case">
           <Segmented
             value={s.case ?? "none"}
@@ -1560,6 +1582,7 @@ function TextTab({ clip }: { clip: TextClip }) {
         )}
         <SliderRow clip={clip} path="style.letterSpacing" label="Spacing" min={-20} max={100} reset={0} />
         <SliderRow clip={clip} path="style.lineHeight" label="Line height" min={0.6} max={3} step={0.05} digits={2} reset={1.2} keyframes={false} />
+        {!s.vertical && <SliderRow clip={clip} path="style.bend" label="Bend" min={-MAX_BEND} max={MAX_BEND} unit="°" reset={0} keyframes={false} />}
       </Section>
       {clip.counter && <CounterSection clip={clip} counter={clip.counter} />}
       <WordStyle clip={clip} />

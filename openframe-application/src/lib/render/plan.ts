@@ -332,11 +332,14 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
   // Stabilization's correction for this source frame, applied to every
   // shutter sample alike: it undoes the camera's shake, not a move.
   const stab = clip.type === "video" && clip.stabilize && source.kind === "video" ? { s: clip.stabilize, c: correctionAt(clip.stabilize, source.time), a: getAsset(p, clip.assetId) } : null;
-  // A keyed title that is not centered: its width at rest, and which way
-  // its growth goes.
+  // A keyed title that is not centered: its width at rest (a vertical one's
+  // height; a bent one's longest line stays centered), and which way its
+  // growth goes.
   // Measured at whole frames (motion blur's samples share their frame's),
   // so a blurred title is not measured once per shutter sample.
-  const grows = clip.type === "text" && clip.style.align !== "center" && styleKeyed(clip) ? { clip, rest: sourceSize(p, clip).w, side: clip.style.align === "left" ? 1 : -1, at: new Map<number, number>() } : null;
+  const down = clip.type === "text" && !!clip.style.vertical;
+  const along = (c: TextClip) => sourceSize(p, c)[down ? "h" : "w"];
+  const grows = clip.type === "text" && clip.style.align !== "center" && !clip.style.bend && styleKeyed(clip) ? { clip, rest: along(clip), side: clip.style.align === "left" ? 1 : -1, at: new Map<number, number>() } : null;
   /** The picture's placement at clip frame `rr` (fractional for motion
    * blur's samples): keyframes, animations, wiggle, stabilization, anchor. */
   const placeAt = (rr: number) => {
@@ -366,10 +369,10 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
     // does; centered type grows both ways.
     if (grows) {
       const fr = Math.round(rr);
-      const now = grows.at.get(fr) ?? sourceSize(p, { ...grows.clip, style: textStyleAt(grows.clip, fr) }).w;
+      const now = grows.at.get(fr) ?? along({ ...grows.clip, style: textStyleAt(grows.clip, fr) });
       grows.at.set(fr, now);
-      const lx = ((now - grows.rest) / 2) * grows.side * scale * (clip.transform.flipX ? -1 : 1);
-      const rad = (rotation * Math.PI) / 180;
+      const lx = ((now - grows.rest) / 2) * grows.side * (down ? (scaleY ?? scale) : scale) * ((down ? clip.transform.flipY : clip.transform.flipX) ? -1 : 1);
+      const rad = ((rotation + (down ? 90 : 0)) * Math.PI) / 180;
       x += (Math.cos(rad) * lx) / p.width;
       y += (Math.sin(rad) * lx) / p.height;
     }

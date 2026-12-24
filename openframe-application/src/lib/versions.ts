@@ -481,7 +481,7 @@ function asPicture(p: Project, a: Frame, b: Frame, c: Clip): Clip {
     v = mapPath(v, "transform.scale", (s) => +(s * k).toFixed(5));
     return v.transform.scaleY !== undefined ? mapPath(v, "transform.scaleY", (s) => +(s * k).toFixed(5)) : v;
   }
-  if (v.type === "text") return { ...v, style: { ...scaleStyle(v.style, ky, Infinity), maxWidth: +(v.style.maxWidth * kx).toFixed(5) } };
+  if (v.type === "text") return { ...v, style: { ...scaleStyle(v.style, ky, Infinity), maxWidth: +(v.style.maxWidth * (v.style.vertical ? ky : kx)).toFixed(5) } };
   if (v.type === "color" && v.shape) return scaleShape(v, kx, ky, ky);
   if (v.type === "color") {
     // A solid fills the canvas: keep only the part the old frame covered.
@@ -563,26 +563,28 @@ function refitClip(master: Project, q: Project, c: Clip, fit: VersionFit, groupe
     // Never under the new frame's readable size when the master's met its
     // own (readableK), so the set is measured and placed at that size.
     const k = readableK(master, q, c, short(b) / b.h / (short(a) / a.h));
+    // A vertical title's columns wrap at a share of the height.
+    const side = c.style.vertical ? "h" : "w";
     // A part of a group keeps its lines (it wraps at the same width
     // against its size), so the group's layout holds when it is fitted.
-    if (grouped) return { ...c, style: { ...scaleStyle(c.style, k, Infinity), maxWidth: +((c.style.maxWidth * a.w * short(b)) / short(a) / b.w).toFixed(5) } };
+    if (grouped) return { ...c, style: { ...scaleStyle(c.style, k, Infinity), maxWidth: +((c.style.maxWidth * a[side] * short(b)) / short(a) / b[side]).toFixed(5) } };
     const s = safeOf(q);
-    const width = room ?? 1 - s.left - s.right;
+    const width = c.style.vertical ? 1 - s.top - s.bottom : (room ?? 1 - s.left - s.right);
     // The new frame's wrap width (titleWrap's, for where it lands), or the
     // title's own when narrower: its pixels against the short side, as its
     // type's (a fraction of 1920 is not the same fraction of 1080).
-    const own = (c.style.maxWidth * a.w * short(b)) / short(a) / b.w;
+    const own = (c.style.maxWidth * a[side] * short(b)) / short(a) / b[side];
     const fitStyle = (kk: number) => ({ ...scaleStyle(c.style, kk, Infinity), maxWidth: +Math.min(own, width).toFixed(3) });
-    const wide = fittedSize(q, { ...c, style: { ...fitStyle(k), maxWidth: 1 } }).w;
-    let kk = k * (wide > width * b.w ? Math.max(0.75, (width * b.w) / wide) : 1);
+    const wide = fittedSize(q, { ...c, style: { ...fitStyle(k), maxWidth: 1 } })[side];
+    let kk = k * (wide > width * b[side] ? Math.max(0.75, (width * b[side]) / wide) : 1);
     // A word that cannot wrap (a 170-size wordmark on 9:16) still has to
     // fit: shrink until the wrapped lines are no wider than the safe area.
     let out = fitStyle(kk);
     for (let i = 0; i < 3; i++) {
       const t = { ...c, style: out };
-      const w = fittedSize(q, t).w - 2 * textPad(q, t);
-      if (w <= width * b.w * 1.03) break;
-      kk *= (width * b.w) / w;
+      const w = fittedSize(q, t)[side] - 2 * textPad(q, t);
+      if (w <= width * b[side] * 1.03) break;
+      kk *= (width * b[side]) / w;
       out = fitStyle(kk);
     }
     return { ...c, style: out };
@@ -871,7 +873,7 @@ function layOut(master: Project, q: Project, m: Measured, plan: { f: number; lef
       // room: it wraps there, since no shrinking of the rest makes it fit
       // (ADR-150: a 9:16 end card's subline held at 31 was 984 px in a 756
       // px column, and the card was shrunk to a third around it).
-      if (R && v.type === "text") {
+      if (R && v.type === "text" && !v.style.vertical) {
         const wide = boxOf(q, v, rel);
         if (wide.right - wide.left > R.right - R.left + 0.5) v = { ...v, style: { ...v.style, maxWidth: +Math.max(0.1, (R.right - R.left - 2 * textPad(q, v)) / q.width).toFixed(5) } };
       }

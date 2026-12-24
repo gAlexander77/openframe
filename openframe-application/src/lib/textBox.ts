@@ -24,6 +24,9 @@ export interface TextLayout {
   baselineShift: number;
   /** The lines as drawn, wrapped (cased as shown). */
   lines?: string[];
+  /** Its lines are columns, right to left: `textWidth` and `wrapWidth` run
+   * down, `lineHeight` across. */
+  vertical?: boolean;
 }
 
 /**
@@ -57,11 +60,12 @@ export interface EditBox {
   top: number;
   textWidth: number;
   textHeight: number;
-  /** How much to trim off the text area's left and right so it reaches only
-   * half an em past the box: a wrap-wide area around a short title would
-   * otherwise swallow the clicks beside it that should end editing. */
-  clipLeft: number;
-  clipRight: number;
+  /** How much to trim off the text area where its lines start and end so it
+   * reaches only half an em past the box: a wrap-wide area around a short
+   * title would otherwise swallow the clicks beside it that should end
+   * editing. */
+  clipStart: number;
+  clipEnd: number;
   fontSize: number;
   lineHeight: number;
   letterSpacing: number;
@@ -76,7 +80,8 @@ export interface EditBox {
  * the textarea wraps where the rasterizer does. CSS aligns a line with its
  * spacing after the last letter, which the raster leaves out (letterWidth):
  * a centered area moves half a spacing right, a right-aligned one a whole
- * spacing, so the typed letters stay on the drawn ones.
+ * spacing, so the typed letters stay on the drawn ones. A vertical title's
+ * area is the same turned a quarter: its lines run down from the right.
  */
 export function editBox(
   layout: TextLayout,
@@ -86,25 +91,26 @@ export function editBox(
   canvasWidth: number,
 ): EditBox {
   const k = (viewer.width / canvasWidth) * Math.abs(at.scale);
-  const width = layout.width * k;
+  const width = layout.width * k, height = layout.height * k;
+  const along = layout.vertical ? height : width;
   // The widest line as CSS measures it: with the trailing spacing.
   const textWidth = Math.max(layout.wrapWidth, layout.textWidth + layout.letterSpacing) * k;
   const pad = layout.pad * k;
   const trail = layout.letterSpacing * k;
-  const left = align === "left" ? pad : align === "right" ? width - pad - textWidth + trail : (width - textWidth + trail) / 2;
+  const start = align === "left" ? pad : align === "right" ? along - pad - textWidth + trail : (along - textWidth + trail) / 2;
   const slack = (layout.size * k) / 2;
+  const across = (layout.vertical ? width : height) - 2 * pad;
   return {
     cx: viewer.width / 2 + at.x * viewer.width,
     cy: viewer.height / 2 + at.y * viewer.height,
     width,
-    height: layout.height * k,
+    height,
     rotation: at.rotation,
-    left,
-    top: pad + layout.baselineShift * k,
-    textWidth,
-    textHeight: (layout.height - layout.pad * 2) * k,
-    clipLeft: Math.max(0, -left - slack),
-    clipRight: Math.max(0, left + textWidth - width - slack),
+    ...(layout.vertical
+      ? { left: pad, top: start, textWidth: across, textHeight: textWidth }
+      : { left: start, top: pad + layout.baselineShift * k, textWidth, textHeight: across }),
+    clipStart: Math.max(0, -start - slack),
+    clipEnd: Math.max(0, start + textWidth - along - slack),
     fontSize: layout.size * k,
     lineHeight: layout.lineHeight * k,
     letterSpacing: layout.letterSpacing * k,

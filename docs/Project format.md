@@ -95,6 +95,10 @@ Clip    = video | audio | image | text | color | adjustment | compound   (see ty
             tapeStop? (sound design; see Sound design below)
           text clips may carry wordTimes?: number[] (frames from the clip's start
             each word is spoken) and style.highlight?: color of the spoken word,
+            style.vertical?: mixed | upright (columns, right to left; maxWidth is
+            then a share of the height) or style.bend?: -360..360 (degrees of an
+            arc; not with vertical); a reader that predates them draws the title
+            straight across (src/lib/textShape.ts, ADR-166),
             style.highlightStyle?: pop | pill | dim (what else that word does;
             absent: the color alone), style.pill?: { padding?, radius?, color? }
             (pixels at 1080p; the word's color on the pill) and style.keyword?:

@@ -23,6 +23,7 @@ vi.stubGlobal("OffscreenCanvas", class {
     };
   }
 });
+vi.stubGlobal("Path2D", class { roundRect() {} });
 afterAll(() => vi.unstubAllGlobals());
 
 it("keeps the explicit end-card headline in two readable lines inside the portrait column", () => {

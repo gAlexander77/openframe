@@ -18,6 +18,7 @@ import { cleanShape } from "../shapes";
 import { cleanShadow } from "../shadow";
 import { cleanBorder } from "../border";
 import { cleanWeight } from "../textLook";
+import { cleanBend } from "../textShape";
 import { keyColor } from "../textAnim";
 import { cleanTrackMatte, dropDanglingMattes } from "../trackMatte";
 import { cleanWiggle } from "../wiggle";
@@ -388,6 +389,8 @@ export function normalizeClip(raw: unknown, where: string, lutIds: Set<string>):
     const runs = cleanRuns(style.runs, (c.text as string).length);
     optional(style, "runs", runs.length ? runs : undefined);
     optional(style, "highlightStyle", ["pop", "pill", "dim"].includes(style.highlightStyle as string) ? style.highlightStyle : undefined);
+    optional(style, "vertical", ["mixed", "upright"].includes(style.vertical as string) ? style.vertical : undefined);
+    optional(style, "bend", style.vertical ? undefined : cleanBend(style.bend));
     // A color set as a key's number (0xRRGGBB, ADR-071) is stored as CSS.
     if (typeof style.color === "number") style.color = keyColor(style.color);
     else if (typeof style.color !== "string") style.color = DEFAULT_TEXT_STYLE.color;

@@ -975,8 +975,17 @@ export interface TextStyle {
    * warm yellow marker, an underline in the text color. */
   accent?: string;
   background?: { color: string; padding: number; radius: number };
-  /** Text is laid out within this fraction of the canvas width. */
+  /** Text is laid out within this fraction of the canvas width; a vertical
+   * title's columns, of its height. */
   maxWidth: number;
+  /** Written in columns, top to bottom and right to left (ADR-166), as CSS
+   * `writing-mode: vertical-rl`: Latin words and numbers lie on their side
+   * (mixed) or stand letter by letter (upright). Absent: across. */
+  vertical?: "mixed" | "upright";
+  /** Laid along an arc: degrees of a circle its longest line goes around,
+   * -360..360, above zero an arch, below zero a smile (ADR-166). Absent:
+   * straight; a vertical title does not bend. */
+  bend?: number;
   /** Karaoke: the word being spoken (wordTimes) drawn in this color, as
    * CapCut's caption highlight does. Absent: no highlight. */
   highlight?: string;

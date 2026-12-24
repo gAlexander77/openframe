@@ -123,6 +123,10 @@ resizing does not submit an unfinished project rename.
 4. Select a clip to adjust its visual or audio properties in the inspector.
    Add text or captions as needed. Double-click a title or caption in the
    viewer to edit its text on the canvas. Undo is available for edits.
+   In the Text tab, **Direction** writes a title in columns, right to left
+   (choose a font made for the language, such as Yu Gothic for Japanese),
+   and **Bend** curves it: right for an arch, left for a smile, all the way
+   for a circle. A curved title is typed in the Text box.
 5. Play the timeline and review the picture and sound, check it (the
    library's **More > Check**, below), then open Export.
    Choose from the formats and codecs the current platform can encode.

@@ -321,7 +321,7 @@ shows the type that departs from the default look under `style`, named as
 `add_text` takes it (`"style": {"font": "Georgia", "maxWidth": 0.5,
 "letterSpacing": 12, "lineHeight": 0.95}`; also `align`, `italic`,
 `underline`, `stroke2`, `gradient`, `glow`, `accent`, `highlight`,
-`highlightStyle`, `pill`), beside
+`highlightStyle`, `pill`, `vertical`, `bend`), beside
 its `size`, `color` and `weight` (shown whenever it is not 700). A speed
 curve shows its name and its points: `"speed_curve": "custom",
 "speed_points": [[0, 2], [0.5, 0.5], [1, 2]]`, each `[t, speed]` with `t`
@@ -638,6 +638,13 @@ where the title stands unless `style.maxWidth` says otherwise: 0.9 of the
 width centered (as before), on 9:16 the apps' column (0.62 centered), off
 center twice the room on the nearer side. Titles already made keep their
 width.
+
+`style.vertical` (`mixed`, `upright`, or `none` to end it) writes a title in
+columns, right to left, whose `maxWidth` is a share of the frame's height;
+`style.bend` (-360 to 360 degrees) curves it, an arch above zero and a smile
+below. Giving one ends the other ([[ADR-166 Vertical and curved titles are one straight layout, placed letter by letter]]).
+`text_overlaps_text`, `text_outside_title_safe` and `text_under_app_buttons`
+judge a title by the pixels its letters and box cover, not by its lines.
 
 Text styles take `background` (`{"color": "rgba(0,0,0,0.6)", "padding":
 16, "radius": 8}`), `stroke` and `shadow`, so a title reads over busy

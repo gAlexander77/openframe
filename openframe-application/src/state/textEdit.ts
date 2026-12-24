@@ -10,6 +10,7 @@ import { shiftRuns } from "../lib/textRuns";
 import * as ops from "../lib/project/ops";
 import type { Id } from "../lib/project/types";
 import { provide, run } from "./actions";
+import { showInspectorTab } from "./inspectorTab";
 import { store } from "./store";
 
 let session: { id: Id; el: HTMLElement; before: string } | null = null;
@@ -59,7 +60,9 @@ export function endTyping() {
 
 /** Open the editor on the canvas over a text clip, as CapCut's double-click
  * on the text does: playback stops and, if the playhead is outside the
- * clip, it moves to where the clip has finished animating in. */
+ * clip, it moves to where the clip has finished animating in. A bent
+ * title is typed in the inspector's Text box instead, all of it selected:
+ * no text field runs its caret along an arc (ADR-166). */
 export function editOnCanvas(id: Id) {
   const s = store.get();
   const loc = ops.findClip(s.project, id);
@@ -68,6 +71,16 @@ export function editOnCanvas(id: Id) {
   if (s.playing) run("shuttleStop");
   if (s.playhead < c.start || s.playhead >= c.start + c.duration) store.seek(c.start + Math.min(c.animIn?.duration ?? 0, c.duration - 1));
   store.select([id]);
+  if (c.style.bend) {
+    showInspectorTab("text");
+    // Once the inspector shows it.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const box = document.querySelector<HTMLTextAreaElement>(".inspector-panel .text-area");
+      box?.focus();
+      box?.select();
+    }));
+    return;
+  }
   store.set({ textEdit: id });
 }
 

@@ -11,6 +11,7 @@ import { moveMotionPoint } from "./motionPoint";
 import { transformGroup } from "./groupTransform";
 import { applyLayout, LAYOUTS, type Layout, type LayoutOptions } from "./layouts";
 import { shiftRuns, styleRange, wrappedRange } from "./textRuns";
+import { cleanBend, MAX_BEND } from "./textShape";
 import { textLines } from "./render/size";
 // The command registry: every edit an agent can make, by name, with a JSON
 // Schema for its arguments (ADR-006). One surface serves the in-app AI
@@ -77,7 +78,7 @@ import { gridStructure, readMusicGrid, sourceToTimeline } from "./analysis/music
 import { isDialog } from "./analysis/balance";
 import { KINETIC_ORDERS, KINETIC_UNITS } from "./kinetic";
 import { brandedStyle, brandOf, COLOR_ROLES, LOGO_VARIANTS, minTextSize, patchBrand, roleStyle, TEXT_ROLES, typeScale, type ColorRole, type LogoVariant, type TextRole } from "./brandKit";
-import { AD_ELEMENTS, addAdElement, SPOTS, titleWrap, type AdBackground, type AdElement, type Spot } from "./ads";
+import { AD_ELEMENTS, addAdElement, SPOTS, columnWrap, titleWrap, type AdBackground, type AdElement, type Spot } from "./ads";
 import { addBeforeAfter, addChat, addNameCard, addRankedList, addSocialCard, CARD_KINDS, ElementError, LIST_MAX, WIPE_DIRECTIONS, type CardKind, type Made, type Theme, type WipeDirection } from "./elements";
 import { isFootage, placeOnTop, placeStack, underAdjustmentNote } from "./overlays";
 import { COUNTER_FORMATS, COUNTER_MAX_DECIMALS, COUNTER_TOKEN } from "./counter";
@@ -479,7 +480,9 @@ export const TEXT_STYLE_SCHEMA = S.obj({
   accent: S.str("Color the highlightSweep marker and the underlineWipe line draw in; an empty string returns to the default"),
   letterSpacing: S.num("Pixels between letters at 1080p (wide-tracked labels: 6 to 20)", { minimum: -20, maximum: 200 }),
   lineHeight: S.num("Line spacing, a multiple of the size (default 1.2; 0.9-1.0 for tight display headlines)", { minimum: 0.5, maximum: 3 }),
-  maxWidth: S.num("Lines wrap past this fraction of the canvas width; a new title defaults to the safe width where it stands (0.9 centered, 0.62 centered on 9:16, clear of the apps' buttons)", { minimum: 0.1, maximum: 1 }),
+  maxWidth: S.num("Lines wrap past this fraction of the canvas width (a vertical title's columns: of its height); a new title defaults to the safe width where it stands (0.9 centered, 0.62 centered on 9:16, clear of the apps' buttons)", { minimum: 0.1, maximum: 1 }),
+  vertical: S.str("Write in columns, top to bottom and right to left, for Japanese, Chinese and Korean titles and tall videos: mixed (Latin words and numbers lie on their side), upright (every letter stands) or none (across, the default). align left starts at the top; on 9:16 y -0.1 leaves the most room. Ends a bend", { enum: ["none", "mixed", "upright"] }),
+  bend: S.num("Curve the title along an arc, degrees of a circle: 90 a gentle arch, -90 a smile, 360 a full circle, 0 straight. Ends vertical", { minimum: -MAX_BEND, maximum: MAX_BEND }),
 }, [], "The text's look; fields left out keep their value (or the default look for new text)");
 
 /** A gradient's radial fields, shared by add_shape and set_shape. */
@@ -568,6 +571,12 @@ function styleFrom(base: Partial<TextStyle>, given: Partial<TextStyle>): Partial
   if (s.highlightStyle === "color") delete s.highlightStyle;
   if (s.accent === "") delete s.accent;
   if ((s.case as string) === "none") delete s.case;
+  // A title runs in columns or along an arc: the one asked for ends the other.
+  if ((s.vertical as string) === "none") delete s.vertical;
+  if (given.bend && s.vertical && given.vertical) throw new CommandError("give vertical or bend, not both: a vertical title does not bend");
+  if (given.bend) delete s.vertical;
+  s.bend = s.vertical ? undefined : cleanBend(s.bend);
+  if (s.bend === undefined) delete s.bend;
   // Bold is weight 700: setting bold alone clears a weight; a weight sets
   // bold to match, for readers that only know bold.
   if (given.weight !== undefined) {
@@ -885,7 +894,7 @@ export const COMMANDS: Command[] = [
       const style = styleFrom(base, (a.style ?? {}) as Partial<TextStyle>);
       // A long line wraps inside the safe area where it stands, instead of
       // running off the frame (9:16: off the apps' column).
-      style.maxWidth ??= titleWrap(p, Number(a.x ?? 0));
+      style.maxWidth ??= style.vertical ? columnWrap(p, Number(a.y ?? 0)) : titleWrap(p, Number(a.x ?? 0));
       let clip: Clip = createTextClip(String(a.text), f(p, a.start), span(p, a.start, a.duration), style);
       clip = { ...clip, transform: { ...clip.transform, x: Number(a.x ?? 0), y: Number(a.y ?? 0) }, ...(a.anchor !== undefined ? { anchor: anchorArg(p, a.anchor) } : {}) } as Clip;
       // Above everything showing then, as add_shape and stickers land: a
@@ -4214,6 +4223,8 @@ function typeSummary(st: TextStyle): { style?: Record<string, unknown> } {
     ...(st.highlight ? { highlight: st.highlight } : {}),
     ...(st.highlightStyle ? { highlightStyle: st.highlightStyle } : {}),
     ...(st.pill ? { pill: st.pill } : {}),
+    ...(st.vertical ? { vertical: st.vertical } : {}),
+    ...(st.bend ? { bend: st.bend } : {}),
   };
   return Object.keys(out).length ? { style: out } : {};
 }

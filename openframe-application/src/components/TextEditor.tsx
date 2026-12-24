@@ -101,7 +101,11 @@ export function TextEditor({ clip, layer, project, width, height }: { clip: Text
           top: b.top + MARGIN,
           width: b.textWidth,
           height: b.textHeight,
-          clipPath: `inset(0 ${b.clipRight}px 0 ${b.clipLeft}px)`,
+          clipPath: s.vertical ? `inset(${b.clipStart}px 0 ${b.clipEnd}px 0)` : `inset(0 ${b.clipEnd}px 0 ${b.clipStart}px)`,
+          // Lines break and run where the rasterizer's do (lib/textShape.ts).
+          lineBreak: "strict",
+          wordBreak: /\p{sc=Hangul}/u.test(clip.text) ? "keep-all" : undefined,
+          ...(s.vertical ? { writingMode: "vertical-rl" as const, textOrientation: s.vertical } : {}),
           // Longhands: the font shorthand would reset line-height whenever it
           // alone changed between renders.
           fontFamily: textFamily(s),

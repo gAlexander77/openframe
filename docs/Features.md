@@ -846,6 +846,20 @@ element rows stay private, and captions stay on top.
   so). **Case** (CapCut's
   Aa / AA / aa): shown as typed, UPPER, lower or Title, the typed words
   kept, on the canvas and in the inline editor alike.
+- **Vertical titles** (Text tab > Direction, `style.vertical`): columns
+  from top to bottom and right to left, for Japanese, Chinese and Korean
+  titles and tall videos. **Vertical** lays Latin words and numbers on their
+  side, **Upright** stands every letter. Brackets, the long vowel mark,
+  small kana and 、。 take the font's own forms for columns. Everything a
+  title has works on them, typing on the canvas included; a column wraps at
+  a share of the frame's height, and Japanese and Chinese wrap between
+  letters, in straight titles too
+  ([[ADR-166 Vertical and curved titles are one straight layout, placed letter by letter]]).
+- **Curved titles** (Text tab > Bend, `style.bend`): one number from -360 to
+  360 degrees, above zero an arch, below zero a smile, 360 a full circle.
+  Letters turn along the curve with their kerning, and the box, pill, marker
+  and underline follow it. Double-click opens the inspector's Text box
+  with the words selected instead of typing on the canvas.
 - **Font weight** (100 thin to 900 black): the Text tab's Weight list
   shows the weights the chosen font really has (each face it draws), so
   a heavy display line pairs with a light one; Bold is weight 700, and a
@@ -1488,7 +1502,8 @@ A quiet recording need not leave the music nearly silent.
   fills the frame keeps filling it, or fits over a blurred copy of itself.
   Nearby titles stacked vertically keep their order and the master's gap
   when a headline wraps taller; remaining title collisions appear in
-  `text_overlaps`, using `check_project`'s `text_overlaps_text` finding.
+  `text_overlaps`, using `check_project`'s `text_overlaps_text` finding
+  (letters that really touch, not the empty rest of their lines: ADR-166).
   Titles, logos and badges keep their size against the short side and
   move inside the new frame's safe area. Hand-animated films adapt too:
   layers are placed where they rest and their keyed motion is laid out
