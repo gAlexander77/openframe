@@ -686,8 +686,12 @@ describe("what the Codex film test found (2026-10-19)", () => {
   it("names the argument a model meant, for every tool", async () => {
     expect(await err(host(), "seek", { time: 11 })).toBe("args.at is required; args.time is not a known argument; did you mean at? (known: at)");
     expect(await err(host(), "set_text", { clip_id: "c", style: { fontSize: 80 } })).toContain("args.style.fontSize is not a known argument; did you mean size?");
+    // A place or an end these take elsewhere: named, not only refused.
+    expect(await err(host(), "set_text", { clip_id: "c", y: 0.1 })).toContain('args.y is not a known argument: set_param {path: "transform.y", value} sets it (known:');
+    expect(await err(host(), "trim_clip", { clip_id: "c", end: 4 })).toContain("args.end is not a known argument; did you mean to?");
     const r = await call(host(), "tools/call", { name: "set_fade", arguments: {} });
     expect(r!.error!.message).toBe("unknown tool set_fade; did you mean set_fades?");
+    expect((await call(host(), "tools/call", { name: "set_transform", arguments: {} }))!.error!.message).toBe("unknown tool set_transform; did you mean set_param?");
   });
 
   it("takes as many columns on preview_frames and preview_media as on preview_motion", async () => {

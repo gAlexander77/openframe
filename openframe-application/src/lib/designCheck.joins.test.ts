@@ -57,6 +57,18 @@ describe("check_project's joins", () => {
     expect(find({})).toEqual([]);
   });
 
+  it("does not call the dip between two fades that were set a tick", () => {
+    const { p, a, b } = cutSong();
+    const at = joinTargets(p)[0].at;
+    const rules = (q: Project, r: Partial<EdgeReport>) => checkProject(q, "any", { joins: [edge({ at, clips: [a, b], ...r })] }).findings.map((f) => f.rule).filter((r) => r === "click_at_join");
+    const faded = updateClip(p, a, (c) => ({ ...c, fadeOut: 10 }) as Clip);
+    expect(rules(faded, { dip_db: -23.2 })).toEqual([]);
+    expect(rules(updateClip(p, b, (c) => ({ ...c, fadeIn: 10 }) as Clip), { dip_db: -23.2 })).toEqual([]);
+    // A frame of fade is a click guard, not a fade; a click is one either way.
+    expect(rules(updateClip(p, a, (c) => ({ ...c, fadeOut: 1 }) as Clip), { dip_db: -23.2 })).toEqual(["click_at_join"]);
+    expect(rules(faded, { click_db: 8.1 })).toEqual(["click_at_join"]);
+  });
+
   it("names what to change first where no crossfade fits", () => {
     const { p, a, b } = cutSong();
     const at = joinTargets(p)[0].at;

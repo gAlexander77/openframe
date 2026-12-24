@@ -41,6 +41,11 @@ None.
   edited words, except a comment's and a message's; J and L cut sound is
   not retimed under a speed curve or a reverse; making a compound of a clip
   whose background was removed, without its matte, loses the matte.
+- **Left from the 2026-12-24 round**: the guess at import whether a sound is
+  music or speech reads loudness only and leaves most songs unset;
+  `text_overlaps_text` judges line boxes, which are taller than the letters,
+  so two tight lines are better as one title; the downbeat `analyze_music`
+  finds in a sparse intro is a guess until `first_downbeat` says otherwise.
 - **A drive for the `epic_edit` playbook**, as the documentary, the short
   and the ad (`app-promo-flow.js`, ADR-150) have: a playbook run in order
   finds what its tools alone hide.

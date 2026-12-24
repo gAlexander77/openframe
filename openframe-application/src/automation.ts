@@ -42,6 +42,7 @@ import { importLuts } from "./state/luts";
 import { importEach, importFiles } from "./state/media";
 import { mediaName, sourceName } from "./lib/mediaKind";
 import { projectWork } from "./state/projectWork";
+import { fontNotes } from "./state/fonts";
 import { execAddSticker } from "./state/stickers";
 import { store } from "./state/store";
 import { agentNotice, asAgent, dismiss, toast, updateToast } from "./state/toast";
@@ -57,6 +58,7 @@ import { sourceFrames } from "./engine/analyze";
 import { checkProject, type CheckKind } from "./lib/designCheck";
 import { measureForCheck } from "./state/check";
 import { staleDuckNote, staleDucks } from "./lib/analysis/duck";
+import { pictureInsideBars } from "./lib/analysis/bars";
 import { readFileChapters } from "./lib/chapters";
 import { probe } from "./engine/media";
 import type { Asset } from "./lib/project/types";
@@ -335,7 +337,12 @@ const mcpHost: McpHost = {
   name: APP_NAME,
   version: __APP_VERSION__,
   canExport: () => platform.kind === "desktop",
-  exec: (name, args) => automation.exec(name, args),
+  exec: async (name, args) => {
+    const before = store.document();
+    const answer = (await automation.exec(name, args)) as { notes?: string[] };
+    const notes = await fontNotes(before, store.document());
+    return notes.length ? { ...answer, notes: [...(answer.notes ?? []), ...notes] } : answer;
+  },
   describe: () => automation.describe(),
   projectJson: () => store.document(),
   catalog: () => ({ ...catalogNames(), effectParams: Object.fromEntries(Object.entries(EFFECTS).map(([k, d]) => [k, d.params])) }),
@@ -396,7 +403,10 @@ const mcpHost: McpHost = {
     const pics = await sourceFrames(a, looks.map((l) => l.at), o.tileWidth, projectWork.capture());
     const image = await tiles(looks.map((l, i) => ({ src: pics[i], label: l.of > 1 ? `${l.shot.n}: ${+l.at.toFixed(1)} s (${l.k + 1}/${l.of})` : `${l.shot.n}: ${+l.shot.start.toFixed(1)}-${+l.shot.end.toFixed(1)} s`, w: a.width || 16, h: a.height || 9 })), o.tileWidth, o.columns);
     const tilesOf = new Map(looks.map((l) => [l.shot, l.of]));
-    return { image, shots: shots.map((s) => (tilesOf.get(s)! > 1 ? { ...s, tiles: tilesOf.get(s) } : s)), total: all.length, ...(inside.length > shots.length ? { more_from: shots[shots.length - 1].end } : {}) };
+    const w = o.tileWidth, h = Math.max(2, Math.round((w * (a.height || 9)) / (a.width || 16)));
+    const g = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true })!;
+    const picture = pictureInsideBars(pics.flatMap((pic) => (pic ? [(g.drawImage(pic, 0, 0, w, h), g.getImageData(0, 0, w, h).data)] : [])), w, h);
+    return { ...(picture ? { picture } : {}), image, shots: shots.map((s) => (tilesOf.get(s)! > 1 ? { ...s, tiles: tilesOf.get(s) } : s)), total: all.length, ...(inside.length > shots.length ? { more_from: shots[shots.length - 1].end } : {}) };
   },
   fileSheet: async (src, given, count, tileWidth, columns) => {
     const signal = projectWork.capture();

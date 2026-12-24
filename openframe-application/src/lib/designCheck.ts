@@ -22,7 +22,7 @@ import { textPad } from "./render/size";
 import { fontsOf } from "./textRuns";
 import { lookReach } from "./textLook";
 import { frameAt, framesToSeconds, secondsToFrames } from "./time";
-import { clipEnd, findCompound, getAsset, mainTrack, projectDuration, sourceTimeAt } from "./project/ops";
+import { clipEnd, findClip, findCompound, getAsset, mainTrack, projectDuration, sourceTimeAt } from "./project/ops";
 import { gridStructure, sourceToTimeline } from "./analysis/musicMap";
 import { CLICK_DB, DIP_DB, TAIL_DB, type EdgeReport } from "./analysis/edges";
 import { continues, wholeSoundEffect } from "./audio";
@@ -855,7 +855,12 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
     if (j.kind !== "join" || j.clips.length < 2) continue;
     const [a, b] = j.clips;
     const where = `where ${a} meets ${b} at ${+j.at.toFixed(2)} s`;
-    const hole = j.dip_db !== undefined && j.dip_db <= DIP_DB, click = j.click_db !== undefined && j.click_db >= CLICK_DB;
+    // Fades set on either side meet in a dip on purpose; it is no tick.
+    const fades = (id: Id, side: "fadeOut" | "fadeIn") => {
+      const c = findClip(p, id)?.clip;
+      return !!c && side in c && framesToSeconds((c as Clip & Record<typeof side, number>)[side] ?? 0, p.fps) >= 0.1;
+    };
+    const hole = j.dip_db !== undefined && j.dip_db <= DIP_DB && !fades(a, "fadeOut") && !fades(b, "fadeIn"), click = j.click_db !== undefined && j.click_db >= CLICK_DB;
     if (hole || click)
       add({
         rule: "click_at_join",

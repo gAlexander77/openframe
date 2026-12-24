@@ -128,6 +128,18 @@ describe("musicStructure", () => {
     expect(b.sections.map((s) => s.label).slice(-2)).toEqual(["build", "drop"]);
     expect(Math.abs(b.drop! - 16.25)).toBeLessThan(0.03);
   });
+  it("names no drop in a song that stays at one level, whatever its parts sound like", () => {
+    // The sound changes every 16 s, the level hardly does: parts, not drops.
+    const m = musicStructure(song(120, [
+      { seconds: 16, kick: 0.6, hat: 0.1 },
+      { seconds: 16, kick: 0.5, hat: 0.5 },
+      { seconds: 16, kick: 0.6, hat: 0.1 },
+    ]), RATE);
+    expect(m.sections.length).toBeGreaterThan(1);
+    expect(m.drops).toEqual([]);
+    expect(m.sections.map((s) => s.label)).not.toContain("drop");
+  });
+
   it("keeps two-bar breakdowns and reports each rise, with the biggest separately", () => {
     const m = musicStructure(song(120, [
       { seconds: 4, kick: 0.1, hat: 0.08 },

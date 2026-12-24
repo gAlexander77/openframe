@@ -2474,3 +2474,60 @@ tests had missed.
 at times: `cargo clippy` ran only on a later try, and `main.rs`'s own tests
 never did. The session had no desktop, so the app itself was not started. Vite keeps a second copy of a module after a hot update: restart
 it before trusting a drive that imports `/src` modules.
+
+## 2026-12-24
+
+**A finished vertical video, cut to music, made only through the MCP server**
+([[ADR-159 The app says what it measured, and says where to go next]]). One
+minute, 73 shots from wide 4K files, titles, a title behind its subject, sound
+under music. Laying the 73 shots on the beat took one call and a tenth of a
+second. What went wrong went into this round, each with a test that fails
+without its fix.
+
+- **A rounding error is passed on by whoever is not told.** One cut in a song
+  kept the beat to a tenth of a millisecond. The second cut undid it for every
+  piece after, because only the first piece knew about the part of a frame.
+- **A name is a claim.** "Drop" on every loud part was no use to somebody
+  looking for the drop.
+- **Similar is not the same as repeating.** A level that hardly changes
+  resembles itself at any delay. A beat stops resembling itself, then does
+  again.
+- **Measure what can be seen.** The contrast of a title behind its subject was
+  mostly the subject's.
+- **A test can pass for the wrong reason.** The first test of the song's beat
+  passed without the fix, since its own arithmetic wrapped a negative number.
+  Take the fix out and watch the test fail before believing it.
+- **A long call answers as a finished job, with its answer inside.** Read
+  `result`, or a report looks like it is missing.
+
+**Exports had black tiles in one frame in seventy, and nothing said so**
+([[ADR-161 The encoder is given pixels, not a GPU canvas]]). The encoder was
+given the canvas on the GPU and could read it half drawn. It gets the pixels
+now. A 1080p export takes no longer, a 4K one about a fifth longer.
+
+- **A valid file can hold a broken picture.** It decoded without an error, had
+  the right length, size and loudness, and passed the check. Looking at the
+  frames is the only thing that found it.
+- **The first look blamed the contact sheet, and was wrong.** One frame
+  decoded clean at full size, but it was not one of the broken ones. Specks on
+  a sheet are the file's until the same frame, at full size, says otherwise.
+- **Export twice and compare.** Whatever differs between two exports of one
+  project is a fault, whatever is in the picture.
+- **A flat color finds in 8 s what a real edit hides.** Any dark pixel is damage.
+
+**Shot lists of 4K files in seconds** ([[ADR-160 Scene scores come from FFmpeg
+on the desktop]]). Every frame was read back through the webview, slower than
+playing the file. FFmpeg decodes and shrinks them now, on the GPU where it
+can, and Rust scores them: a minute of 4K60 went from 108 to 10 s (VP9), 138
+to 11 s (AV1) and 103 to 17 s (H.264). Real files through the tool itself, in
+a development build: 349 to 49 s, 138 to 28 s, 33 to 9 s.
+
+- **`-hwaccel auto` decoded AV1 no faster than software.** Name the decoders
+  and try them in order.
+- **Synthetic files all agreed; a dark, grainy one lost a cut.** Averaging
+  samples took out the grain that the lowest score for a cut was set with.
+- **Not everything slow wants Rust.** Reducing noise in four minutes of stereo
+  froze the window for 9 to 12 s. It takes as long in a worker, and the
+  longest freeze is under 0.1 s, in the browser build too.
+- **`Math.hypot` is slow.** A plain square root took finding the beats in four
+  minutes of sound from 0.9 to 0.55 s.

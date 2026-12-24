@@ -67,6 +67,22 @@ describe("cut_music", () => {
     expect(first.in).toBeCloseTo(3.754, 6);
   });
 
+  it("keeps every later join on the beat when a song is cut from its end to its start", () => {
+    // 133 BPM at 30 fps: a bar is 54.1 frames, so no cut falls on a frame.
+    const beat = 60 / 133;
+    const { p, id, track } = withSong(song(133, 0.2));
+    const bar = (n: number) => 0.2 + n * 4 * beat;
+    let q = p;
+    for (const [from, to] of [[20, 22], [12, 15], [5, 8]]) q = cutMusic(q, { clip_id: id, from: bar(from), to: bar(to) }).project;
+    const pieces = clipsOf(q, track);
+    expect(pieces).toHaveLength(4);
+    // What plays at each piece's first frame is a whole number of beats on
+    // from where the first piece left the grid: the beat never slips.
+    const beats = (c: AudioClip) => (c.in - c.start / 30 - pieces[0].in) / beat;
+    for (const c of pieces.slice(1)) expect(Math.abs(beats(c) - Math.round(beats(c))) * beat).toBeLessThan(1e-4);
+    pieces.slice(1).forEach((c, k) => expect(c.start).toBe(pieces[k].start + pieces[k].duration));
+  });
+
   it("snaps to beats, or not at all, and needs a grid to snap", () => {
     expect(nearestLine({ bpm: 120, firstDownbeat: 0 }, 14.3, "beat")).toBe(14.5);
     expect(nearestLine({ bpm: 120, firstDownbeat: 0 }, 14.3, "bar")).toBe(14);

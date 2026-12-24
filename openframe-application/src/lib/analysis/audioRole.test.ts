@@ -22,3 +22,12 @@ it("leaves silence, brief clips and uncertain content unset, and bounds work to 
   expect(classifyAudioRole(uncertain, rate).role).toBeUndefined();
   expect(classifyAudioRole(signal(65, () => 0.3), rate).seconds).toBe(60);
 });
+
+it("does not take a level that swells and settles for a beat, nor for speech", () => {
+  // One swell, then a steady level: it correlates with itself at every short
+  // lag without the correlation ever falling and coming back, as a beat's does.
+  const swell = signal(18, (t) => 0.02 + 0.5 * Math.exp(-(((t - 2) / 1.2) ** 2)) + 0.12 / (1 + Math.exp(-(t - 6) * 2)));
+  const guess = classifyAudioRole(swell, rate);
+  expect(guess.periodicity).toBeGreaterThan(0.82);
+  expect(guess.role).toBeUndefined();
+});

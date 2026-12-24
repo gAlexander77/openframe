@@ -32,6 +32,17 @@ describe("command registry", () => {
     expect(seen()).toMatchObject({ mask: { shape: "circle", x: 0, y: 0, width: 0.56, height: 1, feather: 0.02 }, crop: { left: 0.25, top: 0, right: 0.25, bottom: 0 } });
   });
 
+  it("describes a reversed clip by the file seconds it plays, first to last", () => {
+    let p = withAsset();
+    p = runCommand(p, "add_media_clip", { asset_id: "a1", start: 0, in: 10, duration: 4 });
+    const id = p.tracks[0].clips[0].id;
+    const seen = () => describeProject(p).tracks[0].clips[0];
+    expect(seen()).toMatchObject({ in: 10, out: 14 });
+    // Backwards from 14 s to 10: its end read a frame before the shot it was cut from.
+    p = ops.setReverse(p, id, true);
+    expect(seen()).toMatchObject({ in: 14, out: 10, reverse: true });
+  });
+
   it("sets what the inspector could and agents could not: blend, key, canvas fill, copies", () => {
     let p = withAsset();
     p = runCommand(p, "add_media_clip", { asset_id: "a1", start: 0, duration: 4 });

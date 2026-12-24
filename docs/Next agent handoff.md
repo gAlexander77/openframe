@@ -1,7 +1,26 @@
 # Next agent handoff - OpenFrame
 
-**Updated:** 2026-12-22. This is the current owner direction for the next
+**Updated:** 2026-12-24. This is the current owner direction for the next
 Claude Code or Codex pickup. Read it before resuming previous tasks.
+
+## State at 2026-12-24
+
+- **The owner asked** for a modern vertical video made with the app itself,
+  every problem met on the way fixed, slow paths moved to Rust where Rust is
+  clearly faster, and the result pushed to `main`. What a video contains
+  never goes in this repository: commits, docs, code and tests name the
+  editing problem only.
+- **What changed** is in [[History]] under this date,
+  [[ADR-159 The app says what it measured, and says where to go next]],
+  [[ADR-160 Scene scores come from FFmpeg on the desktop]] and
+  [[ADR-161 The encoder is given pixels, not a GPU canvas]].
+- **Videos exported before this may hold broken frames** (ADR-161): black
+  tiles for one frame, about one in seventy on the owner's machine. Export
+  anything that matters again. After a change to the export, run
+  `scripts/drive/export-intact.js` in the app.
+- **Run in the desktop app this time**, dev build, over MCP: import, cutting
+  to a beat, titles, a matte, the checks and the export.
+- **Known limits** are in [[Roadmap]], "Left from the 2026-12-24 round".
 
 ## State at 2026-12-22
 

@@ -8,7 +8,12 @@
 import { useSyncExternalStore } from "react";
 import { player } from "../engine/player";
 import { fontsArrived } from "../engine/text";
+import { SYSTEM_FONTS } from "../lib/catalog";
+import { seenTexts } from "../lib/designCheck";
+import { missingFontNote } from "../lib/fontNote";
 import { sourceName } from "../lib/mediaKind";
+import type { Project } from "../lib/project/types";
+import { fontsOf } from "../lib/textRuns";
 import { platform } from "../platform";
 import { toast } from "./toast";
 
@@ -131,6 +136,15 @@ export async function fontDraws(family: string): Promise<boolean> {
   } catch {
     return true;
   }
+}
+
+/** What to say about the fonts an edit brought in that do not draw here. */
+export async function fontNotes(before: Project, after: Project): Promise<string[]> {
+  if (before === after) return [];
+  const named = (p: Project) => new Set(seenTexts(p).flatMap((t) => fontsOf(t.c.style)));
+  const had = named(before), out: string[] = [];
+  for (const f of named(after)) if (!had.has(f) && !SYSTEM_FONTS.includes(f) && !(await fontDraws(f))) out.push(missingFontNote(f, imported));
+  return out;
 }
 
 export const canListSystemFonts = () => typeof (window as unknown as { queryLocalFonts?: unknown }).queryLocalFonts === "function";

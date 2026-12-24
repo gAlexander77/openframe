@@ -93,7 +93,7 @@ import { COLOR_PATHS, colorKey, keyColor } from "./textAnim";
 import { TILT_MAX, TILT_PARAMS } from "./tilt";
 import { MATTE_MODES, trackAbove } from "./trackMatte";
 import { applyDefaultTransitions, type CutsReport, type DefaultTransitionOptions } from "./defaultTransitions";
-import { didYouMean } from "./didYouMean";
+import { didYouMean, placedBy } from "./didYouMean";
 import { mergeCommands } from "./mergedTools";
 
 export type JsonSchema = {
@@ -207,7 +207,8 @@ export function validate(value: unknown, schema: JsonSchema, path = "args"): str
         if (schema.additionalProperties === false) {
           const known = Object.keys(schema.properties ?? {});
           const meant = didYouMean(k, known.filter((x) => o[x] === undefined));
-          errs.push(`${path}.${k} is not a known argument${meant ? `; did you mean ${meant}?` : ""} (known: ${known.join(", ")})`);
+          const elsewhere = path === "args" && !meant ? placedBy(k, known) : undefined;
+          errs.push(`${path}.${k} is not a known argument${meant ? `; did you mean ${meant}?` : elsewhere ? `: ${elsewhere}` : ""} (known: ${known.join(", ")})`);
         }
         continue;
       }
@@ -4113,7 +4114,7 @@ export function describeProject(p: Project) {
         start: s(c.start),
         end: s(c.start + c.duration),
         ...("assetId" in c ? { asset: c.assetId } : {}),
-        ...("in" in c ? { in: +c.in.toFixed(3), out: +ops.sourceTimeAt(c, c.start + c.duration, p.fps).toFixed(3), speed: c.speedCurve ? undefined : c.speed, ...speedCurveSummary(c) } : {}),
+        ...("in" in c ? { in: +c.in.toFixed(3), out: +ops.sourceRange(c, p.fps)[c.reverse ? 0 : 1].toFixed(3), speed: c.speedCurve ? undefined : c.speed, ...speedCurveSummary(c) } : {}),
         ...("reverse" in c && c.reverse ? { reverse: true } : {}),
         ...("changePitch" in c && c.changePitch ? { change_pitch: true } : {}),
         ...(c.type === "image" && c.imageIn ? { in: c.imageIn } : {}),

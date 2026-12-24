@@ -63,6 +63,19 @@ and Linux WebKitGTK do not, and have no equivalent of this page yet.
    The variable is WebView2's own and is *appended* to the app's browser
    arguments; it opens the standard DevTools protocol for this app only.
 
+   **From an elevated shell the variable does not arrive** (seen 2026-12-24:
+   the app ran, nothing listened on 9222). Put the argument in a config file
+   in the gitignored `scratch/` instead, and pass it with `--config`. It
+   replaces the window's whole entry, so copy that from `tauri.conf.json`
+   and add:
+
+   ```json
+   "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=9222"
+   ```
+
+   The first two are what the webview gets by default; the setting replaces
+   them, so they are repeated.
+
    **Beside another instance** (a worktree, a second agent), give the run its
    own Vite port, debug port and app folders with a config file in the
    worktree's gitignored `scratch/`:

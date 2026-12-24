@@ -118,7 +118,7 @@ export function onsetEnvelope(pcm: Float32Array, rate: number, fps = 100, fftSiz
     let flux = 0;
     for (let b = 0; b < bands; b++) {
       let sum = 0;
-      for (let k = lo[b]; k < hi[b]; k++) sum += Math.hypot(re[k], im[k]);
+      for (let k = lo[b]; k < hi[b]; k++) sum += Math.sqrt(re[k] * re[k] + im[k] * im[k]); // Math.hypot is 4x slower
       // Mean magnitude in amplitude units (a full-scale sine reads about
       // 1), then log compression so quiet attacks count too.
       cur[b] = Math.log1p((100 * 2 * sum) / (hi[b] - lo[b]) / winSum);
@@ -752,11 +752,20 @@ export function musicStructure(pcm: Float32Array, rate: number, options: Partial
   });
   const loudest = Math.max(...parts.map((s) => s.e));
   const high = parts.map((s) => s.e >= loudest - 0.15);
+  // How much louder the two bars after a cut are than the two before.
+  const riseAt = (i: number) => mean(db.slice(i, i + w)) - mean(db.slice(Math.max(0, i - w), i));
+  // A drop is a loud part the music rises into, and the loud parts that
+  // follow straight on from it. Loud alone is not one: a song at one level
+  // all through had every part named a drop beside an empty list of drops
+  // (ADR-159). One that opens loud and falls away next opens on its drop.
+  const dropped: boolean[] = [];
+  parts.forEach((s, k) => dropped.push(high[k] && (k ? dropped[k - 1] || riseAt(s.a) >= SECTION_CHANGE_DB : high[1] === false)));
   const label = (k: number): SectionLabel => {
     if (cues.length) return k ? cues[k - 1].label : (o.cues ?? []).find((c) => c.at <= 0.05)?.label ?? "intro";
     if (parts.length === 1) return "verse";
-    if (high[k]) return "drop";
-    const beforeDrop = k + 1 < parts.length && high[k + 1];
+    if (dropped[k]) return "drop";
+    if (high[k]) return "verse";
+    const beforeDrop = k + 1 < parts.length && dropped[k + 1];
     if (beforeDrop && parts[k].rising) return "build";
     if (k === 0) return "intro";
     if (k === parts.length - 1 && parts[k].e < parts[k - 1].e) return "outro";
@@ -778,7 +787,7 @@ export function musicStructure(pcm: Float32Array, rate: number, options: Partial
   let rise = cues.length ? -Infinity : SECTION_CHANGE_DB;
   cuts.forEach((i, k) => {
     if (sections[k + 1].label !== "drop" || (cues.length && sections[k].label === "drop")) return;
-    const r = mean(db.slice(i, i + w)) - mean(db.slice(Math.max(0, i - w), i));
+    const r = riseAt(i);
     if (cues.length || r >= SECTION_CHANGE_DB) {
       drops.push(sections[k + 1].start);
       rises.push(Math.round(r * 10) / 10);

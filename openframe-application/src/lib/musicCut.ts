@@ -70,6 +70,25 @@ export interface MusicCut {
   crossfade?: number;
 }
 
+/** The pieces of the same song that play straight on from `id`, `by` file
+ * seconds later. A cut closes its gap by whole frames and takes up the rest
+ * in the piece after it, so the pieces joined on after that one must take it
+ * up too: they came in up to a frame off the beat when a song was cut from
+ * its end to its start (ADR-159). */
+function carryOn(p: Project, id: Id, by: number): Project {
+  const loc = findClip(p, id);
+  if (!loc || Math.abs(by) < 1e-9) return p;
+  let at = loc.clip as AudioClip;
+  for (;;) {
+    const next = loc.track.clips.find((c) => c.start === clipEnd(at));
+    if (next?.type !== "audio" || next.assetId !== at.assetId || next.speed !== 1 || next.speedCurve || next.reverse || next.freeze || next.in + by < 0) return p;
+    const length = p.assets.find((a) => a.id === next.assetId)?.duration ?? Infinity;
+    const over = framesToSeconds(next.duration, p.fps) > length - (next.in + by) + 1e-9;
+    p = updateClip(p, next.id, (c) => ({ ...c, in: +(next.in + by).toFixed(6), ...(over ? { duration: Math.max(1, next.duration - 1) } : {}) }) as Clip);
+    at = next;
+  }
+}
+
 /**
  * cut_music: take [from, to) of the song's file out of its clip, each end
  * on the nearest bar line of the song's grid (or beat), the gap closed and
@@ -106,12 +125,12 @@ export function cutMusic(p: Project, o: MusicCut): { project: Project; from: num
   const a = pieces.find((x) => x.in < stopAt - 1e-6), b = pieces.find((x) => x.in >= stopAt - 1e-6 && x.start === (a ? clipEnd(a) : c.start));
   const fit = (x: AudioClip, inB: number): Clip => ({ ...x, in: +inB.toFixed(6), ...(framesToSeconds(x.duration, p.fps) > (asset?.duration ?? Infinity) - inB ? { duration: Math.max(1, x.duration - 1) } : {}) }) as Clip;
   // Cut at the head: the song now starts on the bar line, not the frame after it.
-  if (!a && b) return { project: updateClip(q, b.id, (x) => fit(x as AudioClip, to)), from, to };
+  if (!a && b) return { project: carryOn(updateClip(q, b.id, (x) => fit(x as AudioClip, to)), b.id, to - b.in), from, to };
   if (!a || !b) return { project: q, from, to };
   // The jump is exactly to - from: the piece after plays on from there.
   const stop = a.in + framesToSeconds(a.duration, p.fps);
   const inB = stop + (to - from);
-  q = updateClip(q, b.id, (x) => fit(x as AudioClip, inB));
+  q = carryOn(updateClip(q, b.id, (x) => fit(x as AudioClip, inB)), b.id, inB - b.in);
   if (crossfade > 0) q = setCrossfade(q, a.id, Math.min(crossfade, inB, framesToSeconds(a.duration, p.fps) / 2, framesToSeconds(b.duration, p.fps) / 2));
   const x = (findClip(q, a.id)!.clip as AudioClip).crossfade ?? 0;
   return { project: q, from, to, join: { at: framesToSeconds(clipEnd(a), p.fps), clips: [a.id, b.id], crossfade: x } };

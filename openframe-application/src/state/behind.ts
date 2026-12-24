@@ -7,11 +7,16 @@
 
 import { exportStills } from "../engine/export";
 import { alphaOf, behindPairs, hiddenShare, type Hidden } from "../lib/behind";
+import type { Cover } from "../lib/contrast";
 import type { Id, Project } from "../lib/project/types";
 
+/** A title's appearance at one frame. */
+export const coverKey = (titleId: Id, frame: number) => `${titleId}@${frame}`;
+
 /** Each title with a subject's copy above it, at its worst measured
- * moment, at most `limit` pairs. */
-export async function measureBehind(p: Project, limit = 6): Promise<Hidden[]> {
+ * moment, at most `limit` pairs. `covers` is given the subject's coverage
+ * at each moment, by coverKey. */
+export async function measureBehind(p: Project, limit = 6, covers?: Map<string, Cover>): Promise<Hidden[]> {
   const pairs = behindPairs(p).slice(0, limit);
   if (!pairs.length) return [];
   const w = Math.min(320, p.width), h = Math.max(2, Math.round((w * p.height) / p.width));
@@ -34,7 +39,9 @@ export async function measureBehind(p: Project, limit = 6): Promise<Hidden[]> {
   for (const { title, subject, frames } of pairs) {
     const [lb, lw, sb, sw] = [await pixels(alone(title.id, "#000000"), frames), await pixels(alone(title.id, "#ffffff"), frames), await pixels(alone(subject.id, "#000000"), frames), await pixels(alone(subject.id, "#ffffff"), frames)];
     frames.forEach((frame, i) => {
-      const share = +hiddenShare(alphaOf(lb[i], lw[i]), alphaOf(sb[i], sw[i])).toFixed(3);
+      const alpha = alphaOf(sb[i], sw[i]);
+      covers?.set(coverKey(title.id, frame), { alpha, width: w, height: h });
+      const share = +hiddenShare(alphaOf(lb[i], lw[i]), alpha).toFixed(3);
       const had = worst.get(title.id);
       if (!had || share > had.share) worst.set(title.id, { titleId: title.id, subjectId: subject.id, frame, share });
     });

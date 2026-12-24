@@ -14,7 +14,7 @@ import { hiddenNote } from "../lib/behind";
 import { SYSTEM_FONTS } from "../lib/catalog";
 import { CHECK_KINDS } from "../lib/checkFindings";
 import { socialPreset } from "../lib/export";
-import { boxPixels, measureLook, tailLevels, unevenFade } from "../lib/contrast";
+import { boxPixels, measureLook, tailLevels, unevenFade, type Cover } from "../lib/contrast";
 import { checkProject, contrastTargets, joinTargets, seenTexts, tailTargets, withoutTitles, type CheckKind, type Measured } from "../lib/designCheck";
 import { getAsset } from "../lib/project/ops";
 import { mediaUsage } from "../lib/mediaLibrary";
@@ -23,7 +23,7 @@ import { joinEdge } from "./audition";
 import { fontsOf } from "../lib/textRuns";
 import { splitWords } from "../lib/transcript";
 import { fontDraws } from "./fonts";
-import { measureBehind } from "./behind";
+import { coverKey, measureBehind } from "./behind";
 import { findMissing } from "./missing";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
@@ -79,6 +79,19 @@ export async function measureForCheck(p: Project, opts: { progress?: (p: Measure
     opts.progress?.({ fraction: Math.min(1, done / steps), stage });
     done += n;
   };
+  // Titles behind their subject: how much the subject hides (ADR-103), and
+  // where, so their contrast is measured only where letters are seen.
+  const covers = new Map<string, Cover>();
+  step("Looking for titles behind their subject");
+  try {
+    const texts = new Map(p.tracks.flatMap((t) => t.clips).flatMap((c) => (c.type === "text" ? [[c.id, c.text] as const] : [])));
+    out.hidden = (await measureBehind(p, undefined, covers)).flatMap((h) => {
+      const say = hiddenNote(p, h, texts.get(h.titleId) ?? "");
+      return say ? [{ clipId: h.titleId, frame: h.frame, ...say }] : [];
+    });
+  } catch {
+    // Unrenderable here: the check goes on without it.
+  }
   if (targets.length) {
     try {
       // Without its titles, at a width that is plenty for a luminance.
@@ -111,7 +124,7 @@ export async function measureForCheck(p: Project, opts: { progress?: (p: Measure
             }
             const s = t.samples.find((x) => x.frame === frame);
             if (!s) continue;
-            const px = boxPixels(rgba, w, { left: s.box.left * k, right: s.box.right * k, top: s.box.top * k, bottom: s.box.bottom * k });
+            const px = boxPixels(rgba, w, { left: s.box.left * k, right: s.box.right * k, top: s.box.top * k, bottom: s.box.bottom * k }, covers.get(coverKey(t.clipId, frame)));
             const m = measureLook(t.look, px);
             if (!m || (contrast[t.clipId] && contrast[t.clipId].ratio <= m.ratio)) continue;
             contrast[t.clipId] = { ...m, frame, fixes: t.fixes.map((x) => ({ say: x.say, ratio: measureLook(x.look, px)?.ratio ?? 0 })) };
@@ -128,17 +141,6 @@ export async function measureForCheck(p: Project, opts: { progress?: (p: Measure
       out.contrastNote = `not measured, the picture could not be rendered here (${e instanceof Error ? e.message : String(e)}); titles over footage without an outline, shadow or box are tips instead`;
     }
   } else if (p.tracks.some((t) => t.clips.some((c) => c.type === "text" && !c.disabled))) out.contrastNote = "no title is on screen long enough to measure";
-  // Titles behind their subject: how much the subject hides (ADR-103).
-  step("Looking for titles behind their subject");
-  try {
-    const texts = new Map(p.tracks.flatMap((t) => t.clips).flatMap((c) => (c.type === "text" ? [[c.id, c.text] as const] : [])));
-    out.hidden = (await measureBehind(p)).flatMap((h) => {
-      const say = hiddenNote(p, h, texts.get(h.titleId) ?? "");
-      return say ? [{ clipId: h.titleId, frame: h.frame, ...say }] : [];
-    });
-  } catch {
-    // Unrenderable here: the check goes on without it.
-  }
   for (const [i, t] of tails.entries()) {
     step(`Listening to how the sounds end: ${i + 1} of ${tails.length}`);
     const a = getAsset(p, t.assetId);

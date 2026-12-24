@@ -114,6 +114,17 @@ describe("contrast", () => {
     expect(measureLook(titleLook({ ...DEFAULT_TEXT_STYLE, color: "#ffffff" }), px)!.ratio).toBeGreaterThan(10);
     expect(boxPixels(new Uint8ClampedArray(4 * 4 * 4), 4, { left: 1, right: 3, top: 1, bottom: 3 })).toHaveLength(4);
   });
+  it("leaves out what the subject in front of the title covers", () => {
+    // A dark sky over a white subject that hides the title's lower half: the
+    // letters seen are all over the sky.
+    const px = new Uint8ClampedArray(4 * 4 * 4).map((_, i) => (i < 32 ? 20 : 250));
+    const box = { left: 0, right: 4, top: 0, bottom: 4 }, cover = { alpha: [0, 1], width: 1, height: 2 };
+    expect(boxPixels(px, 4, box)).toHaveLength(16);
+    expect(boxPixels(px, 4, box, cover)).toHaveLength(8);
+    const white = { fills: [[1, 1, 1, 1]], around: [], opacity: 1 };
+    expect(measureLook(white, boxPixels(px, 4, box))!.ratio).toBeLessThan(1.2);
+    expect(measureLook(white, boxPixels(px, 4, box, cover))!.ratio).toBeGreaterThan(15);
+  });
 });
 
 describe("a title's fade (ADR-118)", () => {

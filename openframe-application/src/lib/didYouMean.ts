@@ -16,6 +16,7 @@ const SYNONYMS: Record<string, string[]> = {
   begin: ["start"],
   from: ["start", "in"],
   to: ["end"],
+  end: ["to"],
   until: ["end"],
   length: ["duration"],
   id: ["clip_id", "asset_id", "track_id"],
@@ -44,7 +45,18 @@ const SYNONYMS: Record<string, string[]> = {
   width: ["max_width", "tile_width"],
   type: ["kind"],
   kind: ["type"],
+  // Tools: a clip's place, size and turn are set_param's.
+  set_transform: ["set_param"],
+  set_position: ["set_param"],
+  move_text: ["set_param"],
 };
+
+/** Where a clip's place, size, turn and opacity are set, for a tool that
+ * takes a clip but not these: add_text places the title it makes by x and
+ * y, set_text does not, and its refusal named only its own arguments. */
+const PLACED: Record<string, string> = { x: "transform.x", y: "transform.y", scale: "transform.scale", rotation: "transform.rotation", opacity: "opacity" };
+export const placedBy = (name: string, known: readonly string[]): string | undefined =>
+  PLACED[name] && known.some((k) => k === "clip_id" || k === "clip_ids") && !known.includes("path") ? `set_param {path: "${PLACED[name]}", value} sets it` : undefined;
 
 /** clipId, clip-id and Clip_ID all read as clip_id. */
 const norm = (s: string) =>

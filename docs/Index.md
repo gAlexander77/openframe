@@ -601,3 +601,6 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-156 The library is one row of names, and defaults follow the canvas]] - named tabs with a More menu, defaults for 9:16, and buttons for what only agents could do.
 - [[ADR-157 About ninety tools, every old name still callable]] - what was merged, what left the list, and how the old names keep working.
 - [[ADR-158 A finished short in one call]] - make_short, build_video and apply_edit_style, and why a style is a row of numbers.
+- [[ADR-159 The app says what it measured, and says where to go next]] - a song that keeps its beat through every cut, honest drops, contrast where letters are seen, and answers that name the next step.
+- [[ADR-160 Scene scores come from FFmpeg on the desktop]] - a 4K file's shots in seconds, and every slow path measured, moved or not.
+- [[ADR-161 The encoder is given pixels, not a GPU canvas]] - why exports had black tiles in single frames, and the drive that shows it.

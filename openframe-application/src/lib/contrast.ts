@@ -68,9 +68,19 @@ export function letterContrast(look: TitleLook, backdrop: Rgba): number {
   return worst;
 }
 
+/** What stands in front of a title (its subject's copy), as coverage 0..1
+ * over the whole picture, at any size. */
+export interface Cover {
+  alpha: ArrayLike<number>;
+  width: number;
+  height: number;
+}
+
 /** The backdrop pixels of a `width`-wide RGBA picture inside `box`, at most
- * about 4000 of them on a grid, channels 0..1; empty when the box misses. */
-export function boxPixels(rgba: ArrayLike<number>, width: number, box: PixelBox): [number, number, number][] {
+ * about 4000 of them on a grid, channels 0..1; empty when the box misses.
+ * Pixels under `cover` are left out: no letter is seen there, and a bright
+ * subject in front of a title read as a bright backdrop (ADR-159). */
+export function boxPixels(rgba: ArrayLike<number>, width: number, box: PixelBox, cover?: Cover): [number, number, number][] {
   const height = Math.floor(rgba.length / 4 / width);
   const l = Math.max(0, Math.floor(box.left)), r = Math.min(width, Math.ceil(box.right));
   const t = Math.max(0, Math.floor(box.top)), b = Math.min(height, Math.ceil(box.bottom));
@@ -79,6 +89,7 @@ export function boxPixels(rgba: ArrayLike<number>, width: number, box: PixelBox)
   const px: [number, number, number][] = [];
   for (let y = t; y < b; y += step)
     for (let x = l; x < r; x += step) {
+      if (cover && cover.alpha[Math.floor((y * cover.height) / height) * cover.width + Math.floor((x * cover.width) / width)] > 0.5) continue;
       const i = (y * width + x) * 4;
       px.push([rgba[i] / 255, rgba[i + 1] / 255, rgba[i + 2] / 255]);
     }
