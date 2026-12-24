@@ -50,4 +50,5 @@ made here.
   dark pixel. It has to run on a GPU that shows the fault: in the app over its
   debug port, on a laptop with Intel graphics.
 - No canvas on the GPU goes to `CanvasSource` or `new VideoFrame` for encoding.
+  `src/engine/encoderInput.test.ts` fails when one does.
 - Files exported before this may have such frames. Export them again.
