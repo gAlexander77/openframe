@@ -178,7 +178,8 @@ async function run(asset: Asset, from: number, to: number, model: MatteModel, fo
       const img = new ImageData(iw, ih);
       img.data.fill(255);
       const canvas = new OffscreenCanvas(size.width, size.height);
-      const ctx = canvas.getContext("2d")!;
+      // In memory: from a canvas on the GPU the encoder got black tiles (ADR-161).
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
       const target = new BufferTarget();
       output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target });
       // A key frame a second keeps seeks in the matte as cheap as in a source.

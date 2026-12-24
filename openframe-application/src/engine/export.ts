@@ -19,7 +19,6 @@ import {
   AudioBufferSource,
   BufferSource,
   BufferTarget,
-  CanvasSource,
   Input,
   MkvOutputFormat,
   MovOutputFormat,
@@ -28,6 +27,8 @@ import {
   Output,
   Quality,
   StreamTarget,
+  VideoSample,
+  VideoSampleSource,
   WavOutputFormat,
   WebMOutputFormat,
   canEncodeAudio,
@@ -337,7 +338,7 @@ export async function exportProject(
     output = new Output({ format: outputFormat(plan.container, plan, chapterOptions), target: new StreamTarget(writable, { chunked: true, chunkSize: 8 * 2 ** 20 }) });
 
     // ---- video track ------------------------------------------------------------
-    let video: CanvasSource | null = null;
+    let video: VideoSampleSource | null = null;
     let videoCodec: VideoCodec | null = null;
     const v = plan.video;
     if (v) {
@@ -352,7 +353,7 @@ export async function exportProject(
       if (videoCodec !== v.codec) notes.push(`${CODEC_LABELS[v.codec]} isn't available here, so ${CODEC_LABELS[videoCodec]} was used.`);
       comp = new Compositor(new OffscreenCanvas(v.width, v.height));
       comp.resize(v.width, v.height);
-      video = new CanvasSource(comp.canvas, {
+      video = new VideoSampleSource({
         codec: videoCodec as MediaCodec,
         quality: new Quality({ bitrate: v.bitrate, bitrateMode: "variable" }),
         keyFrameInterval: 2,
@@ -507,8 +508,14 @@ export async function exportProject(
         const resolved = await wait("decoder", resolveSources(p, items, pool), f);
         assertSources(p, items, resolved, f);
         comp.render(items, sourceImages(resolved, v.width, v.height), p.background);
-        // CanvasSource snapshots the canvas synchronously inside add().
-        await wait("encoder", video.add(n * frameDur, frameDur));
+        // Read back, not handed over as a canvas: the encoder then read a
+        // frame the GPU was still writing, and black tiles were exported (ADR-161).
+        const sample = new VideoSample(comp.readPixels(), { format: "RGBX", codedWidth: v.width, codedHeight: v.height, timestamp: n * frameDur, duration: frameDur, colorSpace: { primaries: "bt709", transfer: "iec61966-2-1", matrix: "rgb", fullRange: true } });
+        try {
+          await wait("encoder", video.add(sample));
+        } finally {
+          sample.close();
+        }
         if (n % 30 === 29) pool.sweep(2000); // clips already passed
         await feedAudio((n + 1) * frameDur + AUDIO_LEAD);
         report(n + 1);
