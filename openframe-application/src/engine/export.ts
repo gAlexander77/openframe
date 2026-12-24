@@ -57,7 +57,7 @@ import { applyLimiter, LIMIT_BLOCK, LoudnessMeter } from "../lib/analysis/loudne
 import { ceilingFor, loudnessOutcome, planLoudness, type LoudnessOutcome } from "../lib/analysis/delivery";
 import { toDbtp, TruePeakMeter } from "../lib/analysis/truePeak";
 import { hasSound, mixPreroll, planesOf, renderMixWindow, WINDOW_SECONDS } from "./mixdown";
-import { Compositor } from "./compositor";
+import { Compositor, type I420Read } from "./compositor";
 import { CursorPool, resolveSources, sourceImages, type Resolved } from "./player";
 
 export interface ExportProgress {
@@ -106,6 +106,9 @@ const AUDIO_LEAD = 1;
 const ENCODER_STALL_MS = 15_000;
 /** A single frame's sources taking this long = a stuck decoder. */
 const DECODE_STALL_MS = 60_000;
+/** Frames the GPU may be drawing while the loop works on. One less leaves it
+ * waiting between frames; more only hold memory. */
+const FRAMES_AHEAD = 3;
 /** Where the calibration click sits, in samples. */
 const CLICK_AT = 9600;
 const delays = new Map<AudioCodec, Promise<number>>();
@@ -280,9 +283,9 @@ export async function exportProject(
   const guard = <T>(x: Promise<T>): Promise<T> => Promise.race([x, stopped]);
 
   // What the loop is waiting on, for the watchdog.
-  let waiting: { on: "encoder" | "decoder" | "audio"; since: number; at?: number } | null = null;
+  let waiting: { on: "encoder" | "decoder" | "audio" | "gpu"; since: number; at?: number } | null = null;
   let lastPacket = performance.now();
-  const wait = async <T>(on: "encoder" | "decoder" | "audio", x: Promise<T>, at?: number): Promise<T> => {
+  const wait = async <T>(on: "encoder" | "decoder" | "audio" | "gpu", x: Promise<T>, at?: number): Promise<T> => {
     waiting = { on, since: performance.now(), at };
     try {
       return await guard(x);
@@ -296,6 +299,8 @@ export async function exportProject(
     const now = performance.now();
     if (w.on === "encoder" && now - Math.max(w.since, lastPacket) > ENCODER_STALL_MS) {
       stop(new ExportError(`The ${plan.video ? CODEC_LABELS[plan.video.codec] : "audio"} encoder stopped responding. Try another codec or a lower resolution.`));
+    } else if (w.on === "gpu" && now - w.since > DECODE_STALL_MS) {
+      stop(new ExportError("The graphics card stopped responding. Try again, or a lower resolution."));
     } else if (w.on !== "encoder" && now - w.since > DECODE_STALL_MS) {
       const where = w.at !== undefined ? ` at ${formatTimecode(w.at, p.fps)}` : "";
       stop(new ExportError(`Reading the media stopped responding${where}. Check that the source files are still available.`));
@@ -500,26 +505,46 @@ export async function exportProject(
 
     // ---- the loop -------------------------------------------------------------------
     if (v && video && comp) {
-      const frameDur = v.fps.den / v.fps.num;
-      for (let n = 0; n < plan.frames; n++) {
-        if (stopError) throw stopError;
-        const f = timelineFrameFor(n, plan.range.from, p.fps, v.fps);
-        const items = planFrame(p, f);
-        const resolved = await wait("decoder", resolveSources(p, items, pool), f);
-        assertSources(p, items, resolved, f);
-        comp.render(items, sourceImages(resolved, v.width, v.height), p.background);
+      const frameDur = v.fps.den / v.fps.num, track = video, frames = comp;
+      // Frames the GPU is still drawing. It draws while the next ones are
+      // decoded and the last ones encoded: waiting for each frame before
+      // starting the next was over half of an export (ADR-169).
+      const drawing: { n: number; read: I420Read }[] = [];
+      const encodeOldest = async () => {
+        const { n, read } = drawing.shift()!;
         // Read back, not handed over as a canvas: the encoder then read a
         // frame the GPU was still writing, and black tiles were exported (ADR-161).
-        const sample = new VideoSample(comp.readPixels(), { format: "RGBX", codedWidth: v.width, codedHeight: v.height, timestamp: n * frameDur, duration: frameDur, colorSpace: { primaries: "bt709", transfer: "iec61966-2-1", matrix: "rgb", fullRange: true } });
+        // As I420: given RGB, Windows' encoder writes a full-range file.
+        const sample = new VideoSample(await wait("gpu", frames.finishI420(read)), { format: "I420", codedWidth: v.width, codedHeight: v.height, timestamp: n * frameDur, duration: frameDur, colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false } });
         try {
-          await wait("encoder", video.add(sample));
+          await wait("encoder", track.add(sample));
         } finally {
           sample.close();
         }
-        if (n % 30 === 29) pool.sweep(2000); // clips already passed
         await feedAudio((n + 1) * frameDur + AUDIO_LEAD);
         report(n + 1);
+      };
+      const decode = (n: number) => {
+        const f = timelineFrameFor(n, plan.range.from, p.fps, v.fps), items = planFrame(p, f);
+        const sources = resolveSources(p, items, pool);
+        sources.catch(() => {}); // heard when its turn comes, unless the export stopped
+        return { f, items, sources };
+      };
+      let next = decode(0);
+      for (let n = 0; n < plan.frames; n++) {
+        if (stopError) throw stopError;
+        const { f, items, sources } = next;
+        const resolved = await wait("decoder", sources, f);
+        assertSources(p, items, resolved, f);
+        comp.render(items, sourceImages(resolved, v.width, v.height), p.background);
+        drawing.push({ n, read: comp.startI420() });
+        if (n % 30 === 29) pool.sweep(2000); // clips already passed
+        // This frame is on the GPU, so its pictures may go: decode the next
+        // one while the oldest is encoded.
+        if (n + 1 < plan.frames) next = decode(n + 1);
+        if (drawing.length > FRAMES_AHEAD) await encodeOldest();
       }
+      while (drawing.length) await encodeOldest();
       video.close();
     }
     if (audio) {

@@ -1,4 +1,4 @@
-// Every exported frame is whole (ADR-161). A vertical video of one flat
+// Every exported frame is whole (ADR-161), and in video range (ADR-169). A vertical video of one flat
 // light color, 30 s at 1080x1920: any dark block in it is damage. Handing the
 // encoder the WebGL canvas itself left black tiles in one frame in seventy
 // here, on an Intel GPU in the desktop app, never in the same frames twice.
@@ -36,5 +36,9 @@ async (page) => {
   const out = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-vf", "format=gray,signalstats,metadata=print:key=lavfi.signalstats.YMIN:file=-", "-f", "null", "-"], { maxBuffer: 1 << 28 }).stdout.toString();
   const darkest = [...out.matchAll(/YMIN=(\d+)/g)].map((m) => Number(m[1]));
   const damaged = darkest.flatMap((y, n) => (y < 120 ? [n] : []));
-  return { ok: darkest.length === made.frames && damaged.length === 0, details: { ...made, read: darkest.length, damaged } };
+  // Tagged limited range, and holding it: this gray is 188 there, 200 in full.
+  const range = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=color_range", "-of", "csv=p=0", file]).stdout.toString().trim();
+  const raw = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-frames:v", "1", "-vf", "extractplanes=y", "-f", "rawvideo", "-"], { maxBuffer: 1 << 28 }).stdout;
+  const gray = raw[raw.length >> 1];
+  return { ok: darkest.length === made.frames && damaged.length === 0 && range === "tv" && Math.abs(gray - 188) <= 2, details: { ...made, read: darkest.length, damaged, range, gray } };
 };

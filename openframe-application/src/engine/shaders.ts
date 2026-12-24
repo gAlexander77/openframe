@@ -812,6 +812,35 @@ void main() {
   outColor = vec4(s.rgb + u_background * (1.0 - s.a), 1.0);
 }`;
 
+/** The shown frame as I420 bytes, four to a pixel (startI420): the luma rows
+ * from the top, then Cb and Cr at half size. BT.709 in limited range, what
+ * video files are expected to hold. */
+export const I420_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D u_tex;
+uniform int u_row;   // the target's width in pixels
+out vec4 outColor;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+vec3 at(ivec2 p) { return texelFetch(u_tex, p, 0).rgb; }
+float byteAt(int i, ivec2 size) {
+  int luma = size.x * size.y;
+  if (i < luma) return (16.0 + 219.0 * dot(LUMA, at(ivec2(i % size.x, size.y - 1 - i / size.x)))) / 255.0;
+  ivec2 half_ = size / 2;
+  int plane = half_.x * half_.y, k = i - luma;
+  bool cr = k >= plane;
+  if (cr) k -= plane;
+  ivec2 p = ivec2(k % half_.x * 2, size.y - 2 - k / half_.x * 2);
+  vec3 c = 0.25 * (at(p) + at(p + ivec2(1, 0)) + at(p + ivec2(0, 1)) + at(p + ivec2(1, 1)));
+  float y = dot(LUMA, c);
+  return (128.0 + 224.0 * (cr ? (c.r - y) / 1.5748 : (c.b - y) / 1.8556)) / 255.0;
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), size = textureSize(u_tex, 0);
+  int i = (p.y * u_row + p.x) * 4;
+  outColor = vec4(byteAt(i, size), byteAt(i + 1, size), byteAt(i + 2, size), byteAt(i + 3, size));
+}`;
+
 // ---- effects ---------------------------------------------------------------------
 // Each effect is a full-screen pass over a premultiplied layer texture.
 // Shared uniforms: u_tex, u_res (pixels), u_time (s since clip start),

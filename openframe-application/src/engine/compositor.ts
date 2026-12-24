@@ -57,6 +57,7 @@ import {
   LAYER_VS,
   MATTE_FS,
   MATTE_IDS,
+  I420_FS,
   MIX_FS,
   PRESENT_FS,
   SHADOW_FS,
@@ -96,6 +97,20 @@ interface Target {
   fb: WebGLFramebuffer;
   tex: WebGLTexture;
 }
+
+/** A frame on its way back from the GPU (startI420). */
+export interface I420Read {
+  buffer: WebGLBuffer;
+  drawn: WebGLSync;
+  bytes: number;
+}
+
+/** The next task: a timer waits a whole second in a hidden window. */
+const nextTask = () => new Promise<void>((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); resolve(); };
+  port2.postMessage(0);
+});
 
 /** A compound clip's composited picture: canvas-sized, premultiplied, rows
  * bottom-up, already on the GPU. */
@@ -199,6 +214,10 @@ export class Compositor {
   private pyramid: { w: number; h: number; a: Target; b: Target }[] = [];
   /** The border's jump flood ping-pongs between these (ADR-099), made on first use. */
   private flood: [Target, Target] | null = null;
+  /** startI420's copy of the shown frame and its packed bytes, on first use. */
+  private i420: { shown: Target; packed: Target } | null = null;
+  /** Read-back buffers waiting for their next frame, all of this size's. */
+  private freeReads: WebGLBuffer[] = [];
   private width = 0;
   private height = 0;
   /** Textures for sources, by key (stable sources) or by slot. */
@@ -242,7 +261,7 @@ export class Compositor {
 
   get memoryBytes() {
     const fullTargets = [...this.levels, ...this.baked, ...this.matteTargets].reduce((n, level) => n + level.length, 0) + (this.flood ? 2 : 0);
-    const targets = (fullTargets * 4 + (this.accum ? 8 : 0)) * this.width * this.height;
+    const targets = (fullTargets * 4 + (this.accum ? 8 : 0) + (this.i420 ? 5.5 : 0)) * this.width * this.height;
     const pyramid = this.pyramid.reduce((n, lv) => n + lv.w * lv.h * 8, 0);
     const luts = [...this.lutTextures.values()].reduce((n, l) => n + (l.lut.size ** 3) * 6, 0);
     return targets + pyramid + luts + this.sourceTextures.bytes + this.slotBytes.reduce((n, b) => n + b, 0) + this.curveTextures.size * 1024
@@ -388,7 +407,7 @@ export class Compositor {
   private freeTargets() {
     const gl = this.gl;
     const pyramid = this.pyramid.flatMap((l) => [l.a, l.b]);
-    for (const t of [...this.levels.flat(), ...this.baked.flat(), ...this.matteTargets.flat(), ...pyramid, ...(this.accum ? [this.accum] : []), ...(this.flood ?? [])]) {
+    for (const t of [...this.levels.flat(), ...this.baked.flat(), ...this.matteTargets.flat(), ...pyramid, ...(this.accum ? [this.accum] : []), ...(this.flood ?? []), ...(this.i420 ? [this.i420.shown, this.i420.packed] : [])]) {
       gl.deleteFramebuffer(t.fb);
       gl.deleteTexture(t.tex);
     }
@@ -397,6 +416,9 @@ export class Compositor {
     this.matteTargets = [];
     this.pyramid = [];
     this.flood = null;
+    this.i420 = null;
+    for (const b of this.freeReads) gl.deleteBuffer(b);
+    this.freeReads = [];
     this.accum = undefined;
   }
 
@@ -1312,6 +1334,57 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
     return flipRows(out, this.width, this.height);
+  }
+
+  /** Start reading the presented frame back as an encoder takes it: I420,
+   * BT.709, limited range (even sizes only). Nothing waits: the GPU draws,
+   * converts and copies while the next frame is decoded and drawn, and
+   * finishI420 gives the bytes. */
+  startI420(): I420Read {
+    const gl = this.gl, w = this.width, h = this.height;
+    const bytes = (w * h * 3) / 2, row = Math.ceil(w / 4), rows = Math.ceil(bytes / 4 / row);
+    const { shown, packed } = (this.i420 ??= { shown: this.makeTarget(), packed: this.makeTarget(row, rows) });
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, shown.fb);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    this.bindTarget(packed);
+    gl.viewport(0, 0, row, rows);
+    const u = this.use(this.program("i420", FULLSCREEN_VS, I420_FS));
+    this.bindTex(0, shown.tex, u("u_tex"));
+    gl.uniform1i(u("u_row"), row);
+    this.draw();
+    let buffer = this.freeReads.pop();
+    if (buffer) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    else {
+      buffer = gl.createBuffer()!;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, row * rows * 4, gl.STREAM_READ);
+    }
+    gl.readPixels(0, 0, row, rows, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const drawn = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!drawn) throw new Error("The graphics driver stopped while drawing a frame");
+    gl.flush();
+    return { buffer, drawn, bytes };
+  }
+
+  /** The bytes of a started read, once the GPU has written all of them. */
+  async finishI420({ buffer, drawn, bytes }: I420Read): Promise<Uint8Array> {
+    const gl = this.gl;
+    for (;;) {
+      const state = gl.clientWaitSync(drawn, 0, 0);
+      if (state === gl.WAIT_FAILED || gl.isContextLost()) throw new Error("The graphics driver stopped while drawing a frame");
+      if (state !== gl.TIMEOUT_EXPIRED) break;
+      await nextTask();
+    }
+    gl.deleteSync(drawn);
+    const out = new Uint8Array(bytes);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.freeReads.push(buffer);
+    return out;
   }
 
   /** The presented frame scaled down on the GPU to at most `maxWidth`
