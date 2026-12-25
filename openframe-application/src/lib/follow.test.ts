@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { bridge, centerKeys, inSource, maskKeys, maskRegion, onCanvas, pin, pinKeys, pointAt, smooth, type Path, type PinKeys } from "./follow";
+import { bridge, centerKeys, followedTo, inSource, maskKeys, maskRegion, onCanvas, pin, pinKeys, pointAt, smooth, type Path, type PinKeys } from "./follow";
 import { paramAt } from "./keyframes";
 import { newMask, type MaskShape } from "./mask";
 import { clipForAsset, createAdjustmentClip, createProject, createTextClip } from "./project/defaults";
@@ -219,6 +219,27 @@ it("leaves the keys of a layer that goes on over another clip", () => {
   const k = pin(q, c.id, maskKeys(q, video, path, c, 0, 0), "mask").tracks[1].clips[0].keyframes!;
   expect(k["mask.width"].map((x) => x.f)).toEqual([0, 70, 110]);
   expect(k["mask.x"].slice(-2).map((x) => x.f)).toEqual([59, 90]);
+});
+
+it("ends with the shot, and leaves the keys of the next one (ADR-179)", () => {
+  const { p, video, text } = setup();
+  // The next shot starts on the picture at 1 s.
+  const shot: Path = { times: [0, 29 / 30], x: [0.25, 0.5], y: [0.5, 0.5], cut: 1 };
+  expect([followedTo(p, video, shot, 0, 90), followedTo(p, video, path, 0, 90)]).toEqual([30, 90]);
+  // Whatever the file's own rate, up to the frame that first draws the next shot.
+  for (const rate of [24, 25, 30, 60]) for (let n = 1; n < rate; n++) {
+    const slow = { ...p, assets: [{ ...asset, fps: rate }] }, cut = n / rate;
+    let drawn = 0;
+    while ((layerAt(slow, video, drawn)!.source as { time: number }).time < cut) drawn++;
+    expect(followedTo(slow, video, { ...shot, cut }, 0, 90), `${rate} fps, frame ${n}`).toBe(drawn);
+  }
+  text.keyframes = { "transform.x": [10, 30, 60].map((f) => ({ f, v: 0.3 })) };
+  const x = pin(p, text.id, pinKeys(p, video, shot, text, 0)).tracks[1].clips[0].keyframes!["transform.x"];
+  expect(x.filter((k) => k.f >= 29).map((k) => k.f)).toEqual([29, 30, 60]);
+  expect(x.at(-1)!.v).toBe(0.3);
+  expect(centerKeys(p, video, shot, 0).x.at(-1)!.f).toBeLessThanOrEqual(29);
+  video.mask = newMask("circle", 16 / 9);
+  expect(maskKeys(p, video, shot, video, 0, 0).x.at(-1)!.f).toBe(29);
 });
 
 it("follows a picture that is scaled to nothing for as long as there is one", () => {

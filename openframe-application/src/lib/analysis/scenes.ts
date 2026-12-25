@@ -208,6 +208,25 @@ export function adaptiveCuts(scores: ArrayLike<number>, options: Partial<Adaptiv
   return cuts;
 }
 
+/** Which of these consecutive frames starts the next shot, or -1: the first
+ * cut adaptiveCuts finds, at either end of the run too, that is no flash.
+ * After a flash the picture before it comes back; after a cut nothing seen
+ * just before it does, for 0.3 s. A fifth of the change is enough to tell: under
+ * a white flash the two shots differ by far less than either does from white
+ * (measured on 47 real shots, ADR-179). `looks`: every frame, small, one byte
+ * a pixel. */
+export function nextShot(scores: number[], looks: Uint8Array[], fps: number): number {
+  const apart = (a: Uint8Array, b: Uint8Array) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+  const own = scores.slice(1), usual = [...own].sort((a, b) => a - b)[own.length >> 1] ?? 0;
+  const near = Math.ceil(fps * 0.3);
+  // The detector judges a frame by two on each side of it: stand-ins there.
+  const cuts = adaptiveCuts([0, usual, usual, ...own, usual, usual], { minSceneLen: 1 }).map((i) => i - 2);
+  return cuts.find((i) => {
+    const change = apart(looks[i - 1], looks[i]), before = looks.slice(Math.max(0, i - near), i), after = looks.slice(i, i + near);
+    return before.every((b) => after.every((a) => apart(a, b) > change / 5));
+  }) ?? -1;
+}
+
 export interface SceneOptions {
   detector: "adaptive" | "content";
   /** ContentDetector threshold. */

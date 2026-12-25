@@ -28,6 +28,9 @@ export interface Path {
    * since (radians, clockwise in the source). Absent: it does neither. */
   scale?: number[];
   turn?: number[];
+  /** Source second the next shot starts at, where a cut ended the path
+   * (ADR-179). Nothing is written from there on. */
+  cut?: number;
 }
 
 /** Where a layer's picture is placed: what onCanvas and inSource read. With
@@ -131,13 +134,23 @@ export function pointAt(path: Path, t: number): { x: number; y: number; scale: n
 }
 
 /** The path's point on the source frame `video` draws as `layer`, or null
- * where it draws none. The plan looks frames up a quarter of one late
+ * where it draws none, or one of the next shot. The plan looks frames up a quarter of one late
  * (render/plan.ts); read there, keys ran that far ahead of the subject. Slow
  * motion drawn between two frames is read as far between them. */
 function drawnAt(p: Project, video: VideoClip, path: Path, layer: Layer | null) {
   if (layer?.source.kind !== "video") return null;
-  const { time, next } = layer.source;
-  return pointAt(path, time + (next ? (next.time - time) * next.w : 0) - 0.25 / (getAsset(p, video.assetId)?.fps || 60));
+  const { time, next } = layer.source, fps = getAsset(p, video.assetId)?.fps || 60;
+  const t = time + (next ? (next.time - time) * next.w : 0) - 0.25 / fps;
+  // By the time the plan looks up, which decides the frame that is drawn.
+  return path.cut !== undefined && t > path.cut - 0.25 / fps - 1e-6 ? null : pointAt(path, t);
+}
+
+/** The timeline frame the path ends before: its shot's last, or `end`. */
+export function followedTo(p: Project, video: VideoClip, path: Path, from: number, end: number): number {
+  if (path.cut === undefined) return end;
+  let f = from;
+  while (f < end && drawnAt(p, video, path, layerAt(p, video, f))) f++;
+  return f;
 }
 
 /** A path with the frames the subject was not seen on (`lost`) carried

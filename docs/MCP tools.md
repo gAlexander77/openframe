@@ -1614,7 +1614,7 @@ Example:
 
 ### pin_to_footage
 
-Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it, or with mask one of its masks on it, sized and turned with it (a blur that stays on a face); keyed in the answer names the mask's numbers that got keyframes. none unpins them where they are.
+Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it, or with mask one of its masks on it, sized and turned with it (a blur that stays on a face); keyed in the answer names the mask's numbers that got keyframes, and cut_at the second a cut ended the shot at: follow again from there for the next one. none unpins them where they are.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|

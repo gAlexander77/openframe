@@ -11,16 +11,17 @@
 
 import { useSyncExternalStore } from "react";
 import { frameGrays } from "../engine/analyze";
+import { contentScore, nextShot, rgbaToHsv } from "../lib/analysis/scenes";
 import { BoxTracker, LOST, settled, ShapeTracker, type Shaped, type Tracked } from "../lib/analysis/track";
 import { frameClips, type Region } from "../lib/align";
-import { bridge, centerKeys, inSource, maskKeys, maskRegion, pin, pinKeys, type Path, type PinKeys } from "../lib/follow";
+import { bridge, centerKeys, followedTo, inSource, maskKeys, maskRegion, pin, pinKeys, type Path, type PinKeys } from "../lib/follow";
 import { LockedTrackError } from "../lib/commands";
 import { maskPath, masksOf } from "../lib/mask";
 import * as ops from "../lib/project/ops";
 import type { AdjustmentClip, Asset, Clip, Id, Project, VideoClip, VisualClip } from "../lib/project/types";
 import { layerAt, resolveMasks } from "../lib/render/plan";
 import { fittedSize, sourceSize } from "../lib/render/size";
-import { framesToSeconds, secondsToFrames } from "../lib/time";
+import { formatTimecode, framesToSeconds, secondsToFrames } from "../lib/time";
 import { run } from "./actions";
 import { sayRefused } from "./lockNotice";
 import { projectWork } from "./projectWork";
@@ -134,23 +135,33 @@ function regionOf(p: Project, video: VideoClip, f: number, b: { cx: number; cy: 
  * Follow `region` (source fractions) through `video` from timeline frame
  * `from` to `end`: the subject's center per decoded frame, with `shape` its
  * size and angle too, and how many frames it was not seen on (bridged to
- * where it is found again).
+ * where it is found again). It ends where the shot does (ADR-179): past a cut
+ * the tracker takes whatever is most alike for the subject.
+ * ponytail: the rest of the clip is read all the same; stopping the decoder a
+ * few frames after a cut is the upgrade for long ones.
  */
 export async function trackPath(p: Project, video: VideoClip, asset: Asset, region: Region, from: number, end: number, onProgress: (x: number) => void, signal: AbortSignal, shape = false): Promise<{ path: Path; lost: number }> {
   const src = sourceSize(p, video);
   const ah = Math.max(16, Math.round((AW * src.h) / src.w / 2) * 2);
   const first = layerAt(p, video, from)!, last = layerAt(p, video, end - 1)!;
   const step = 1 / (asset.fps || 30);
-  const t0 = (first.source.kind === "video" ? first.source.time : video.in) - step / 2;
+  // The plan's time is inside the frame it draws, and that one is read first:
+  // the one before it is another shot's after a cut.
+  const t0 = first.source.kind === "video" ? first.source.time : video.in;
   const t1 = (last.source.kind === "video" ? last.source.time : t0) + step;
   const path: Path = { times: [], x: [], y: [] };
   const scale: number[] = [1], turn: number[] = [0];
   const lost: boolean[] = [];
+  const scores: number[] = [], looks: Uint8Array[] = [];
+  let hsv = new Uint8Array(0), before = new Uint8Array(0);
   const box = { x: region.x * AW, y: region.y * ah, w: region.w * AW, h: region.h * ah };
   let tracker: { next(gray: Uint8Array): Tracked | Shaped } | null = null;
-  await frameGrays(asset, Math.max(0, t0), t1, AW, ah, (t, gray) => {
+  await frameGrays(asset, Math.max(0, t0), t1, AW, ah, (t, gray, rgba) => {
     path.times.push(t);
     lost.push(false);
+    [hsv, before] = [rgbaToHsv(rgba, before) as Uint8Array<ArrayBuffer>, hsv];
+    scores.push(before.length ? contentScore(before, hsv) : 0);
+    looks.push(Uint8Array.from({ length: (AW >> 4) * (ah >> 4) }, (_, i) => gray[(((i / (AW >> 4)) | 0) * AW + (i % (AW >> 4))) * 16]));
     if (!tracker) {
       tracker = new (shape ? ShapeTracker : BoxTracker)(gray, AW, ah, box);
       path.x.push(region.x + region.w / 2);
@@ -168,7 +179,12 @@ export async function trackPath(p: Project, video: VideoClip, asset: Asset, regi
     turn.push(r.turn - 2 * Math.PI * Math.round(more / (2 * Math.PI)));
   }, onProgress, signal);
   signal.throwIfAborted();
-  if (path.times.length < 2) throw new Error("The video is too short to track there");
+  const cut = nextShot(scores, looks, 1 / step);
+  if (cut > 0) {
+    path.cut = path.times[cut];
+    for (const v of [path.times, path.x, path.y, scale, turn, lost]) if (v.length > cut) v.length = cut;
+  }
+  if (path.times.length < 2) throw new Error(cut > 0 ? "The shot ends on this frame. Move the playhead into the shot to follow" : "The video is too short to track there");
   const reach = Math.hypot(box.w, box.h) / 2;
   if (shape) Object.assign(path, { scale: settled(scale, 1, reach), turn: settled(turn, 0, reach) });
   return { path: bridge(path, lost), lost: lost.filter(Boolean).length };
@@ -199,6 +215,9 @@ export interface TrackResult {
   /** For a mask: which of its numbers got keyframes. Only x and y when the
    * subject kept its size and angle. */
   keyed?: string[];
+  /** Timeline seconds of the cut the shot ended at, where that was before the
+   * clip did: nothing was written from there on. */
+  cut_at?: number;
 }
 
 /**
@@ -279,7 +298,8 @@ export async function trackMotion(targetId?: Id, opts: { box?: Region; at?: numb
     return next;
   });
   const frames = result.path.times.length, lost = result.lost;
-  const done = mode === "center" ? `Reframed on the subject for ${framesToSeconds(end - f, p.fps).toFixed(1)} s` : `${mask ? "The mask follows its" : "Pinned to the"} subject for ${framesToSeconds(end - f, p.fps).toFixed(1)} s`;
+  const until = followedTo(p, video, result.path, f, end), cut = until < end;
+  const done = `${mode === "center" ? "Reframed on the" : mask ? "The mask follows its" : "Pinned to the"} subject for ${framesToSeconds(until - f, p.fps).toFixed(1)} s${cut ? `, up to the cut at ${formatTimecode(until, p.fps)}. Track the next shot from there` : ""}`;
   toast(lost > frames / 4 ? `Lost the subject on ${lost} of ${frames} frames; try a bigger box on something with detail` : done, lost > frames / 4 ? "error" : "info");
-  return { frames, lost, keys, ...(keyed && { keyed }) };
+  return { frames, lost, keys, ...(keyed && { keyed }), ...(cut && { cut_at: +framesToSeconds(until, p.fps).toFixed(3) }) };
 }

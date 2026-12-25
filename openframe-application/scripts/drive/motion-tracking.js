@@ -8,7 +8,9 @@
 // the video's own second one, by an agent's call. Last, a subject that comes
 // closer and turns (ADR-174), made here with ffmpeg: its mask grows and turns
 // with it, on its own picture and from above a mirrored half-size one, and a
-// locked track is refused. Needs ffmpeg on PATH.
+// locked track is refused. And a file of two shots (ADR-179): the mask goes on
+// through a flash, stops at the cut and leaves the next shot's keys. Needs
+// ffmpeg on PATH.
 async (page) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.reload();
@@ -110,8 +112,8 @@ async (page) => {
     "-frames:v", "90", "-c:v", "libx264", "-crf", "20", "-g", "30", "__REPO__/scratch/motion-tracking/closer.mp4"], { timeout: 120000 });
   // The most a mask's edge is off the subject's, in canvas pixels, given where
   // its picture puts the subject.
-  const off = (rows, seen) => Math.max(...rows.map(([x, y, w, h, r], n) => {
-    const g = seen(going(n)), t = ((r - g.turn) * Math.PI) / 180;
+  const off = (rows, seen, from = 0) => Math.max(...rows.map(([x, y, w, h, r], n) => {
+    const g = seen(going(n + from)), t = ((r - g.turn) * Math.PI) / 180;
     return Math.hypot((x + 0.5) * 1920 - g.x, (y + 0.5) * 1080 - g.y) + g.r * Math.max(...[w * 1920, h * 1080].map((d) => Math.hypot((d / 2 / g.r) * Math.cos(t) - 1, (d / 2 / g.r) * Math.sin(t))));
   }));
   const own = ({ x, y, size, turn }) => ({ x: x * 1.5, y: y * 1.5, r: 165 * size, turn });
@@ -149,6 +151,39 @@ async (page) => {
     details[`${name}MaskGrowsAndTurns`] = { ok: most < 5 && r.lost === 0 && r.keyed?.join() === "x,y,width,height,rotation", off: most, first: rows[0], last: rows[89], ...r };
   }
   details.lockedRefused = { ok: /is locked/.test(closer.locked) && closer.untouched, said: closer.locked };
+  // The same subject, a white frame at 20, and from 45 on the shot mirrored.
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", "__REPO__/scratch/motion-tracking/closer.mp4", "-filter_complex",
+    "[0:v]split[a][b];[a]trim=end_frame=45,drawbox=c=white:t=fill:enable='eq(n,20)'[one];[b]trim=start_frame=45,setpts=PTS-STARTPTS,hflip[two];[one][two]concat=n=2:v=1[v]",
+    "-map", "[v]", "-c:v", "libx264", "-crf", "20", "-g", "30", "__REPO__/scratch/motion-tracking/shots.mp4"], { timeout: 120000 });
+  const shots = await page.evaluate(async (first) => {
+    const api = window.videoEditor;
+    const clips = () => api.project().tracks.flatMap((t) => t.clips);
+    api.exec("delete_clips", { clip_ids: clips().map((c) => c.id) });
+    const [v] = await api.import([{ name: "shots.mp4", src: `${location.origin}/scratch/motion-tracking/shots.mp4` }]);
+    api.exec("add_media_clip", { asset_id: v.id, start: 0 });
+    const id = clips()[0].id;
+    api.exec("set_mask", { clip_ids: [id], shape: "circle", width: (2 * first.r) / 1920, height: (2 * first.r) / 1080, x: first.x / 1920 - 0.5, y: first.y / 1080 - 0.5, feather: 0 });
+    api.exec("set_keyframes", { clip_ids: [id], path: "mask.x", keys: [{ at: 0, value: first.x / 1920 - 0.5 }, { at: 2.5, value: 0.3 }] });
+    const r = await api.ai.trackMotion(id, { mask: 1, at: 0 });
+    return { r, x: clips()[0].keyframes["mask.x"], rows: Array.from({ length: 45 }, (_, f) => ["x", "y", "width", "height", "rotation"].map((k) => api.paramAt(id, `mask.${k}`, f))) };
+  }, own(going(0)));
+  const inShot = off(shots.rows.slice(0, 44), own), next = shots.x.filter((k) => k.f >= 45);
+  details.stopsAtTheCut = { ok: shots.r.cut_at === 1.5 && inShot < 5 && next.length === 1 && next[0].f === 75 && next[0].v === 0.3, off: inShot, next, ...shots.r };
+  // The next shot, from its first frame, as the answer says to.
+  const turned = own(going(45)), mirrored = (g) => ({ ...own(g), x: 1920 - own(g).x, turn: turned.turn - own(g).turn });
+  const afterCut = await page.evaluate(async (first) => {
+    const api = window.videoEditor;
+    const clips = () => api.project().tracks.flatMap((t) => t.clips);
+    const v = api.project().assets.find((a) => a.name === "shots.mp4");
+    api.exec("delete_clips", { clip_ids: clips().map((c) => c.id) });
+    api.exec("add_media_clip", { asset_id: v.id, start: 0 });
+    const id = clips()[0].id;
+    api.exec("set_mask", { clip_ids: [id], shape: "circle", width: (2 * first.r) / 1920, height: (2 * first.r) / 1080, x: first.x / 1920 - 0.5, y: first.y / 1080 - 0.5, feather: 0 });
+    const r = await api.ai.trackMotion(id, { mask: 1, at: 1.5 });
+    return { r, rows: Array.from({ length: 45 }, (_, i) => ["x", "y", "width", "height", "rotation"].map((k) => api.paramAt(id, `mask.${k}`, 45 + i))) };
+  }, mirrored(going(45)));
+  const inSecond = off(afterCut.rows, mirrored, 45);
+  details.nextShotFromItsFirstFrame = { ok: inSecond < 5 && afterCut.r.lost === 0 && afterCut.r.cut_at === undefined, off: inSecond, ...afterCut.r };
   for (const f of [0, 89]) {
     await page.evaluate(async (f) => { window.videoEditor.seek(f); await window.videoEditor.rendered(); }, f);
     await page.screenshot({ path: `__REPO__/scratch/motion-tracking-closer-${f}.png` });

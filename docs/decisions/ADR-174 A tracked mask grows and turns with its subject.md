@@ -103,8 +103,9 @@ what it had tracked before, and grew where the subject came closer.
   way neither describes. A head that turned to the side pulled the mask off the
   face by about 50 px in one real shot, as it did before. A ball spinning under a
   fixed camera turned its mask by 4.5 degrees, though its outline did not turn.
-- A cut inside the clip is not noticed: the mask goes on to whatever is most
-  alike in the next shot, as before.
+- A cut inside the clip was not noticed: the mask went on to whatever was most
+  alike in the next shot. It ends there now
+  ([[ADR-179 Tracking ends where the shot does]]).
 - Something that shrank to under a fifth in a second and a half was lost a third
   of the way in, as before; the message says so.
 - Pinned titles and stickers still move only. `trackPath` can now read their

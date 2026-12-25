@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
+import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, nextShot, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
 import fixture from "./scenes.fixture.json";
 
 const px = (...rgb: number[]) => rgbaToHsv([rgb[0], rgb[1], rgb[2], 255]);
@@ -128,6 +128,29 @@ describe("adaptive vs content on camera motion", () => {
   it("adaptive treats a spike after perfectly still frames as a cut", () => {
     const still = Array.from({ length: 40 }, (_, i) => (i === 20 ? 40 : 0));
     expect(adaptiveCuts(still)).toEqual([20]);
+  });
+});
+
+describe("nextShot", () => {
+  /** Frames as flat pictures of these levels, a little different each. */
+  const shotOf = (levels: number[]) => {
+    const looks = levels.map((v, i) => Uint8Array.from({ length: 64 }, (_, k) => v + ((i * 7 + k * 3) % 5)));
+    return nextShot(levels.map((v, i) => (i ? Math.abs(v - levels[i - 1]) + 1 : 0)), looks, 30);
+  };
+  const run = (n: number, v: number) => new Array<number>(n).fill(v);
+  it("finds the first cut, at either end of the run too", () => {
+    expect(shotOf([...run(20, 40), ...run(20, 120), ...run(20, 200)])).toBe(20);
+    for (const at of [1, 2, 3, 37, 38, 39]) expect(shotOf([...run(at, 40), ...run(40 - at, 120)]), `cut at ${at}`).toBe(at);
+  });
+  it("goes on through flashes, single, double, held or fading, and a steady change", () => {
+    for (const flash of [[240], [240, 240], [240, 240, 40, 240], run(8, 240), [240, 215, 190, 165, 140, 115, 90, 65]]) expect(shotOf([...run(20, 40), ...flash, ...run(20, 40)])).toBe(-1);
+    expect(shotOf(Array.from({ length: 40 }, (_, i) => 20 + i * 5))).toBe(-1);
+    expect(shotOf(run(30, 90))).toBe(-1);
+    expect(shotOf([90])).toBe(-1);
+  });
+  it("finds a cut after a flash, and under one", () => {
+    expect(shotOf([...run(20, 40), 240, ...run(20, 40), ...run(20, 120)])).toBe(41);
+    for (const n of [1, 3, 6]) expect(shotOf([...run(20, 40), ...run(n, 240), ...run(20, 90)]), `under ${n}`).toBe(20);
   });
 });
 

@@ -59,7 +59,8 @@ import * as ops from "../lib/project/ops";
 import type { Asset, AudioClip, Clip, Cutout, DuckRecord, Id, ImageClip, MusicGrid, Project, VideoClip } from "../lib/project/types";
 import { fitGrid } from "../lib/beatGrid";
 import { uid } from "../lib/project/defaults";
-import { framesToSeconds, secondsToFrames } from "../lib/time";
+import { followedTo } from "../lib/follow";
+import { formatTimecode, framesToSeconds, secondsToFrames } from "../lib/time";
 import { platform } from "../platform";
 import { edit } from "./actions";
 import { store } from "./store";
@@ -1697,12 +1698,15 @@ async function followBox(clipId: Id, box: Region, width: number, height: number)
   const c = stillThere(clip.id);
   store.edit("Auto reframe", (p) => applyTrack(withCanvas(p, width, height), c.id, c.id, path, c.start, "center"));
   const frames = path.times.length, keys = ops.findClip(store.get().project, c.id)?.clip.keyframes?.["transform.x"]?.length ?? 0;
-  const poor = lost > frames / 4;
-  finish("reframe", poor ? `Reframed ${asset.name}, but lost the subject on ${plural(lost, "frame")}` : `Reframed ${asset.name} to ${width}×${height}`);
+  const poor = lost > frames / 4, end = c.start + c.duration, until = followedTo(p0, video, path, c.start, end);
+  finish("reframe", poor ? `Reframed ${asset.name}, but lost the subject on ${plural(lost, "frame")}` : `Reframed ${asset.name} to ${width}×${height}${until < end ? `, on the subject up to the cut at ${formatTimecode(until, p0.fps)}` : ""}`);
   return {
     width, height, frames, lost, skipped: [],
     clips: [{ clip_id: c.id, sure: poor ? "low" : "high", x: +path.x[0].toFixed(2), y: +path.y[0].toFixed(2), keys }],
-    look_at: poor ? [{ clip_id: c.id, at: +framesToSeconds(c.start, p0.fps).toFixed(2), why: `the box was not seen on ${lost} of ${frames} frames` }] : [],
+    look_at: [
+      ...(poor ? [{ clip_id: c.id, at: +framesToSeconds(c.start, p0.fps).toFixed(2), why: `the box was not seen on ${lost} of ${frames} frames` }] : []),
+      ...(until < end ? [{ clip_id: c.id, at: +framesToSeconds(until, p0.fps).toFixed(2), why: "a cut: the box was followed up to here and the framing holds after it. Without a box every shot is followed" }] : []),
+    ],
   };
 }
 // ---- remove background -----------------------------------------------------------
