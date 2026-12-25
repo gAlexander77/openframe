@@ -114,7 +114,7 @@ export function applyLayout(p: Project, ids: string[], layout: Layout, options: 
     const fit = contain ? containCell(fittedSize(p, c), cell, p.width, p.height) : { ...(shown[0] ?? coverCell(fittedSize(p, c), cell, p.width, p.height)), w: cell.w, h: cell.h };
     const backed = contain && !!options.background;
     const group = ((options.border?.width || backed) && !main) ? c.group ?? uid("g") : c.group;
-    const keyframes = Object.fromEntries(Object.entries(c.keyframes ?? {}).filter(([path]) => !path.startsWith("transform.") && !path.startsWith("crop.") && !path.startsWith("mask.")));
+    const keyframes = Object.fromEntries(Object.entries(c.keyframes ?? {}).filter(([path]) => !/^(transform|crop|mask|moreMasks)\./.test(path)));
     // Followed, the cell is the clip's mask (a crop has no keyframes): it
     // slides over the picture and the picture slides back under it, both in
     // straight lines between points, so the cell stays exactly filled.
@@ -137,7 +137,7 @@ export function applyLayout(p: Project, ids: string[], layout: Layout, options: 
     };
     const next = animate({ ...c, group, keyframes, crop: follows ? { left: 0, right: 0, top: 0, bottom: 0 } : fit.crop,
       transform: { ...c.transform, x: fit.x, y: fit.y, scale: fit.scale, scaleY: undefined, rotation: 0, anchorX: 0, anchorY: 0, rotateX: 0, rotateY: 0 },
-      mask: { shape: "rectangle", x: 0, y: 0, width: 1, height: 1, ...(follows ? { ...middle(fit.crop), width: 1 - fit.crop.left - fit.crop.right + SOFT, height: 1 - fit.crop.top - fit.crop.bottom + SOFT } : {}), rotation: 0, feather: 0, invert: false, radius: main ? 0 : options.radius ?? 0 },
+      mask: { shape: "rectangle", x: 0, y: 0, width: 1, height: 1, ...(follows ? { ...middle(fit.crop), width: 1 - fit.crop.left - fit.crop.right + SOFT, height: 1 - fit.crop.top - fit.crop.bottom + SOFT } : {}), rotation: 0, feather: 0, invert: false, radius: main ? 0 : options.radius ?? 0 }, moreMasks: undefined,
       animIn: undefined, animOut: undefined, animLoop: undefined, canvas: undefined, edge: undefined, wiggle: undefined,
     });
     p = updateClip(p, c.id, () => next);

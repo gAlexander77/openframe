@@ -58,6 +58,7 @@ import {
   MATTE_FS,
   MATTE_IDS,
   I420_FS,
+  MASK_FS,
   MIX_FS,
   PRESENT_FS,
   SHADOW_FS,
@@ -121,6 +122,8 @@ type DrawSource = SourceImage | RenderedSource;
 const isRendered = (s: DrawSource | null): s is RenderedSource => !!s && "rendered" in s;
 
 const MASK_SHAPES = { linear: 1, mirror: 2, circle: 3, rectangle: 4, heart: 5, star: 6, path: 7 } as const;
+/** What the passes read once a picture's masks are one picture (ADR-167). */
+const COMBINED: Mask = { shape: "path", x: 0, y: 0, width: 1, height: 1, rotation: 0, feather: 0, invert: false };
 const SHAPE_IDS = { rectangle: 1, ellipse: 2, line: 3 } as const;
 
 /** A CSS color as straight RGBA for a uniform, parsed once. */
@@ -218,6 +221,8 @@ export class Compositor {
   private i420: { shown: Target; packed: Target } | null = null;
   /** Read-back buffers waiting for their next frame, all of this size's. */
   private freeReads: WebGLBuffer[] = [];
+  /** Several masks as one picture (ADR-167), made on first use. */
+  private masked: Target | null = null;
   private width = 0;
   private height = 0;
   /** Textures for sources, by key (stable sources) or by slot. */
@@ -260,7 +265,7 @@ export class Compositor {
   }
 
   get memoryBytes() {
-    const fullTargets = [...this.levels, ...this.baked, ...this.matteTargets].reduce((n, level) => n + level.length, 0) + (this.flood ? 2 : 0);
+    const fullTargets = [...this.levels, ...this.baked, ...this.matteTargets].reduce((n, level) => n + level.length, 0) + (this.flood ? 2 : 0) + (this.masked ? 1 : 0);
     const targets = (fullTargets * 4 + (this.accum ? 8 : 0) + (this.i420 ? 5.5 : 0)) * this.width * this.height;
     const pyramid = this.pyramid.reduce((n, lv) => n + lv.w * lv.h * 8, 0);
     const luts = [...this.lutTextures.values()].reduce((n, l) => n + (l.lut.size ** 3) * 6, 0);
@@ -327,6 +332,7 @@ export class Compositor {
       ["transition", FULLSCREEN_VS, TRANSITION_FS],
       ["adjust", FULLSCREEN_VS, ADJUST_FS],
       ["mix", FULLSCREEN_VS, MIX_FS],
+      ["mask", FULLSCREEN_VS, MASK_FS],
       ["matte", FULLSCREEN_VS, MATTE_FS],
       ["copy", FULLSCREEN_VS, COPY_FS],
       ["blur:down", FULLSCREEN_VS, DOWN_FS],
@@ -407,7 +413,7 @@ export class Compositor {
   private freeTargets() {
     const gl = this.gl;
     const pyramid = this.pyramid.flatMap((l) => [l.a, l.b]);
-    for (const t of [...this.levels.flat(), ...this.baked.flat(), ...this.matteTargets.flat(), ...pyramid, ...(this.accum ? [this.accum] : []), ...(this.flood ?? []), ...(this.i420 ? [this.i420.shown, this.i420.packed] : [])]) {
+    for (const t of [...this.levels.flat(), ...this.baked.flat(), ...this.matteTargets.flat(), ...pyramid, ...(this.accum ? [this.accum] : []), ...(this.flood ?? []), ...(this.masked ? [this.masked] : []), ...(this.i420 ? [this.i420.shown, this.i420.packed] : [])]) {
       gl.deleteFramebuffer(t.fb);
       gl.deleteTexture(t.tex);
     }
@@ -419,6 +425,7 @@ export class Compositor {
     this.i420 = null;
     for (const b of this.freeReads) gl.deleteBuffer(b);
     this.freeReads = [];
+    this.masked = null;
     this.accum = undefined;
   }
 
@@ -627,6 +634,36 @@ export class Compositor {
 
   // ---- color uniforms ------------------------------------------------------------
 
+  /** The one mask setMaskUniforms draws a picture with. A single plain mask
+   * is it, at the cost it always had; several, or one with an opacity or a
+   * subtract, are first joined into a picture of what shows (ADR-167), read
+   * back as a pen mask's is. `aspect`: the visible picture's width over its
+   * height. Leaves another program in use and another target bound.
+   * ponytail: that picture is the canvas's size, so a hard edge on a picture
+   * zoomed in n times is n pixels soft; draw it larger if that ever shows. */
+  private joinMasks(l: { mask?: Mask; moreMasks?: Mask[]; clipId: string }, lw: number, lh: number, aspect: number): Mask | undefined {
+    const m = l.mask;
+    if (!m || (!l.moreMasks?.length && (m.opacity ?? 1) >= 1 && m.mode !== "subtract")) return m;
+    const gl = this.gl;
+    this.bindTarget((this.masked ??= this.makeTarget()));
+    const from = (m.mode ?? "add") === "add" ? 0 : 1;
+    gl.clearColor(from, from, from, from);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const u = this.use(this.program("mask", FULLSCREEN_VS, MASK_FS));
+    gl.uniform1f(u("u_maskAspect"), aspect);
+    gl.enable(gl.BLEND);
+    [m, ...(l.moreMasks ?? [])].forEach((one, i) => {
+      this.setMaskUniforms(u, one, i ? `${l.clipId}#mask${i}` : l.clipId, lw, lh);
+      gl.uniform1f(u("u_opacity"), Math.max(0, Math.min(1, one.opacity ?? 1)));
+      if (one.mode === "subtract") gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      else if (one.mode === "intersect") gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
+      else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      this.draw();
+    });
+    gl.disable(gl.BLEND);
+    return COMBINED;
+  }
+
   private setMaskUniforms(u: (n: string) => WebGLUniformLocation | null, mask: Mask | undefined, id: string, lw: number, lh: number) {
     const gl = this.gl;
     const old = this.pathMasks.get(id);
@@ -642,7 +679,10 @@ export class Compositor {
       gl.uniform1f(u("u_maskFeather"), mask.feather);
       gl.uniform1f(u("u_maskRadius"), mask.shape === "rectangle" ? Math.max(0, Math.min(1, mask.radius ?? 0)) : 0);
       gl.uniform1i(u("u_maskInvert"), mask.invert ? 1 : 0);
-      if (mask.shape === "path") {
+      if (mask === COMBINED) {
+        tex = this.masked!.tex;
+        gl.uniform4f(u("u_pathBounds"), -0.5, -0.5, 0.5, 0.5);
+      } else if (mask.shape === "path") {
         this.usedPathMasks.add(id);
         const key = JSON.stringify([mask.points, mask.closed, mask.width, mask.height, mask.feather, lw, lh]);
         let hit = this.pathMasks.get(id);
@@ -846,8 +886,6 @@ export class Compositor {
     gl.activeTexture(gl.TEXTURE0);
     const nextTex = next && src && !isRendered(src) ? this.sourceTexture({ ...src, image: next.image, key: undefined, next: undefined } as SourceImage, slot + NEXT_SLOTS, fresh) : null;
     const shape = layer.source.kind === "shape" ? layer.source.shape : undefined;
-    const p = shape ? this.program("layer:shape", LAYER_VS, LAYER_SHAPE_FS) : this.program("layer", LAYER_VS, LAYER_FS);
-    const u = this.use(p);
 
     let sw: number, sh: number, fit: number;
     const solid = layer.source.kind === "color";
@@ -871,6 +909,9 @@ export class Compositor {
       fit = src.native ? 1 : Math.min(W / sw, H / sh);
     }
     const { left, top, right, bottom } = layer.crop;
+    const lw = sw * fit * (1 - left - right), lh = sh * fit * (1 - top - bottom);
+    const mask = this.joinMasks(layer, lw, lh, Math.abs((lw * layer.scale) / (lh * (layer.scaleY ?? layer.scale))) || 1);
+    const u = this.use(shape ? this.program("layer:shape", LAYER_VS, LAYER_SHAPE_FS) : this.program("layer", LAYER_VS, LAYER_FS));
     const fx = layer.flipX ? -1 : 1;
     const fy = layer.flipY ? -1 : 1;
     /** Where the layer sits at placement `t`: the affine map from layer
@@ -924,7 +965,7 @@ export class Compositor {
     };
     gl.uniform4f(u("u_crop"), left, top, 1 - right, 1 - bottom);
     gl.uniform1f(u("u_cropFeather"), (layer.crop.feather ?? 0) * H / 1080);
-    gl.uniform2f(u("u_cropSize"), sw * fit * (1 - left - right), sh * fit * (1 - top - bottom));
+    gl.uniform2f(u("u_cropSize"), lw, lh);
     gl.uniformMatrix3fv(u("u_uv"), false, uvMatrix(src && !isRendered(src) ? src.rotation : 0, isRendered(src)));
     gl.uniform1i(u("u_fbo"), isRendered(src) ? 1 : 0);
     gl.uniform1i(u("u_solid"), solid || shape || !src ? 1 : 0);
@@ -970,7 +1011,10 @@ export class Compositor {
       gl.uniform1f(u("u_keySmoothness"), key.smoothness);
       gl.uniform1f(u("u_keySpill"), key.spill);
     }
-    this.setMaskUniforms(u, layer.mask, layer.clipId, sw * fit * (1 - left - right), sh * fit * (1 - top - bottom));
+    const bright = layer.lumaKey;
+    gl.uniform1i(u("u_luma"), bright ? (bright.invert ? 2 : 1) : 0);
+    if (bright) gl.uniform2f(u("u_lumaRange"), bright.threshold, bright.softness);
+    this.setMaskUniforms(u, mask, layer.clipId, lw, lh);
     this.setColorUniforms(u, layer.adjust, layer.tone, layer.time, layer.grade);
 
     if (!samples || !acc) {
@@ -1312,13 +1356,14 @@ export class Compositor {
         this.setColorUniforms(u, item.adjust, item.tone, item.time, item.grade);
         this.draw();
         const graded = item.effects.length ? this.applyEffects(item.effects, L1, item.time, [T1, T2]) : L1;
+        const mask = this.joinMasks(item, this.width, this.height, this.width / this.height);
         this.bindTarget(spare);
         const m = this.use(this.program("mix", FULLSCREEN_VS, MIX_FS));
         this.bindTex(0, accum.tex, m("u_a"));
         this.bindTex(1, graded.tex, m("u_b"));
         gl.uniform1f(m("u_t"), item.opacity);
         gl.uniform1f(m("u_maskAspect"), this.width / this.height);
-        this.setMaskUniforms(m, item.mask, item.clipId, this.width, this.height);
+        this.setMaskUniforms(m, mask, item.clipId, this.width, this.height);
         this.draw();
         [accum, spare] = [spare, accum];
       }

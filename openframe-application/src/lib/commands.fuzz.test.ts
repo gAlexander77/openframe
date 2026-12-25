@@ -54,7 +54,7 @@ const ASSETS: Asset[] = [
 
 const WORDS = ["hello", "big SALE", "the quick brown fox", "{n}+ creators", "a", "Line one\nLine two"];
 const COLORS = ["#ff3366", "#00000080", "white", "rgba(0,0,0,0.5)"];
-const PATHS = ["opacity", "volume", "pan", "transform.x", "transform.y", "transform.scale", "transform.rotation", "adjust.exposure", "mask.x", "mask.width", "shape.width", "shape.draw", "style.size", "border.width", "shadow.blur", "lowpass.cutoff", "echo.mix", "reverb.mix", "eq.low", "effects.0.amount", "adjust.hsl.red.hue", "adjust.wheels.gain.y"];
+const PATHS = ["opacity", "volume", "pan", "transform.x", "transform.y", "transform.scale", "transform.rotation", "adjust.exposure", "mask.x", "mask.width", "mask.2.x", "shape.width", "shape.draw", "style.size", "border.width", "shadow.blur", "lowpass.cutoff", "echo.mix", "reverb.mix", "eq.low", "effects.0.amount", "adjust.hsl.red.hue", "adjust.wheels.gain.y"];
 
 interface Step { command: string; args: Record<string, unknown> }
 
@@ -168,7 +168,7 @@ const WANTS: Record<string, (c: Clip, p: Project) => boolean> = {
   jl_cut: (c, p) => c.type === "video" && touches(c, p), set_transition: touches, roll_edit: touches,
   set_crossfade: (c, p) => c.type === "audio" && touches(c, p),
   set_music_grid: (c) => c.type === "audio", cut_music: (c) => c.type === "audio", fit_music: (c) => c.type === "audio",
-  detach_audio: (c) => c.type === "video", freeze_frame: (c) => c.type === "video", frame_region: (c) => c.type === "video" || c.type === "image", replace_clip: (c) => "assetId" in c, set_chroma_key: (c) => c.type === "video" || c.type === "image", set_canvas_fill: (c) => c.type === "video" || c.type === "image", apply_stream_layout: (c) => c.type === "video", punch_in_cuts: (c) => c.type === "video", switch_angles: (c) => c.type === "video",
+  detach_audio: (c) => c.type === "video", freeze_frame: (c) => c.type === "video", frame_region: (c) => c.type === "video" || c.type === "image", replace_clip: (c) => "assetId" in c, set_chroma_key: (c) => c.type === "video" || c.type === "image", set_luma_key: (c) => c.type === "video" || c.type === "image", set_canvas_fill: (c) => c.type === "video" || c.type === "image", apply_stream_layout: (c) => c.type === "video", punch_in_cuts: (c) => c.type === "video", switch_angles: (c) => c.type === "video",
   style_text_range: (c) => c.type === "text", set_text: (c) => c.type === "text", animate_text_style: (c) => c.type === "text", apply_word_art: (c) => c.type === "text", set_counter: (c) => c.type === "text", highlight_words: (c) => c.type === "text",
   move_keyframe: keyed, set_keyframe_ease: keyed, remove_keyframes: keyed, move_motion_point: (c) => !!c.keyframes?.["transform.x"],
   set_shape: (c) => c.type === "color" && !!c.shape, break_compound_clip: (c) => c.type === "compound", add_callout: shown, set_anchor: shown, apply_layout: shown, transform_group: shown, set_track_matte: shown, set_mask: shown, set_crop: shown, set_wiggle: shown, set_tilt: shown, set_shadow: shown, set_border: shown, set_motion_blur: shown, set_animation: shown, add_effect: shown, set_edge_mode: shown, set_blend: shown, align_clips: shown, frame_clips: shown, distribute_clips: shown,
@@ -211,7 +211,7 @@ function firstDiff(a: unknown, b: unknown, path = ""): string | null {
   if (a === b || ((a === undefined || b === undefined) && blank(a) && blank(b))) return null;
   // A matte whose clip is gone cuts nothing (lib/trackMatte.ts), nor do a
   // path's points on another shape of mask: opening drops both.
-  if (/\.(trackMatte|mask\.points)$/.test(path) && b === undefined) return null;
+  if (/\.(trackMatte|mask\.points|moreMasks\.\d+\.points)$/.test(path) && b === undefined) return null;
   if (a && b && typeof a === "object" && typeof b === "object") {
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
       const d = firstDiff((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], `${path}.${k}`);

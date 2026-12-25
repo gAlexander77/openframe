@@ -17,6 +17,12 @@ describe("paths", () => {
     expect(getPath(clip, "effects.e1.amount")).toBe(40);
     expect(next.transform).toBe(clip.transform);
   });
+  it("reaches an element that holds its values itself, a mask, by its id", () => {
+    const masked = { moreMasks: [{ id: "m1", x: 0 }, { id: "m2", x: 0.5 }] };
+    const next = setPath(masked, "moreMasks.m2.x", 0.1);
+    expect(next.moreMasks).toEqual([{ id: "m1", x: 0 }, { id: "m2", x: 0.1 }]);
+    expect(getPath(next, "moreMasks.m2.x")).toBe(0.1);
+  });
 });
 
 describe("interpolation", () => {

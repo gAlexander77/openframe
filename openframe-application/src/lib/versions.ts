@@ -45,7 +45,7 @@ import { fittedSize, textLines, textPad } from "./render/size";
 import { lookFor, focusAt, restLayer, reframeShot, type Focus, type Looks, type OptionNote, type Reframe, type ShotTargets, type SubjectNote } from "./reframe";
 import { anchorOf, reanchor } from "./anchors";
 import { calloutReports, calloutsOf, followCallouts, followed, shotTargets, textOverCallouts, type CalloutReport } from "./versionCallouts";
-import { maskReach } from "./mask";
+import { maskPath, maskReach, masksOf, withMask } from "./mask";
 import { lookReach } from "./textLook";
 import { framesToSeconds, secondsToFrames } from "./time";
 
@@ -285,7 +285,8 @@ function fullFrame(p: Project, c: VisualClip, m: Frame): boolean {
 function fittedShot(p: Project, c: VisualClip): boolean {
   if ((c.type !== "video" && c.type !== "image") || (c.type === "image" && getAsset(p, c.assetId)?.sticker)) return false;
   const k = c.crop, m = c.mask;
-  if (k.left + k.right + k.top + k.bottom > 1e-3 || (m && !m.invert && m.shape !== "linear" && m.shape !== "mirror") || c.anchor) return false;
+  const window = masksOf(c).some((x) => !x.invert && x.mode !== "subtract" && x.shape !== "linear" && x.shape !== "mirror");
+  if (k.left + k.right + k.top + k.bottom > 1e-3 || window || c.anchor) return false;
   // A held frame or a wipe over a shot (a name card, a before and after,
   // ADR-154) is framed as that shot is, though grouped, outlined and on it.
   const onShot = !!c.group && ((c.type === "video" && !!c.freeze) || (m?.shape === "linear" && !!(c.keyframes?.["mask.x"] ?? c.keyframes?.["mask.y"])));
@@ -609,16 +610,17 @@ function refitClip(master: Project, q: Project, c: Clip, fit: VersionFit, groupe
       const g = short(b) / short(a);
       out = spansFrame(master, c) ? scaleShape(out as ColorClip, 1, 1, (a.h / b.h) * g) : scaleShape(out as ColorClip, (a.w / b.w) * g, (a.h / b.h) * g, (a.h / b.h) * g);
     }
-    if (c.mask && c.mask.shape !== "linear" && c.mask.shape !== "mirror" && !(c.shape && spansFrame(master, c))) {
+    if (!(c.shape && spansFrame(master, c))) masksOf(c).forEach((m, i) => {
+      if (m.shape === "linear" || m.shape === "mirror") return;
       const kw = (a.w / b.w) * (short(b) / short(a)), kh = (a.h / b.h) * (short(b) / short(a));
       // Its keys with it: a keyed size kept the master's fractions (ADR-122).
       const keyed: Record<string, Keyframe[]> = {};
-      for (const [path, k] of [["mask.width", kw], ["mask.height", kh]] as const) {
+      for (const [path, k] of [[`${maskPath(c, i)}.width`, kw], [`${maskPath(c, i)}.height`, kh]] as const) {
         const keys = c.keyframes?.[path];
         if (keys?.length) keyed[path] = keys.map((key) => ({ ...key, v: +(key.v * k).toFixed(5) }));
       }
-      out = { ...out, mask: { ...c.mask, width: +(c.mask.width * kw).toFixed(5), height: +(c.mask.height * kh).toFixed(5) }, ...(Object.keys(keyed).length ? { keyframes: { ...out.keyframes, ...keyed } } : {}) } as Clip;
-    }
+      out = withMask({ ...out, ...(Object.keys(keyed).length ? { keyframes: { ...out.keyframes, ...keyed } } : {}) }, i, { ...m, width: +(m.width * kw).toFixed(5), height: +(m.height * kh).toFixed(5) });
+    });
     return out;
   }
   return c;
@@ -2089,11 +2091,12 @@ export interface CaptionCollision {
 type Collision = CaptionCollision & { depth: number; fix?: { y: number; scale: number } };
 
 /** What a layer shows of itself, in pixels: its box, or with a closed
- * mask (a porthole's circle) the mask's part of it. */
+ * mask (a porthole's circle) the mask's part of it; masks after the first
+ * only count when they show more, and then the whole box does. */
 function visibleBox(q: Project, c: VisualClip, rel: number): Rect {
   const b = boxOf(q, c, rel);
   const m = "mask" in c ? c.mask : undefined;
-  if (!m || m.invert || Math.abs(paramAt(c, "transform.rotation", rel)) > 1e-3) return b;
+  if (!m || m.invert || m.mode === "subtract" || masksOf(c).some((x, i) => i > 0 && (x.mode ?? "add") === "add") || Math.abs(paramAt(c, "transform.rotation", rel)) > 1e-3) return b;
   const w = b.right - b.left, h = b.bottom - b.top;
   const now = { ...m, ...Object.fromEntries((["x", "y", "width", "height", "rotation"] as const).map((k) => [k, paramAt(c, `mask.${k}`, rel)])) };
   const r = maskReach(now, w / Math.max(1, h));

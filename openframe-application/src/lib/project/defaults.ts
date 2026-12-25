@@ -1,5 +1,6 @@
 import { FADE_CURVES } from "./types";
-import { cleanMask } from "../mask";
+import { cleanLumaKey } from "../lumaKey";
+import { cleanMask, cleanMoreMasks } from "../mask";
 import { normalizePlaybackProxy } from "../proxyPolicy";
 import { cleanRuns } from "../textRuns";
 // Factories for every project object, and `normalizeProject`, the trust
@@ -325,7 +326,11 @@ export function normalizeClip(raw: unknown, where: string, lutIds: Set<string>):
     optional(c, "shadow", cleanShadow(c.shadow));
     optional(c, "border", cleanBorder(c.border));
   }
-  if (VISUAL_TYPES.has(type) || type === "adjustment") optional(c, "mask", cleanMask(c.mask));
+  if (VISUAL_TYPES.has(type)) optional(c, "lumaKey", cleanLumaKey(c.lumaKey));
+  if (VISUAL_TYPES.has(type) || type === "adjustment") {
+    optional(c, "mask", cleanMask(c.mask));
+    optional(c, "moreMasks", c.mask ? cleanMoreMasks(c.moreMasks, () => uid("mk")) : undefined);
+  }
   if (type === "adjustment") {
     c.adjust = normalizeAdjust(c.adjust, where, lutIds);
     c.opacity = clamp(num(c.opacity, 1), 0, 1);

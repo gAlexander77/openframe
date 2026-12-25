@@ -2,7 +2,7 @@ import { togglePathCorner } from "../lib/maskPath";
 import { useRef, useState } from "react";
 import { ArrowDown } from "../icons";
 import { layerBox } from "../lib/align";
-import { dragMask, handleAt, maskFrame, maskHandles, maskOutline, toMask, type MaskHandle } from "../lib/mask";
+import { dragMask, handleAt, maskFrame, maskHandles, maskOutline, maskPath, masksOf, toMask, withMask, type MaskHandle } from "../lib/mask";
 import { setParam, updateClip } from "../lib/project/ops";
 import type { Mask, Project, VisualClip, AdjustmentClip } from "../lib/project/types";
 import type { Layer } from "../lib/render/plan";
@@ -26,10 +26,11 @@ const NUMBERS = ["x", "y", "width", "height", "rotation", "feather", "radius"] a
  * to move, by its edges to size, by the knob to turn and by the arrow to
  * feather; a rectangle's corner dot rounds it. Each drag is one undo step,
  * written through setParam so animated numbers get a keyframe at the
- * playhead. Ctrl turns freely, past the 45 degree catches.
+ * playhead. Ctrl turns freely, past the 45 degree catches. `nth`: which of
+ * the clip's masks (lib/mask.ts masksOf) `mask` is, at this frame.
  */
-export function MaskOverlay(props: { project: Project; clip: VisualClip | AdjustmentClip; layer?: Layer; mask: Mask; k: number }) {
-  const { project, clip, layer, mask, k } = props;
+export function MaskOverlay(props: { project: Project; clip: VisualClip | AdjustmentClip; layer?: Layer; mask: Mask; nth: number; k: number }) {
+  const { project, clip, layer, mask, nth, k } = props;
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ handle: MaskHandle; grab: { x: number; y: number }; start: Mask } | null>(null);
   const box = clip.type === "adjustment" ? { cx: project.width / 2, cy: project.height / 2, w: project.width, h: project.height } : layerBox(project, clip, layer!);
@@ -51,18 +52,20 @@ export function MaskOverlay(props: { project: Project; clip: VisualClip | Adjust
     const q = toLayer(e), p = toMask(f, q.x, q.y);
     return { x: p.x / (lw * mask.width), y: p.y / (lh * mask.height) };
   };
-  const writePath = (next: Mask) => store.previewGesture((p) => updateClip(p, clip.id, (c) => ({ ...c, mask: { ...("mask" in c ? c.mask : mask), points: next.points, closed: next.closed } }) as typeof c));
+  /** The mask's own drawing changed, its keyed numbers left as stored. */
+  const redraw = (next: Pick<Mask, "points" | "closed">) => (p: Project) => updateClip(p, clip.id, (c) => withMask(c, nth, { ...(masksOf(c)[nth] ?? mask), ...next }));
+  const writePath = (next: Mask) => store.previewGesture(redraw({ points: next.points, closed: next.closed }));
   const startPen = (index?: number, side?: "in" | "out") => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation(); e.preventDefault(); ref.current?.focus();
     const points = mask.points ?? [];
     if (index === 0 && mask.closed === false && points.length >= 3 && !side) {
-      store.edit("Close mask path", (p) => updateClip(p, clip.id, (c) => ({ ...c, mask: { ...mask, closed: true } }) as typeof c));
+      store.edit("Close mask path", redraw({ closed: true }));
       setSelected(0); return;
     }
     if (index !== undefined && e.altKey && !side) {
       const next = togglePathCorner(points, index);
-      store.edit("Toggle mask corner", (p) => updateClip(p, clip.id, (c) => ({ ...c, mask: { ...mask, points: next } }) as typeof c));
+      store.edit("Toggle mask corner", redraw({ points: next }));
       setSelected(index); return;
     }
     if (index === undefined && (points.length >= 256 || mask.closed !== false)) return;
@@ -100,7 +103,7 @@ export function MaskOverlay(props: { project: Project; clip: VisualClip | Adjust
     if (!d) return;
     const next = dragMask(d.start, d.handle, d.grab, toLayer(e), lw, lh, e.ctrlKey || e.metaKey);
     store.previewGesture((p) => {
-      for (const n of NUMBERS) if (next[n] !== undefined && next[n] !== d.start[n]) p = setParam(p, [clip.id], `mask.${n}`, next[n]!, rel);
+      for (const n of NUMBERS) if (next[n] !== undefined && next[n] !== d.start[n]) p = setParam(p, [clip.id], `${maskPath(clip, nth)}.${n}`, next[n]!, rel);
       return p;
     });
   };
@@ -123,7 +126,7 @@ export function MaskOverlay(props: { project: Project; clip: VisualClip | Adjust
         if ((e.key !== "Delete" && e.key !== "Backspace") || mask.shape !== "path" || selected === null) return;
         e.preventDefault(); e.stopPropagation();
         const points = (mask.points ?? []).filter((_, i) => i !== selected);
-        store.edit("Delete mask point", (p) => updateClip(p, clip.id, (c) => ({ ...c, mask: { ...mask, points, ...(points.length < 3 ? { closed: false } : {}) } }) as typeof c));
+        store.edit("Delete mask point", redraw({ points, ...(points.length < 3 ? { closed: false } : {}) }));
         setSelected(null);
       }}>
       <div className="mask-layer" style={{ left: box.cx * k, top: box.cy * k, transform: `rotate(${(layer?.rotation ?? 0)}deg) scale(${fx}, ${fy})` }}>

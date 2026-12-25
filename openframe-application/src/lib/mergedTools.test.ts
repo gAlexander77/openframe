@@ -235,6 +235,7 @@ describe("one call for another tool", () => {
     const cases: [string, object, [string, unknown]][] = [
       ["pin_to_footage", { clip_ids: [title], anchor: { clip_id: v1, x: 0.5, y: 0.4 } }, ["set_anchor", { clip_ids: [title], anchor: { clip_id: v1, x: 0.5, y: 0.4 } }]],
       ["pin_to_footage", { clip_ids: [title], follow: { video_clip_id: v1 } }, ["trackMotion", expect.anything()]],
+    ["pin_to_footage", { clip_ids: [v1], follow: { mask: 2 } }, ["trackMotion", expect.anything()]],
       ["clean_up_clip", { clip_id: v1, fix: "noise", strength: 0.5 }, ["reduceNoise", expect.anything()]],
       ["clean_up_clip", { clip_id: v1, fix: "shake" }, ["stabilizeClip", expect.anything()]],
       ["clean_up_clip", { clip_id: v1, fix: "exposure" }, ["autoAdjustClip", expect.anything()]],

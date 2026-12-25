@@ -344,8 +344,11 @@ Any numeric parameter can hold keyframes by path:
 ```
 
 Mask numbers animate the same way (`mask.x`, `mask.y`, `mask.width`,
-`mask.height`, `mask.rotation`, `mask.feather`, `mask.radius`), as CapCut
-keys every mask parameter; crop edges do not. So do a shape's
+`mask.height`, `mask.rotation`, `mask.feather`, `mask.radius`,
+`mask.opacity`), as CapCut keys every mask parameter, and a later mask's by
+its id (`moreMasks.mk_ab12.x`); crop edges do not. The keys animate as
+`chromaKey.similarity`, `chromaKey.smoothness`, `chromaKey.spill`,
+`lumaKey.threshold` and `lumaKey.softness`. So do a shape's
 (`shape.width`, `shape.height`, `shape.radius`, `shape.stroke.width`,
 `shape.draw`, `shape.feather`, `shape.gradient.angle`, `shape.gradient.x`,
 `shape.gradient.y`, `shape.gradient.radius`), a drop shadow's
@@ -387,6 +390,28 @@ draw such a title at its stored style.
   `radius` came later and are additive: older files load unchanged, and
   older readers draw no mask for the new shapes
   ([[ADR-049 Masks turn rigidly and grow shapes without new fields]]).
+- `opacity` 0..1 is optional (absent 1): how much of its area the mask
+  gives or takes.
+- `moreMasks` is optional: the masks after the first, in order, each a mask
+  with an `id` of its own. `mode` says how a mask joins the ones before it:
+  absent (or `add`) shows its area too, `subtract` cuts it away, `intersect`
+  keeps the overlap. A first mask with `subtract` or `intersect` starts from
+  the whole picture. A clip without `mask` has no `moreMasks`; older readers
+  draw the first mask alone
+  ([[ADR-167 A luma key of its own, and the first of several masks stays where it was]]).
+
+## Keys
+
+```json
+"chromaKey": { "enabled": true, "color": "#00b140", "similarity": 0.4, "smoothness": 0.1, "spill": 0.5 },
+"lumaKey": { "enabled": true, "threshold": 0.1, "softness": 0.2, "invert": true }
+```
+
+Both are optional, on video, image and compound clips. `lumaKey` makes the
+dark part transparent: gone below `threshold` (0 black, 1 white), whole from
+`threshold + softness`. `invert` removes the bright part instead, measured
+from white. `enabled: false` keeps the settings and draws nothing. Older
+readers ignore `lumaKey`.
 
 `ease` shapes the curve leaving that keyframe: `linear`, `hold`, `easeIn`,
 `easeOut`, `easeInOut`, `spring`, `elastic`, `bounce` (overshoot and

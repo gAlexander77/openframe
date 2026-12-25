@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { clipForAsset, createProject, createTextClip, createTrack, createColorClip, createAdjustmentClip } from "../project/defaults";
 import { addClip, addTrack, setTransition } from "../project/ops";
-import type { Project } from "../project/types";
-import { animationAt, planFrame } from "./plan";
+import type { Clip, Project } from "../project/types";
+import { animationAt, planFrame, type Layer } from "./plan";
 
 function twoClips(): Project {
   let p = createProject({ fps: { num: 30, den: 1 } });
@@ -192,6 +192,34 @@ describe("masks", () => {
     expect(at(10)).toEqual({ ...mask, x: expect.closeTo(0) });
     expect(at(30).x).toBeCloseTo(0.2);
     expect(at(70)).toBe(mask);
+  });
+
+  it("animates each of several masks by its own keyframes, on a clip and on an adjustment (ADR-167)", () => {
+    const mask = { shape: "circle" as const, x: 0, y: 0, width: 0.5, height: 0.5, rotation: 0, feather: 0.1, invert: false };
+    const more = [{ ...mask, id: "a", mode: "subtract" as const }, { ...mask, id: "b" }];
+    const keyframes = { "moreMasks.b.x": [{ f: 0, v: 0 }, { f: 20, v: 0.4 }], "moreMasks.a.opacity": [{ f: 0, v: 1 }, { f: 20, v: 0 }] };
+    let p = createProject({ fps: { num: 30, den: 1 } });
+    p = addClip(p, p.tracks[0].id, { ...createColorClip("#f00", 0, 60), id: "m", mask, moreMasks: more, keyframes });
+    const top = createTrack("video", "Top");
+    p = addClip(addTrack(p, top, 0), top.id, { ...createAdjustmentClip(0, 60), id: "adj", mask, moreMasks: more, keyframes });
+    const [layer, adjust] = planFrame(p, 10).map((i) => (i.kind === "layer" ? i.layer : (i as { mask?: unknown; moreMasks?: unknown })));
+    for (const at of [layer, adjust]) {
+      expect(at.mask).toBe(mask);
+      expect(at.moreMasks).toMatchObject([{ mode: "subtract", opacity: 0.5, x: 0 }, { x: 0.2 }]);
+    }
+  });
+
+  it("animates the chroma and luma keys, and leaves out one that is off", () => {
+    let p = createProject({ fps: { num: 30, den: 1 } });
+    p = { ...p, assets: [{ id: "a", kind: "image", name: "a.png", src: "a", duration: 0, width: 100, height: 100, hasVideo: true, hasAudio: false }] };
+    const c = clipForAsset(p.assets[0], 0, p.fps) as Clip;
+    const chromaKey = { enabled: true, color: "#00b140", similarity: 0.4, smoothness: 0.1, spill: 0.5 }, lumaKey = { enabled: true, threshold: 0.1, softness: 0.2 };
+    const keyframes = { "chromaKey.similarity": [{ f: 0, v: 0 }, { f: 20, v: 0.4 }], "lumaKey.softness": [{ f: 0, v: 0 }, { f: 20, v: 1 }] };
+    const at = (x: object) => (planFrame(addClip(p, p.tracks[0].id, { ...c, ...x } as Clip), 10)[0] as { layer: Layer }).layer;
+    expect(at({ chromaKey, lumaKey, keyframes })).toMatchObject({ chromaKey: { ...chromaKey, similarity: 0.2 }, lumaKey: { ...lumaKey, softness: 0.5 } });
+    expect(at({ chromaKey, lumaKey }).chromaKey).toBe(chromaKey);
+    const off = at({ chromaKey: { ...chromaKey, enabled: false }, lumaKey: { ...lumaKey, enabled: false }, keyframes });
+    expect([off.chromaKey, off.lumaKey]).toEqual([undefined, undefined]);
   });
 });
 

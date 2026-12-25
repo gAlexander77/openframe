@@ -6,7 +6,8 @@
 import type { Clip, Ease, Keyframe } from "./project/types";
 
 /** Read a numeric value by path. Array segments match an element's `id`,
- * and an effect's params are reached through it: effects.<id>.<param>. */
+ * and an effect's params are reached through it: effects.<id>.<param>.
+ * An element without params (a mask) holds the value itself. */
 export function getPath(obj: unknown, path: string): number | undefined {
   let cur: unknown = obj;
   for (const seg of path.split(".")) {
@@ -29,9 +30,8 @@ export function setPath<T>(obj: T, path: string, value: number): T {
     return obj.map((el) => {
       if ((el as { id?: string }).id !== seg) return el;
       const e = el as { params?: Record<string, number> };
-      return rest.length && e.params
-        ? { ...el, params: setPath(e.params, rest.join("."), value) }
-        : el;
+      if (!rest.length) return el;
+      return e.params ? { ...el, params: setPath(e.params, rest.join("."), value) } : setPath(el, rest.join("."), value);
     }) as T;
   }
   const o = (obj ?? {}) as Record<string, unknown>;

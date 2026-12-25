@@ -92,7 +92,7 @@ export const UNLISTED: Record<string, string> = {
   // picture and motion
   add_keyframe: "set_keyframes keys", move_keyframe: "set_keyframes keys with to", set_keyframe_ease: "set_keyframes keys with ease", remove_keyframes: "set_keyframes remove_at or clear",
   frame_clips: "align_clips frame", distribute_clips: "align_clips distribute", set_uniform_scale: "set_picture uniform_scale", set_flip: "set_picture flip", set_crop: "set_picture crop", set_blend: "set_picture blend", set_canvas_fill: "set_picture canvas_fill",
-  set_chroma_key: "remove_background with color", set_background_removal: "remove_background with enabled", track_motion: "pin_to_footage follow", set_anchor: "pin_to_footage anchor",
+  set_chroma_key: "remove_background with color", set_luma_key: "remove_background with luma", set_background_removal: "remove_background with enabled", track_motion: "pin_to_footage follow", set_anchor: "pin_to_footage anchor",
   stabilize_clip: "clean_up_clip fix shake", reduce_noise: "clean_up_clip fix noise", auto_adjust: "clean_up_clip fix exposure",
   set_shape: "set_picture shape", set_shadow: "set_picture shadow", set_border: "set_picture border", set_tilt: "set_picture tilt", set_motion_blur: "set_picture motion_blur", set_edge_mode: "set_picture edge", set_wiggle: "set_picture wiggle", set_track_matte: "set_mask matte",
   set_speed_curve: "set_speed curve", set_speed_ramp: "set_speed ramp", set_reverse: "set_speed reverse", set_preserve_pitch: "set_speed preserve_pitch", set_frame_blending: "set_speed frame_blending", freeze_frame: "set_speed freeze",
@@ -347,7 +347,8 @@ export const PARAM_PATHS: { path: string; range: string; meaning: string }[] = [
   { path: "adjust.exposure", range: "-100..100", meaning: "Also brightness, contrast, saturation, vibrance, temperature, tint, hue, highlights, shadows, whites, blacks; fade, sharpen, vignette and grain run 0..100. Temperature cannot warm pure white (a white sprite or logo): set_color colorize can" },
   { path: "adjust.lut.intensity", range: "0..1", meaning: "Strength of an applied LUT" },
   { path: "adjust.colorize.amount", range: "0..1", meaning: "Strength of set_color colorize's color (white becomes it)" },
-  { path: "mask.x / mask.y / mask.width / mask.height / mask.feather", range: "fractions", meaning: "Animate a mask set with set_mask" },
+  { path: "mask.x / mask.y / mask.width / mask.height / mask.feather / mask.opacity", range: "fractions", meaning: "Animate a mask set with set_mask; a clip's second mask is mask.2.x" },
+  { path: "lumaKey.threshold / lumaKey.softness / chromaKey.similarity / chromaKey.smoothness / chromaKey.spill", range: "0..1", meaning: "A key set with remove_background" },
   { path: "effects.<index|id|type>.<param>", range: "per effect", meaning: "An effect's parameter: its place in the stack from 0 (effects.0.amount), its id, or its type (effects.glow.threshold); list_catalog section effects has each one's parameters and range" },
 ];
 

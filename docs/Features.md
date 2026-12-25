@@ -443,8 +443,10 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   track mute/solo settings are independent
   ([[ADR-127 Timeline conveniences share search and edit paths, monitor mute belongs to preview]]).
 
-- WebGL2 compositor: transforms, crop, 13 blend modes (CapCut's 11 plus
-  Add, Difference, Exclusion), chroma key, masks, color adjustments,
+- WebGL2 compositor: transforms, crop, 17 blend modes (CapCut's 11 plus
+  Add, Difference, Exclusion, and Premiere's Hue, Saturation, Color and
+  Luminosity to the W3C formulas), chroma key, luma key, masks, color
+  adjustments,
   29 effects (**Blur** up to a 300-pixel radius at 1080p, amount 500, for
   big soft glows: past the old maximum of 100 it runs on a downsampled
   pyramid, and up to 100 it draws exactly as before,
@@ -478,6 +480,15 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   it. Each drag is one undo step and keys animated numbers. `set_mask`
   with `at` keys the values it is given there, from what the mask held at
   the clip's start ([[ADR-120 Callouts and overlays pinned to footage, and frame_region moves]]).
+- **Several masks on one clip** (Premiere's and Resolve's): the Mask tab
+  lists them, + adds one, and the sliders and the viewer's handles are
+  about the one picked. Each has its own shape, feather, invert, opacity
+  and keyframes, and **Combine** joins it to the ones before it: Add,
+  Subtract or Intersect. A first mask set to Subtract cuts a hole in the
+  whole picture. The same on adjustment layers, compound clips, titles and
+  shapes. `set_mask` takes `mask` (2 for the second; one past the last adds
+  it), `mode` and `opacity`, and its numbers key as `mask.2.x`
+  ([[ADR-167 A luma key of its own, and the first of several masks stays where it was]]).
 - **Pen masks:** in Video > Mask choose Pen, click anchors on the viewer,
   drag while adding an anchor to pull out paired bezier handles, and click
   the first anchor to close. Drag anchors or handles to refine a path;
@@ -1282,6 +1293,11 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   it. A box placed on the viewer is followed from the playhead on this
   computer and the layer gets position keyframes, a handful, editable
   like any others ([[ADR-054 Tracking writes position keyframes]]).
+  **Track mask** (Premiere's; in the Mask tab, `pin_to_footage` with
+  `follow: {mask}`) moves a mask instead, on what it covers: a blur on an
+  adjustment layer stays on a face, a cutout stays on its subject. The mask
+  is the box, so there is none to place. Position only: the mask keeps its
+  size as the subject comes closer.
 - **Sync audio by waveform** (CapCut's Sync video and audio, Resolve's
   Auto Sync Audio > Based on Waveform; `sync_audio`): select a separately
   recorded sound (a lav, a recorder) and its video, right-click, and
@@ -1308,7 +1324,15 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   Selfie on WASM, both Apache-2.0, downloaded on first use
   ([[ADR-032 Remove BG runs ormbg on WebGPU, MediaPipe on WASM]],
   [[ADR-033 Mattes are made once and stored as grayscale video]]).
-  Chroma key sits under it on the same sub-tab.
+  Chroma key sits under it on the same sub-tab, and its numbers take
+  keyframes.
+- **Luma key** (Premiere's and Resolve's; under Chroma key,
+  `remove_background` with `luma`): removes the dark part of a picture, for
+  smoke, sparks, ink and light leaks filmed on black, or the bright part,
+  for a drawing on white paper. Threshold and softness take keyframes. A new
+  key is fully soft and divides the black (or white) out of what is half
+  gone, so a glow leaves no gray ring; lower Softness for something solid
+  ([[ADR-167 A luma key of its own, and the first of several masks stays where it was]]).
 - **AI assistant** (called Copilot until 2026-10-17, renamed because Microsoft and GitHub use the name): ask for an edit in words; a model on this computer (Ollama
   or LM Studio) applies it with the editing commands, undoable as a whole.
   It docks as a resizable full-height column the editor makes room for,
@@ -1810,7 +1834,7 @@ Three doors, one engine ([[Automation]]):
 - Layout commands: `align_clips` (with a `margin`, so titles of any width
   share one left edge inside the safe area), `distribute_clips`, `set_crop`
   (edges as source fractions, or the largest centered crop of a ratio) and
-  `set_mask` (any shape and number, or none).
+  `set_mask` (any shape and number, several on one clip, or none).
 
 - Preview prepares long-GOP video before cuts and transition handles, with
   adaptive lead time and a bounded admission estimate (ADR-074). Clips

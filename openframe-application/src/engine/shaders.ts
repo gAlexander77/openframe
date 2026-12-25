@@ -291,6 +291,9 @@ uniform float u_opacity;
 uniform bool u_key;
 uniform vec3 u_keyColor;
 uniform float u_keySimilarity, u_keySmoothness, u_keySpill;
+// luma key (ADR-167)
+uniform int u_luma;        // 0 off, 1 takes the dark part out, 2 the bright
+uniform vec2 u_lumaRange;  // threshold, softness
 ${MASK_UNIFORMS}
 uniform float u_cropFeather;
 uniform vec2 u_cropSize;
@@ -466,6 +469,17 @@ void main() {
     a *= k;
     float spill = (1.0 - smoothstep(0.0, u_keySimilarity * 0.4 + 0.25, d)) * u_keySpill;
     c = mix(c, vec3(luma(c)), spill);
+  }
+  if (u_luma != 0) {
+    // How far the pixel is from the black (or white) it was filmed on.
+    vec3 m = u_luma == 1 ? c : 1.0 - c;
+    float k = smoothstep(u_lumaRange.x, u_lumaRange.x + u_lumaRange.y + 0.001, luma(m));
+    a *= k;
+    // A half-clear pixel holds that black mixed in: divided out, a soft key
+    // leaves smoke no dark rim and ink no pale one. No further than full
+    // color, so the hue holds.
+    m /= max(k, max(max(m.r, max(m.g, m.b)), 1e-4));
+    c = u_luma == 1 ? m : 1.0 - m;
   }
   // The matte went through a lossy codec and back (16..235 luma): the
   // outer 2% are codec noise, so flat areas land on exactly 0 and 1.
@@ -736,7 +750,7 @@ void main() {
 }`;
 
 /** Blend a premultiplied layer over the premultiplied accumulator using the
- * W3C compositing formulas for separable blend modes. */
+ * W3C compositing formulas; 13 to 16 are its non-separable modes. */
 export const BLEND_FS = `#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -744,6 +758,21 @@ uniform sampler2D u_dst;
 uniform sampler2D u_src;
 uniform int u_mode;
 out vec4 outColor;
+
+float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+float low(vec3 c) { return min(c.r, min(c.g, c.b)); }
+float high(vec3 c) { return max(c.r, max(c.g, c.b)); }
+vec3 setLum(vec3 c, float l) {
+  c += l - lum(c);
+  float n = low(c), x = high(c);
+  if (n < 0.0) c = l + (c - l) * l / (l - n);
+  if (x > 1.0) c = l + (c - l) * (1.0 - l) / (x - l);
+  return c;
+}
+vec3 setSat(vec3 c, float s) {
+  float n = low(c), x = high(c);
+  return x > n ? (c - n) * s / (x - n) : vec3(0.0);
+}
 
 vec3 blendFn(vec3 b, vec3 s) {
   if (u_mode == 1) return b * s;                                   // multiply
@@ -761,6 +790,10 @@ vec3 blendFn(vec3 b, vec3 s) {
   if (u_mode == 10) return abs(b - s);                             // difference
   if (u_mode == 11) return b + s - 2.0 * b * s;                    // exclusion
   if (u_mode == 12) return min(b + s, 1.0);                        // add
+  if (u_mode == 13) return setLum(setSat(s, high(b) - low(b)), lum(b)); // hue
+  if (u_mode == 14) return setLum(setSat(b, high(s) - low(s)), lum(b)); // saturation
+  if (u_mode == 15) return setLum(s, lum(b));                      // color
+  if (u_mode == 16) return setLum(b, lum(s));                      // luminosity
   return s;                                                        // normal
 }
 
@@ -799,6 +832,18 @@ ${MASK_UNIFORMS}
 ${MASK_FNS}
 out vec4 outColor;
 void main() { outColor = mix(texture(u_a, v_uv), texture(u_b, v_uv), u_t * maskAlpha(vec2(v_uv.x, 1.0 - v_uv.y))); }`;
+
+/** One of several masks (ADR-167), drawn over those before it into a
+ * picture of what shows; the blend function joins it. Rows run as the
+ * layer's own do (0 its top), as a pen mask's picture's. */
+export const MASK_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform float u_opacity;
+${MASK_UNIFORMS}
+${MASK_FNS}
+out vec4 outColor;
+void main() { outColor = vec4(maskAlpha(v_uv) * u_opacity); }`;
 
 /** Final pass to the canvas: composite over the project background. */
 export const PRESENT_FS = `#version 300 es
@@ -1367,4 +1412,5 @@ export const TRANSITION_IDS: Record<string, number> = {
 export const BLEND_IDS: Record<string, number> = {
   normal: 0, multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, colorDodge: 6,
   colorBurn: 7, hardLight: 8, softLight: 9, difference: 10, exclusion: 11, add: 12,
+  hue: 13, saturation: 14, color: 15, luminosity: 16,
 };

@@ -40,9 +40,13 @@ const FIXED: Record<string, Omit<ParamInfo, "show" | "store"> & { scale?: number
   "mask.height": { label: "Mask height", unit: "%", digits: 0, scale: 100 },
   "mask.rotation": { label: "Mask rotate", unit: "°", digits: 0 },
   "mask.feather": { label: "Mask feather", unit: "%", digits: 0, scale: 100 },
+  "mask.radius": { label: "Mask corners", unit: "%", digits: 0, scale: 100 },
+  "mask.opacity": { label: "Mask opacity", unit: "%", digits: 0, scale: 100 },
   "chromaKey.similarity": { label: "Key strength", unit: "", digits: 0, scale: 100 },
   "chromaKey.smoothness": { label: "Key feather", unit: "", digits: 0, scale: 100 },
   "chromaKey.spill": { label: "Spill removal", unit: "", digits: 0, scale: 100 },
+  "lumaKey.threshold": { label: "Luma threshold", unit: "", digits: 0, scale: 100 },
+  "lumaKey.softness": { label: "Luma softness", unit: "", digits: 0, scale: 100 },
   // Sound design (lib/soundFx.ts).
   "lowpass.cutoff": { label: "Low-pass", unit: "Hz", digits: 0 },
   "highpass.cutoff": { label: "High-pass", unit: "Hz", digits: 0 },
@@ -86,6 +90,13 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function paramInfo(path: string, clip: Clip, canvas: { width: number; height: number }): ParamInfo {
   if (COLOR_PATHS.has(path)) return { label: "Text color", unit: "", digits: 0, show: same, store: same, color: true };
+  // A later mask (ADR-167), stored by its id or named by its number.
+  const nth = /^(?:moreMasks\.([^.]+)|mask\.(\d+))\.(\w+)$/.exec(path);
+  if (nth) {
+    const n = nth[2] ?? (("moreMasks" in clip && clip.moreMasks) || []).findIndex((m) => m.id === nth[1]) + 2;
+    const of = paramInfo(`mask.${nth[3]}`, clip, canvas);
+    return { ...of, label: of.label.replace("Mask", `Mask ${n}`) };
+  }
   const fixed = FIXED[path];
   if (fixed) {
     const k = fixed.scale ?? 1;

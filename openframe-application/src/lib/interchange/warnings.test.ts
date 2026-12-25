@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { clipForAsset, createProject, createTextClip, createTrack } from "../project/defaults";
+import { clipForAsset, createColorClip, createProject, createTextClip, createTrack } from "../project/defaults";
 import { timelineWarnings } from "./warnings";
 it("film 5: names processing and graphics losses, including OTIO metadata", () => {
   const p = createProject(), t = createTrack("video", "Titles");
@@ -17,4 +17,12 @@ it("names clip and track processing that a colleague cannot hear in either forma
   t.clips.push({ ...c, eq: { low: -2 } });
   p.tracks.push(t);
   for (const format of ["otio", "fcpxml"] as const) expect(timelineWarnings(p, format).join(" ")).toMatch(/Dialogue cleanup.*final WAV mix/);
+});
+
+it("says a key is lost, on and off (ADR-167)", () => {
+  const p = createProject(), c = createColorClip("#fff", 0, 30);
+  const says = (x: object) => timelineWarnings({ ...p, tracks: [{ ...p.tracks[0], clips: [{ ...c, ...x }] }] }, "fcpxml").join(" ");
+  const lumaKey = { enabled: true, threshold: 0.1, softness: 0.2 };
+  expect(says({ lumaKey })).toMatch(/keys.*not reproduced/);
+  expect(says({ lumaKey: { ...lumaKey, enabled: false } })).not.toMatch(/keys.*not reproduced/);
 });

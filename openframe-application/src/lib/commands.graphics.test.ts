@@ -355,6 +355,9 @@ describe("set_param sets what a clip has, and only that (ADR-108)", () => {
     p = runCommand(p, "set_shadow", { clip_ids: [v] });
     p = runCommand(p, "set_border", { clip_ids: [v] });
     p = runCommand(p, "set_mask", { clip_ids: [v], shape: "rectangle" });
+    p = runCommand(p, "set_mask", { clip_ids: [v], mask: 2, shape: "circle" });
+    p = runCommand(p, "set_chroma_key", { clip_ids: [v] });
+    p = runCommand(p, "set_luma_key", { clip_ids: [v] });
     p = runCommand(p, "set_colorize", { clip_ids: [v] });
     p = runCommand(p, "apply_lut", { clip_id: v, lut_id: "l1" });
     p = runCommand(p, "add_effect", { clip_id: v, type: "blur" });
@@ -375,11 +378,12 @@ describe("set_param sets what a clip has, and only that (ADR-108)", () => {
     const expand = (path: string): string[] => {
       const m = /<([^>]+)>/.exec(path);
       if (!m) return [path];
-      const choices = m[1] === "index|id|type" ? ["0"] : m[1] === "param" ? ["amount"] : m[1].split("|");
+      const choices = m[1] === "index|id|type" ? ["0"] : m[1] === "param" ? ["amount"] : m[1] === "number" ? ["2"] : m[1].split("|");
       return choices.flatMap((c) => expand(path.replace(m[0], c)));
     };
     const stored = (id: string, path: string) => {
-      const c = clips(p).find((x) => x.id === id) as Clip & { effects?: { id: string }[] };
+      const c = clips(p).find((x) => x.id === id) as Clip & { effects?: { id: string }[]; moreMasks?: { id: string }[] };
+      if (path.startsWith("mask.2.")) return c.moreMasks ? path.replace("mask.2", `moreMasks.${c.moreMasks[0].id}`) : "none";
       return path.startsWith("effects.") ? (c.effects?.length ? `effects.${c.effects[0].id}.amount` : "effects") : path;
     };
     const unset: string[] = [];
@@ -414,7 +418,8 @@ describe("set_param sets what a clip has, and only that (ADR-108)", () => {
       ["adjust.colorize.amount", "set_color colorize first"],
       ["mask.width", "set_mask first"],
       ["adjust.lut.intensity", "set_color lut first"],
-      ["chromaKey.similarity", "it has no chromaKey"],
+      ["chromaKey.similarity", "remove_background color first"],
+      ["lumaKey.threshold", "remove_background luma first"],
     ]) expect(() => runCommand(p, "set_param", { clip_ids: [v], path, value: 0.5 }), path).toThrow(adds);
     expect(() => runCommand(p, "set_param", { clip_ids: [shape], path: "shape.stroke.width", value: 6 })).toThrow("set_picture shape stroke_width first");
     expect(() => runCommand(p, "set_param", { clip_ids: [shape], path: "shape.gradient.angle", value: 6 })).toThrow("set_picture shape gradient first");
@@ -465,6 +470,73 @@ describe("set_param sets what a clip has, and only that (ADR-108)", () => {
     p = runCommand(p, "set_mask", { clip_ids: [id], shape: "rectangle", width: 0.9 });
     expect(described(p, id).mask).toMatchObject({ shape: "rectangle", width: 0.9 });
     expect(clips(p)[0].keyframes!["mask.width"]).toBeUndefined();
+  });
+});
+
+describe("several masks and the luma key (ADR-167)", () => {
+  const shape = () => {
+    const p = runCommand(fresh(), "add_shape", { kind: "rectangle", start: 0, duration: 4 });
+    return { p, id: clips(p)[0].id };
+  };
+  const clip = (p: Project) => clips(p)[0] as ColorClip;
+
+  it("set_mask addresses a second mask by its number, adding it with the next one", () => {
+    const { p, id } = shape();
+    const on = (q: Project, a: Record<string, unknown>) => runCommand(q, "set_mask", { clip_ids: [id], ...a });
+    expect(() => on(p, { mask: 2, shape: "circle" })).toThrow(/has no masks: the next one to add is mask 1/);
+    let q = on(p, { shape: "rectangle", width: 0.8 });
+    expect(() => on(q, { mask: 2, feather: 0.2 })).toThrow(/no mask 2 yet: give a shape/);
+    q = on(q, { mask: 2, shape: "circle", mode: "subtract", opacity: 0.5, x: 0.1 });
+    expect(clip(q).mask).toEqual(clip(on(p, { shape: "rectangle", width: 0.8 })).mask);
+    expect(clip(q).moreMasks).toMatchObject([{ shape: "circle", mode: "subtract", opacity: 0.5, x: 0.1 }]);
+    // Without mask the call is about the first, as it always was.
+    expect(clip(on(q, { feather: 0.3 }))).toMatchObject({ mask: { feather: 0.3 }, moreMasks: [{ feather: 0.05 }] });
+    expect(described(q, id)).toMatchObject({ mask: { shape: "rectangle", width: 0.8 }, more_masks: [{ mask: 2, shape: "circle", mode: "subtract", opacity: 0.5 }] });
+    expect(described(on(q, { mask: 2, mode: "add", opacity: 1 }), id).more_masks).toEqual([{ mask: 2, shape: "circle", x: 0.1, y: 0, width: 0.6, height: 0.6, feather: 0.05 }]);
+  });
+
+  it("keys a later mask by its number, from an opacity it never had", () => {
+    const { p, id } = shape();
+    let q = runCommand(p, "set_mask", { clip_ids: [id], shape: "rectangle" });
+    q = runCommand(q, "set_mask", { clip_ids: [id], mask: 2, shape: "circle" });
+    const at = `moreMasks.${clip(q).moreMasks![0].id}`;
+    q = runCommand(q, "set_mask", { clip_ids: [id], mask: 2, opacity: 0, at: 2 });
+    q = runCommand(q, "add_keyframe", { clip_id: id, path: "mask.2.x", at: 1, value: 0.3 });
+    q = runCommand(q, "add_keyframe", { clip_id: id, path: "mask.1.x", at: 1, value: 0.4 });
+    expect(clip(q).keyframes).toMatchObject({ [`${at}.opacity`]: [{ f: 0, v: 1 }, { f: 60, v: 0 }], [`${at}.x`]: [{ f: 30, v: 0.3 }], "mask.x": [{ f: 30, v: 0.4 }] });
+    expect(described(q, id).keyframes).toMatchObject({ "mask.2.x": [[1, 0.3]], "mask.x": [[1, 0.4]] });
+    expect(() => runCommand(q, "set_mask", { clip_ids: [id], mask: 2, x: 0.1 })).toThrow(/mask\.2\.x is keyframed/);
+    expect(clip(runCommand(q, "set_param", { clip_ids: [id], path: "mask.2.width", value: 0.25 })).moreMasks![0].width).toBe(0.25);
+    expect(() => runCommand(q, "set_param", { clip_ids: [id], path: "mask.3.x", value: 0 })).toThrow(/no mask 3: it has 2/);
+    expect(() => runCommand(q, "set_param", { clip_ids: [id], path: "mask.2.feather", value: 3 })).toThrow(/out of range: the closest it takes is 1/);
+    // Removing the first makes the second the first, with its keys.
+    const one = clip(runCommand(q, "set_mask", { clip_ids: [id], mask: 1, shape: "none" }));
+    expect(one.mask).toMatchObject({ shape: "circle" });
+    expect(one).not.toHaveProperty("moreMasks");
+    expect(one.mask).not.toHaveProperty("id");
+    expect(Object.keys(one.keyframes!).sort()).toEqual(["mask.opacity", "mask.x"]);
+    expect(one.keyframes!["mask.x"]).toMatchObject([{ v: 0.3 }]);
+    // none alone removes them all, as it did with one.
+    const none = clip(runCommand(q, "set_mask", { clip_ids: [id], shape: "none" }));
+    expect([none.mask, none.moreMasks, none.keyframes]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("set_luma_key keys the dark or the bright part and keeps its settings when off", () => {
+    let p: Project = { ...fresh(), assets: [{ id: "i", kind: "image", name: "ink.png", src: "ink.png", duration: 0, width: 800, height: 600, hasVideo: true, hasAudio: false }] };
+    p = runCommand(p, "add_media_clip", { asset_id: "i", start: 0, duration: 4 });
+    const id = clips(p)[0].id;
+    const key = (q: Project) => (clips(q)[0] as Clip & { lumaKey?: object }).lumaKey;
+    p = runCommand(p, "set_luma_key", { clip_ids: [id], invert: true, softness: 0.4 });
+    expect(key(p)).toEqual({ enabled: true, threshold: 0.05, softness: 0.4, invert: true });
+    expect(described(p, id).luma_key).toEqual({ threshold: 0.05, softness: 0.4, invert: true });
+    p = runCommand(p, "set_luma_key", { clip_ids: [id], enabled: false });
+    expect(key(p)).toEqual({ enabled: false, threshold: 0.05, softness: 0.4, invert: true });
+    expect(described(p, id).luma_key).toBeUndefined();
+    expect(key(runCommand(p, "set_luma_key", { clip_ids: [id], invert: false }))).toEqual({ enabled: true, threshold: 0.05, softness: 0.4 });
+    p = runCommand(p, "add_keyframe", { clip_id: id, path: "lumaKey.threshold", at: 1, value: 0.5 });
+    expect(() => runCommand(p, "set_luma_key", { clip_ids: [id], threshold: 0.2 })).toThrow(/keyframed.*set_keyframes/);
+    const s = shape();
+    expect(() => runCommand(s.p, "set_luma_key", { clip_ids: [s.id] })).toThrow("Only video and image");
   });
 });
 

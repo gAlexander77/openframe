@@ -291,7 +291,8 @@ cuts and beats in it, tiles up to 640 wide), `preview_media` (an imported video'
 moments), `set_picture` (`blend`, `canvas_fill` and the rest), `set_fades` (sound fades
 in seconds) and `duplicate_clips` (what the inspector could do and agents
 could not), `text_behind_subject` (titles behind a video's subject) and
-`remove_background` ([[AI tools]]; `color` keys a green screen instead, and
+`remove_background` ([[AI tools]]; `color` keys a green screen instead,
+`luma` the black behind smoke or the white behind a drawing, and
 `enabled` turns an existing cutout off and on). Every agent edit is undoable and
 visible as it happens. ([[ADR-008 MCP is a handler over the command registry]],
 [[ADR-009 Agents reach the app over local MCP, opt-in]])
@@ -823,6 +824,7 @@ Graphics and compositing, for ads and title sequences
 - its `shadow` `{color, blur, x, y, opacity, off, at}`: a drop shadow cast by the finished picture (after mask, effects and track matte), so a rounded compound window casts one rounded shadow; blur 0..600 and offsets in pixels at 1080p; keyframe `shadow.blur`, `shadow.x`, `shadow.y`, `shadow.opacity` ([[ADR-070 Drop shadows are cast by the finished picture]]).
 - its `tilt` `{x, y, perspective, at}`: perspective tilt, degrees (x tips the top away, y turns the right side away, as CSS rotateX and rotateY), seen from `perspective` pixels at 1080p (default 2000); keyframe `transform.rotateX`, `transform.rotateY`, `transform.perspective`. A three-quarter window: `{y: -18, x: 6}`.
 - `set_mask` `{clip_ids, matte: {matte_clip_id: <clip id> | "above" | "none", mode: alpha | alphaInverted | luma | lumaInverted}}`: the clip shows only where the matte clip's picture is (video inside text, wipe reveals); the matte is not drawn.
+- `set_mask` `{clip_ids, mask: 2, shape, mode: add | subtract | intersect, opacity, ...}`: a second mask, joined to the first; without `mask` the call is about the first, one past the last adds one, and `shape: "none"` with `mask` removes that one (without, all of them). `pin_to_footage` with `follow: {mask: 2}` keeps one on what it covers. Keyframe paths are `mask.2.x` and so on; `describe_project` lists them under `more_masks` ([[ADR-167 A luma key of its own, and the first of several masks stays where it was]]).
 - `set_picture`'s `motion_blur` `{on, shutter_angle}`: moving clips (and slides, pushes, zooms, spins) blur over the shutter, 180 degrees by default.
 - its `edge` `none | mirror | repeat`: copies of the picture fill the canvas around it when it moves, shrinks or shakes.
 - its `wiggle` `{target: position | x | y | rotation | scale, frequency, amplitude, strength, seed, at}`: seeded shake or drift (pixels, degrees, percent); `strength` with `at` keys a ramp; amplitude 0 removes it.

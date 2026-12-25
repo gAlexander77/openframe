@@ -4,12 +4,16 @@
 // each frame (its keyframes, stabilization and anchor included) and writes
 // the pinned layer's position as keyframes, so it moves with the subject
 // and stays editable. Position only: the layer keeps its scale and angle.
+// A mask can follow instead (ADR-167): the same path, written on the mask's
+// own x and y, in fractions of the picture it sits on.
 
 import { gaussian } from "./analysis/stabilize";
 import { thin } from "./analysis/track";
+import { pictureAspect, type Region } from "./align";
 import { paramAt } from "./keyframes";
+import { maskReach } from "./mask";
 import { updateClip } from "./project/ops";
-import type { Clip, Id, Keyframe, Project, VideoClip, VisualClip } from "./project/types";
+import type { AdjustmentClip, Clip, Id, Keyframe, Mask, Project, VideoClip, VisualClip } from "./project/types";
 import { layerAt, type Layer } from "./render/plan";
 import { fittedSize } from "./render/size";
 
@@ -41,6 +45,51 @@ export function inSource(p: Project, c: VisualClip, layer: Placed, x: number, y:
   const rad = (layer.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
   const lx = cos * dx + sin * dy, ly = -sin * dx + cos * dy;
   return { u: 0.5 + lx / (w * layer.scale * (layer.flipX ? -1 : 1)), v: 0.5 + ly / (h * (layer.scaleY ?? layer.scale) * (layer.flipY ? -1 : 1)) };
+}
+
+/** The picture the masks of `c` sit on at frame f (lib/mask.ts: fractions
+ * of it, from its center), to canvas pixels and back: the visible picture,
+ * or for an adjustment the canvas. Null where the clip shows nothing. */
+function maskSpace(p: Project, c: VisualClip | AdjustmentClip, f: number) {
+  if (c.type === "adjustment")
+    return {
+      toCanvas: (x: number, y: number) => ({ x: p.width * (0.5 + x), y: p.height * (0.5 + y) }),
+      toMask: (q: { x: number; y: number }) => ({ x: q.x / p.width - 0.5, y: q.y / p.height - 0.5 }),
+    };
+  const l = layerAt(p, c, f);
+  if (!l) return null;
+  const { left, right, top, bottom } = l.crop, kw = 1 - left - right, kh = 1 - top - bottom;
+  return {
+    toCanvas: (x: number, y: number) => onCanvas(p, c, l, left + (0.5 + x) * kw, top + (0.5 + y) * kh),
+    toMask: (q: { x: number; y: number }) => {
+      const { u, v } = inSource(p, c, l, q.x, q.y);
+      return { x: (u - left) / kw - 0.5, y: (v - top) / kh - 0.5 };
+    },
+  };
+}
+
+/** How much of a mask's box is taken as the subject: its corners are
+ * mostly what is behind a round one, and the tracker keeps the box inside
+ * the picture, so a smaller one can follow closer to its edges. */
+const CORE = 0.7;
+
+/** The part of `video` (source fractions) that mask `m` of `c` covers at
+ * frame f, for the tracker to follow; null when the video is not under it.
+ * A line or a band has no ends: a sixth of the picture's height stands in. */
+export function maskRegion(p: Project, c: VisualClip | AdjustmentClip, m: Mask, video: VideoClip, f: number): Region | null {
+  const space = maskSpace(p, c, f), l = layerAt(p, video, f);
+  if (!space || !l) return null;
+  const aspect = pictureAspect(p, c, f), side = 1 / 12;
+  const r = maskReach(m, aspect) ?? { left: m.x - side / aspect, right: m.x + side / aspect, top: m.y - side, bottom: m.y + side };
+  const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, hw = ((r.right - r.left) / 2) * CORE, hh = ((r.bottom - r.top) / 2) * CORE;
+  const at = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
+    const q = space.toCanvas(cx + i * hw, cy + j * hh);
+    return inSource(p, video, l, q.x, q.y);
+  });
+  const edge = (v: number) => Math.min(1, Math.max(0, v));
+  const x = edge(Math.min(...at.map((q) => q.u))), y = edge(Math.min(...at.map((q) => q.v)));
+  const w = edge(Math.max(...at.map((q) => q.u))) - x, h = edge(Math.max(...at.map((q) => q.v))) - y;
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
 }
 
 /** The path's point at source second t: linear between samples, held
@@ -77,26 +126,28 @@ export function smooth(v: number[]): number[] {
  * Position keyframes (clip-relative frames) that move `target` with the
  * path from timeline frame `from` to the end of the shorter clip: its
  * position there plus how far the subject has moved on the canvas since.
- * Smoothed, then thinned to within a canvas pixel.
+ * Smoothed, then thinned to within a canvas pixel. With `mask` (its path,
+ * lib/mask.ts maskPath) the mask moves instead, on the picture it sits on.
  */
-export function pinKeys(p: Project, video: VideoClip, path: Path, target: VisualClip, from: number): { x: Keyframe[]; y: Keyframe[] } {
+export function pinKeys(p: Project, video: VideoClip, path: Path, target: VisualClip | AdjustmentClip, from: number, mask?: string): { x: Keyframe[]; y: Keyframe[] } {
   const end = Math.min(video.start + video.duration, target.start + target.duration);
   const at = (f: number) => {
     const l = layerAt(p, video, f);
     if (!l || l.source.kind !== "video") return null;
-    const q = pointAt(path, l.source.time);
-    return onCanvas(p, video, l, q.x, q.y);
+    const s = pointAt(path, l.source.time), q = onCanvas(p, video, l, s.x, s.y);
+    return mask ? (maskSpace(p, target, f)?.toMask(q) ?? null) : { x: q.x / p.width, y: q.y / p.height };
   };
   const ref = at(from);
   if (!ref) return { x: [], y: [] };
-  const x0 = paramAt(target, "transform.x", from - target.start), y0 = paramAt(target, "transform.y", from - target.start);
+  const moved = mask ?? "transform";
+  const x0 = paramAt(target, `${moved}.x`, from - target.start), y0 = paramAt(target, `${moved}.y`, from - target.start);
   const fs: number[] = [], xs: number[] = [], ys: number[] = [];
   for (let f = from; f < end; f++) {
     const q = at(f);
     if (!q) continue;
     fs.push(f - target.start);
-    xs.push(x0 + (q.x - ref.x) / p.width);
-    ys.push(y0 + (q.y - ref.y) / p.height);
+    xs.push(x0 + q.x - ref.x);
+    ys.push(y0 + q.y - ref.y);
   }
   const sx = smooth(xs), sy = smooth(ys);
   const keep = [...new Set([...thin(sx, 1 / p.width), ...thin(sy, 1 / p.height)])].sort((a, b) => a - b);
@@ -132,15 +183,15 @@ export function centerKeys(p: Project, video: VideoClip, path: Path, from: numbe
   return { x: keep.map((i) => ({ f: fs[i], v: tidy(sx[i]) })), y: keep.map((i) => ({ f: fs[i], v: tidy(sy[i]) })) };
 }
 
-/** Write pinned keys on the target: they replace its position keys from
- * their first frame on; earlier ones stay. */
-export function pin(p: Project, targetId: Id, keys: { x: Keyframe[]; y: Keyframe[] }): Project {
+/** Write pinned keys on the target (`moved`: its transform, or a mask's
+ * path): they replace its position keys from their first frame on; earlier
+ * ones stay. */
+export function pin(p: Project, targetId: Id, keys: { x: Keyframe[]; y: Keyframe[] }, moved = "transform"): Project {
   if (!keys.x.length) return p;
   const from = keys.x[0].f;
   return updateClip(p, targetId, (c) => {
     const k = { ...c.keyframes };
-    k["transform.x"] = [...(k["transform.x"] ?? []).filter((x) => x.f < from), ...keys.x];
-    k["transform.y"] = [...(k["transform.y"] ?? []).filter((x) => x.f < from), ...keys.y];
+    for (const axis of ["x", "y"] as const) k[`${moved}.${axis}`] = [...(k[`${moved}.${axis}`] ?? []).filter((x) => x.f < from), ...keys[axis]];
     return { ...c, keyframes: k } as Clip;
   });
 }

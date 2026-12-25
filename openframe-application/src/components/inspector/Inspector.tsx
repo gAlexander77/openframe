@@ -18,16 +18,17 @@ import { brandOf, type ColorRole } from "../../lib/brandKit";
 import { runCommand } from "../../lib/commands";
 import type { EffectAction } from "../../lib/effectStack";
 import { compoundView } from "../../lib/project/compound";
-import { DEFAULT_ADJUST, DEFAULT_TRANSFORM } from "../../lib/project/defaults";
+import { DEFAULT_ADJUST, DEFAULT_TRANSFORM, uid } from "../../lib/project/defaults";
 import * as ops from "../../lib/project/ops";
 import { retimeWithSound } from "../../lib/project/splitEdit";
-import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, Counter, HighlightStyle, Id, ImageClip, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
+import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, Counter, ExtraMask, HighlightStyle, Id, ImageClip, LumaKey, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
 import { frameClips, framingOf, pictureAspect } from "../../lib/align";
 import { COUNTER_TOKEN } from "../../lib/counter";
 import { DraftNumber } from "../DraftNumber";
 import { footageUnder, underPoint } from "../../lib/anchors";
 import { layerAt } from "../../lib/render/plan";
-import { MASK_LABELS, MASK_SHAPES, newMask, type MaskShape } from "../../lib/mask";
+import { LUMA_DEFAULT } from "../../lib/lumaKey";
+import { MASK_LABELS, MASK_SHAPES, maskIndex, maskPath, masksOf, newMask, withMask, withoutMask, type MaskShape } from "../../lib/mask";
 import { canCrop, NO_CROP } from "../../lib/crop";
 import { applyCrop, beginCrop, resetCrop } from "../../state/cropEdit";
 import { canvasSize, ratioOf, RATIOS } from "../../lib/canvas";
@@ -316,6 +317,7 @@ function VideoTab({ clip }: { clip: Clip }) {
         <>
           <AutoRemovalSection clip={clip} />
           <ChromaSection clip={clip} />
+          <LumaSection clip={clip} />
         </>
       )}
       {sub === "mask" && <MaskSection clip={clip} />}
@@ -507,19 +509,71 @@ function AdjustmentMaskTab({ clip }: { clip: Clip }) {
   return <MaskSection clip={clip} />;
 }
 
+/** Premiere's Track mask (ADR-167): the mask follows what it covers, from
+ * the playhead on. */
+function MaskTracking({ clip, nth }: { clip: Clip; nth: number }) {
+  const why = useEditor((s) => cannotTrack(s.project, clip.id, s.playhead, "mask", nth));
+  const job = useTracking();
+  const mine = job?.target === clip.id;
+  return (
+    <>
+      <p className="insp-hint" role={mine ? "status" : undefined}>
+        {mine ? `Following… ${Math.round(job.progress * 100)}%` : (why ?? "Track mask keeps it on what it covers now, a face or a sign, from the playhead on.")}
+      </p>
+      <div className="insp-actions">
+        {mine ? (
+          <button className="btn ghost" onClick={cancelTracking}>Cancel</button>
+        ) : (
+          <button className="btn" disabled={!!why || !!job} onClick={() => void trackMotion(clip.id, { mask: nth + 1 }).catch(() => undefined)}>
+            <Crosshair size={14} /> Track mask
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The clip's masks as a list (ADR-167); everything under it, and the
+ * viewer's handles, are about the one picked there. */
 function MaskSection({ clip }: { clip: Clip }) {
+  const maskId = useEditor((s) => s.maskId);
   if (clip.type === "audio") return null;
-  const m = clip.mask;
-  const setShape = (shape: MaskShape | "none") =>
-    patchClip(clip.id, "Mask", (c) => {
-      const next = { ...c } as Clip & { mask?: Mask };
-      if (shape === "none") delete next.mask;
-      else next.mask = m && shape !== "path" ? { ...m, shape } : newMask(shape, pictureAspect(store.get().project, c as VisualClip, store.get().playhead));
-      return next;
-    });
+  const masks = masksOf(clip), nth = maskIndex(clip, maskId), at = maskPath(clip, nth);
+  const m: Mask | undefined = masks[nth];
+  const fresh = (c: Clip, shape: MaskShape) => newMask(shape, pictureAspect(store.get().project, c as VisualClip, store.get().playhead));
+  const patch = (label: string, change: Partial<Mask>) => patchClip(clip.id, label, (c) => withMask(c, nth, { ...masksOf(c)[nth], ...change }));
+  const add = () => {
+    const id = uid("mk");
+    patchClip(clip.id, "Add mask", (c) => withMask(c, masks.length, fresh(c, "circle"), id));
+    store.set({ maskId: id });
+  };
+  const remove = () => {
+    patchClip(clip.id, "Remove mask", (c) => withoutMask(c, nth));
+    store.set({ maskId: null });
+  };
+  const setShape = (shape: MaskShape | "none") => {
+    if (shape === "none") return m && remove();
+    // A drawn path starts over, joined as the shape before it was.
+    patchClip(clip.id, "Mask", (c) => withMask(c, nth, !m ? fresh(c, shape) : shape !== "path" ? { ...m, shape } : { ...fresh(c, shape), ...(m.mode ? { mode: m.mode } : {}), ...(m.opacity !== undefined ? { opacity: m.opacity } : {}) }));
+  };
   const sized = m && m.shape !== "linear" && m.shape !== "mirror";
   return (
     <Section title="Mask">
+      {m && (
+        <div className="mask-list" role="group" aria-label="Masks">
+          {masks.map((x, i) => (
+            <button key={maskPath(clip, i)} className={`mask-pick${i === nth ? " on" : ""}`} aria-pressed={i === nth} onClick={() => store.set({ maskId: (x as Partial<ExtraMask>).id ?? null })}>
+              {i + 1} {MASK_LABELS[x.shape]}
+            </button>
+          ))}
+          <button className="icon-btn small" aria-label="Add mask" data-tip="Add mask" onClick={add}>
+            <Plus size={14} />
+          </button>
+          <button className="icon-btn small" aria-label="Remove mask" data-tip="Remove mask" onClick={remove}>
+            <Trash2 size={13} />
+          </button>
+        </div>
+      )}
       <div className="mask-shapes">
         {(["none", ...MASK_SHAPES] as const).map((v) => (
           <button key={v} className={`mask-shape ms-${v}${(m?.shape ?? "none") === v ? " on" : ""}`} aria-pressed={(m?.shape ?? "none") === v} onClick={() => setShape(v)}>
@@ -530,17 +584,28 @@ function MaskSection({ clip }: { clip: Clip }) {
       </div>
       {m && (
         <>
-          <SliderRow clip={clip} path="mask.x" label="Position X" min={-100} max={100} unit="%" reset={0} {...pct} />
-          <SliderRow clip={clip} path="mask.y" label="Position Y" min={-100} max={100} unit="%" reset={0} {...pct} />
-          {sized && <SliderRow clip={clip} path="mask.width" label="Width" min={1} max={200} unit="%" reset={0.6} {...pct} />}
-          {m.shape !== "linear" && <SliderRow clip={clip} path="mask.height" label="Height" min={1} max={200} unit="%" reset={0.6} {...pct} />}
-          <SliderRow clip={clip} path="mask.rotation" label="Rotate" min={-180} max={180} unit="°" reset={0} />
-          <SliderRow clip={clip} path="mask.feather" label="Feather" min={0} max={100} unit="%" reset={0.05} {...pct} />
-          {m.shape === "rectangle" && <SliderRow clip={clip} path="mask.radius" label="Round corners" min={0} max={100} unit="%" reset={0} {...pct} />}
+          {(masks.length > 1 || m.mode === "subtract") && (
+            <Row label="Combine">
+              <Segmented
+                value={m.mode ?? "add"}
+                onChange={(mode) => patch("Combine masks", { mode: mode === "add" ? undefined : mode })}
+                options={[{ value: "add", label: "Add" }, { value: "subtract", label: "Subtract" }, ...(nth ? [{ value: "intersect" as const, label: "Intersect" }] : [])]}
+              />
+            </Row>
+          )}
+          <SliderRow clip={clip} path={`${at}.x`} label="Position X" min={-100} max={100} unit="%" reset={0} {...pct} />
+          <SliderRow clip={clip} path={`${at}.y`} label="Position Y" min={-100} max={100} unit="%" reset={0} {...pct} />
+          {sized && <SliderRow clip={clip} path={`${at}.width`} label="Width" min={1} max={200} unit="%" reset={0.6} {...pct} />}
+          {m.shape !== "linear" && <SliderRow clip={clip} path={`${at}.height`} label="Height" min={1} max={200} unit="%" reset={0.6} {...pct} />}
+          <SliderRow clip={clip} path={`${at}.rotation`} label="Rotate" min={-180} max={180} unit="°" reset={0} />
+          <SliderRow clip={clip} path={`${at}.feather`} label="Feather" min={0} max={100} unit="%" reset={0.05} {...pct} />
+          {m.shape === "rectangle" && <SliderRow clip={clip} path={`${at}.radius`} label="Round corners" min={0} max={100} unit="%" reset={0} {...pct} />}
+          <SliderRow clip={clip} path={`${at}.opacity`} label="Opacity" min={0} max={100} unit="%" reset={1} {...pct} />
           <Row label="Invert">
-            <Toggle label="Invert mask" on={m.invert} onChange={(v) => patchClip(clip.id, "Invert mask", (c) => ({ ...c, mask: { ...m, invert: v } }) as Clip)} />
+            <Toggle label="Invert mask" on={m.invert} onChange={(v) => patch("Invert mask", { invert: v })} />
           </Row>
           <p className="insp-hint">On the viewer, drag inside the mask to move it, its edges to size it, the knob to turn it and the arrow to feather it.</p>
+          <MaskTracking clip={clip} nth={nth} />
         </>
       )}
     </Section>
@@ -566,6 +631,29 @@ function ChromaSection({ clip }: { clip: Clip }) {
         </>
       ) : (
         <p className="insp-hint">Turn on to remove a green or blue background. Pick the screen's color with the swatch.</p>
+      )}
+    </Section>
+  );
+}
+
+/** What was filmed on black, or drawn on white (ADR-167). */
+function LumaSection({ clip }: { clip: Clip }) {
+  if (!("transform" in clip)) return null;
+  const k = clip.lumaKey;
+  const set = (patch: Partial<LumaKey>, label: string) => patchClip(clip.id, label, (c) => ({ ...c, lumaKey: { ...LUMA_DEFAULT, ...k, ...patch } }) as Clip);
+  return (
+    <Section title="Luma key" on={!!k?.enabled} extra={<Toggle label="Luma key" on={!!k?.enabled} onChange={(v) => set({ enabled: v }, v ? "Luma key on" : "Luma key off")} />}>
+      {k?.enabled ? (
+        <>
+          <Row label="Remove">
+            <Segmented value={k.invert ? "bright" : "dark"} onChange={(v) => set({ invert: v === "bright" || undefined }, "Luma key")} options={[{ value: "dark", label: "Dark" }, { value: "bright", label: "Bright" }]} />
+          </Row>
+          <SliderRow clip={clip} path="lumaKey.threshold" label="Threshold" min={0} max={100} reset={LUMA_DEFAULT.threshold} {...pct} />
+          <SliderRow clip={clip} path="lumaKey.softness" label="Softness" min={0} max={100} reset={LUMA_DEFAULT.softness} {...pct} />
+          <p className="insp-hint">Keep Softness high for smoke and glows; lower it to make something solid whole.</p>
+        </>
+      ) : (
+        <p className="insp-hint">Turn on to remove the black behind smoke, sparks or ink, or the white behind a drawing.</p>
       )}
     </Section>
   );

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { runCommand } from "./commands";
 import { createProject } from "./project/defaults";
-import type { Project, VideoClip } from "./project/types";
+import type { ColorClip, Project, VideoClip } from "./project/types";
 import { reshape } from "./versions";
 
 const clips = (p: Project) => p.tracks.flatMap((t) => t.clips);
@@ -30,4 +30,20 @@ it("scales a glow's, a denoise's, a sketch's and an RGB split's pixels with the 
   expect([glow.amount, glow.threshold, denoise.amount, sketch.amount, sketch.mix, split.angle]).toEqual([50, 85, 50, 50, 100, 0]);
   // A square version draws the picture at its pixels: nothing changes.
   expect(params(reshape(p, "1:1", "fill"))).toEqual(params(p));
+});
+
+it("scales every mask of a solid with the frame, their keys too (ADR-167)", () => {
+  let p = runCommand(createProject(), "add_color_clip", { color: "#ffffff", start: 0, duration: 2 });
+  const id = clips(p)[0].id;
+  p = runCommand(p, "set_mask", { clip_ids: [id], shape: "circle", width: 0.3, aspect: 1 });
+  p = runCommand(p, "set_mask", { clip_ids: [id], mask: 2, shape: "rectangle", width: 0.2, aspect: 1, mode: "subtract" });
+  p = runCommand(p, "add_keyframe", { clip_id: id, path: "mask.2.width", at: 0, value: 0.2 });
+  p = runCommand(p, "add_keyframe", { clip_id: id, path: "mask.2.width", at: 1, value: 0.4 });
+  const c = clips(reshape(p, "9:16", "fill")).find((x) => x.id === id) as ColorClip;
+  // Round and square in pixels on the new frame too.
+  for (const m of [c.mask!, c.moreMasks![0]]) expect((m.width * 1080) / (m.height * 1920)).toBeCloseTo(1, 3);
+  expect(c.mask!.width / c.moreMasks![0].width).toBeCloseTo(1.5, 3);
+  const [a, b] = c.keyframes![`moreMasks.${c.moreMasks![0].id}.width`];
+  expect(a.v).toBeCloseTo(c.moreMasks![0].width, 4);
+  expect(b.v).toBeCloseTo(2 * a.v, 4);
 });

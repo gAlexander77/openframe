@@ -70,7 +70,8 @@ import { ATTRIBUTE_GROUPS, copyAttributes, pasteAttributes, type AttributeGroup 
 import { cleanCompressor, COMPRESSOR_PRESETS, compressorPreset, type CompressorPreset } from "./compressor";
 import { applyVoicePreset, VOICE_PRESETS, cleanFx, ECHO_DEFAULT, FILTER_DEFAULTS, REVERB_PRESETS, soundFxSummary, TAPE_STOP_DEFAULT, type FilterKind, FX_RANGES, type FxKey, type ReverbPreset } from "./soundFx";
 import { alignClips, ALIGNS, distributeClips, enlargement, frameClips, frameMoves, frameRegion, pictureAspect, type Align, type Axis, type Frame, type Region } from "./align";
-import { MASK_SHAPES, maskReach, newMask, sizeForAspect, type MaskShape } from "./mask";
+import { MASK_PARAMS, MASK_SHAPES, maskPath, maskReach, masksOf, newMask, sizeForAspect, withMask, withoutMask, type MaskShape } from "./mask";
+import { CHROMA_PARAMS, LUMA_DEFAULT, LUMA_PARAMS } from "./lumaKey";
 import { cropClips, cropToRatio, CROP_RATIOS, MIN_CROP, validCrop, type CropRatio } from "./crop";
 import { cutMusic, MAX_CROSSFADE, MUSIC_CROSSFADE, MusicCutError, repeatMusic, setCrossfade, type MusicCut } from "./musicCut";
 import { addBeatHits, addCinematicBars, cutToBeats, EpicError, fitMusic, HIT_KINDS, isEffectTrack, layerTrack, markMusicClip, MAX_FLASHES_PER_SECOND, MUSIC_MARKERS, SECTION_NAMES, setSpeedRamp, type BeatHits, type CinematicBars, type CutToBeats, type FitMusic, type HitKind, type MusicMarkerKind, type SpeedRamp } from "./epic";
@@ -297,11 +298,11 @@ function trimStopReason(p: Project, c: Clip, edge: ops.Edge, why: ops.TrimStop):
  * flat there), with the place or size that keeps it whole; nothing when it
  * stays inside, is inverted, or is a line or a band (Claude film test 2: a
  * porthole's circle ran past the picture's bottom edge in silence). */
-function maskEdgeNote(p: Project, id: Id, rel: number, at: number): string | undefined {
+function maskEdgeNote(p: Project, id: Id, i: number, rel: number, at: number): string | undefined {
   const c = ops.findClip(p, id)?.clip;
-  const m = c && "mask" in c ? c.mask : undefined;
-  if (!c || c.type === "audio" || !m || m.invert) return undefined;
-  const v = (k: string) => paramAt(c, `mask.${k}`, rel);
+  const m = c && masksOf(c)[i];
+  if (!c || c.type === "audio" || !m || m.invert || m.mode === "subtract") return undefined;
+  const v = (k: string) => paramAt(c, `${maskPath(c, i)}.${k}`, rel);
   const now = { ...m, x: v("x"), y: v("y"), width: v("width"), height: v("height"), rotation: v("rotation") };
   const r = maskReach(now, pictureAspect(p, c, at));
   if (!r) return undefined;
@@ -1838,7 +1839,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_blend",
-    description: "How a picture mixes with what is under it (the inspector's Blend). screen or add for light leaks, flares and glows shot on black; multiply for textures and paper on white; overlay or softLight for grain and grunge. normal undoes it.",
+    description: "How a picture mixes with what is under it (the inspector's Blend). screen or add for light leaks, flares and glows shot on black; multiply for textures and paper on white; overlay or softLight for grain and grunge; color tints what is under it and keeps its light and dark, luminosity the reverse, hue and saturation carry only that one. normal undoes it.",
     input: S.obj({ clip_ids: S.ids("Visual clips"), mode: S.str("Blend mode", { enum: BLEND_MODES.map(([m]) => m) }) }, ["clip_ids", "mode"]),
     run: (p, a) =>
       (a.clip_ids as Id[]).reduce((q, id) => {
@@ -1865,10 +1866,35 @@ export const COMMANDS: Command[] = [
       (a.clip_ids as Id[]).reduce((q, id) => {
         const { clip } = clipOrThrow(q, id);
         if (clip.type !== "video" && clip.type !== "image") throw new CommandError("Only video and image clips can be keyed");
+        for (const k of CHROMA_PARAMS) if (a[k] !== undefined) keyedElsewhere(clip, `chromaKey.${k}`);
         const was = clip.chromaKey ?? { enabled: true, color: "#00b140", similarity: 0.4, smoothness: 0.1, spill: 0.5 };
         const num = (k: "similarity" | "smoothness" | "spill") => (a[k] === undefined ? was[k] : Math.max(0, Math.min(1, Number(a[k]))));
         const key = { enabled: a.enabled !== false, color: String(a.color ?? was.color), similarity: num("similarity"), smoothness: num("smoothness"), spill: num("spill") };
         return ops.updateClip(q, id, (c) => ({ ...c, chromaKey: key }) as Clip);
+      }, p),
+  },
+  {
+    name: "set_luma_key",
+    description: "Make the dark part of a picture see-through, or with invert the bright part, so what is below shows: smoke, sparks, ink and light leaks filmed on black, a drawing on white paper. threshold 0..1 (default 0.05) is how far from black (or white) still vanishes whole; softness 0..1 (default 1) is how gradually the rest comes in: keep 1 for smoke, glows and light leaks, whose dim parts turn gray below it, and take about 0.2 for something solid, which 1 leaves partly see-through. Works with a chroma key on the same clip. enabled=false turns it off and keeps the settings. lumaKey.threshold and lumaKey.softness keyframe.",
+    input: S.obj(
+      {
+        clip_ids: S.ids("Video or image clips"),
+        threshold: S.num("How far from black (invert: white) vanishes whole", { minimum: 0, maximum: 1 }),
+        softness: S.num("How gradually the rest comes in: 1 smoke and glows, 0.2 something solid", { minimum: 0, maximum: 1 }),
+        invert: S.bool("Remove the bright part instead of the dark (default false)"),
+        enabled: S.bool("Keying on (default true)"),
+      },
+      ["clip_ids"],
+    ),
+    run: (p, a) =>
+      (a.clip_ids as Id[]).reduce((q, id) => {
+        const { clip } = clipOrThrow(q, id);
+        if (clip.type !== "video" && clip.type !== "image") throw new CommandError("Only video and image clips can be keyed");
+        for (const k of LUMA_PARAMS) if (a[k] !== undefined) keyedElsewhere(clip, `lumaKey.${k}`);
+        const { invert: was, ...now } = clip.lumaKey ?? LUMA_DEFAULT;
+        const invert = a.invert ?? was;
+        const lumaKey = { ...now, enabled: a.enabled !== false, ...(a.threshold !== undefined ? { threshold: Number(a.threshold) } : {}), ...(a.softness !== undefined ? { softness: Number(a.softness) } : {}), ...(invert ? { invert: true } : {}) };
+        return ops.updateClip(q, id, (c) => ({ ...c, lumaKey }) as Clip);
       }, p),
   },
   {
@@ -2007,11 +2033,14 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_mask",
-    description: "Masks on pictures and adjustment layers (canvas fractions on an adjustment): shape linear (keeps above a line), mirror (a band), circle, rectangle, heart, star or path; none removes it. x and y move its center from the picture's center, width and height size it, all as fractions of the visible picture's width and height (so on a 16:9 picture width 0.44 with height 0.44 is an oval: aspect 1 makes a round circle or a square, its height following its width, or its width a height given alone); rotation in degrees turns it; feather 0..1 softens the edge; radius 0..1 rounds a rectangle's corners; invert keeps the outside. A new mask starts centered at 0.6 of the picture (hearts and stars square); a path starts at unit width and height. A circle, rectangle, heart or star reaching past the picture's edge is cut flat there: the answer's notes name the edge and the x, y or size that keeps it whole. Values left out keep theirs. With at (timeline seconds), the values given are keyed there: one with no keys yet first gets a key at the clip's start holding what it was, so two calls (the same values at the moment it leaves, the new ones where it lands) move the mask; on a mask this call makes, at is not used (the answer says so). For path, points are anchors in the mask's own frame as layer fractions; width/height multiply them before rotation and position. in/out are two-number bezier handle offsets; closed defaults true (false leaves an unfilled draft). Points do not animate; at keys only the mask transform. A spotlight that follows a screen recording's zooms is add_callout.",
+    description: "Masks on pictures and adjustment layers (canvas fractions on an adjustment): shape linear (keeps above a line), mirror (a band), circle, rectangle, heart, star or path; none removes it. x and y move its center from the picture's center, width and height size it, all as fractions of the visible picture's width and height (so on a 16:9 picture width 0.44 with height 0.44 is an oval: aspect 1 makes a round circle or a square, its height following its width, or its width a height given alone); rotation in degrees turns it; feather 0..1 softens the edge; radius 0..1 rounds a rectangle's corners; invert keeps the outside. A new mask starts centered at 0.6 of the picture (hearts and stars square); a path starts at unit width and height. A circle, rectangle, heart or star reaching past the picture's edge is cut flat there: the answer's notes name the edge and the x, y or size that keeps it whole. Values left out keep theirs. With at (timeline seconds), the values given are keyed there: one with no keys yet first gets a key at the clip's start holding what it was, so two calls (the same values at the moment it leaves, the new ones where it lands) move the mask; on a mask this call makes, at is not used (the answer says so). For path, points are anchors in the mask's own frame as layer fractions; width/height multiply them before rotation and position. in/out are two-number bezier handle offsets; closed defaults true (false leaves an unfilled draft). Points do not animate; at keys only the mask transform. A clip can hold several masks: mask 2 adds a second one (its shape is needed), 3 a third, and the same number changes or, with shape none, removes it; mode is how one joins those before it (add, subtract, intersect) and opacity how much of it counts. Without mask, the call is about the first, and none removes them all. A spotlight that follows a screen recording's zooms is add_callout.",
     input: S.obj(
       {
         clip_ids: S.ids("Visual or adjustment clips"),
+        mask: { type: "integer", description: "Which of the clip's masks, from 1 (default); one more than it has adds one", minimum: 1 },
         shape: S.str("Mask shape", { enum: ["none", ...MASK_SHAPES] }),
+        mode: S.str("How it joins the masks before it: add shows it too, subtract cuts it out, intersect keeps only the overlap. The first mask's subtract cuts it out of the whole picture", { enum: ["add", "subtract", "intersect"] }),
+        opacity: S.num("How much of it counts, 1 all", { minimum: 0, maximum: 1 }),
         x: S.num("Center offset, fraction of the picture's width", { minimum: -1, maximum: 1 }),
         y: S.num("Center offset, fraction of the picture's height", { minimum: -1, maximum: 1 }),
         width: S.num("Fraction of the picture's width", { minimum: 0.01, maximum: 2 }),
@@ -2037,14 +2066,18 @@ export const COMMANDS: Command[] = [
       for (const id of a.clip_ids as Id[]) {
         const { clip } = clipOrThrow(p, id);
         if (clip.type === "audio") throw new CommandError(`${clip.type} clips have no picture to mask`);
+        const had = masksOf(clip), i = Number(a.mask ?? 1) - 1;
+        const now = had[i];
         // The mask and its keys: kept, they animated the next mask (ADR-108).
         if (a.shape === "none") {
-          p = ops.updateClip(p, clip.id, (c) => withoutKeys(omit(c as Clip & { mask?: unknown }, "mask") as Clip, MASK_PARAMS.map((k) => `mask.${k}`)));
+          if (a.mask !== undefined && !now) throw new CommandError(`clip ${id} has no mask ${i + 1}: it has ${had.length}`);
+          p = ops.updateClip(p, clip.id, (c) => (a.mask !== undefined ? withoutMask(c, i) : had.reduce((x) => withoutMask(x, 0), c)));
           continue;
         }
-        for (const k of MASK_PARAMS) if (a[k] !== undefined) keyedNeedsAt(clip, `mask.${k}`, a.at);
-        const now = (clip as { mask?: Mask }).mask;
-        if (!now && a.shape === undefined) throw new CommandError(`clip ${id} has no mask yet: give a shape`);
+        if (i > had.length) throw new CommandError(`clip ${id} has ${had.length || "no"} mask${had.length === 1 ? "" : "s"}: the next one to add is mask ${had.length + 1}`);
+        if (!now && a.shape === undefined) throw new CommandError(`clip ${id} has no mask${i ? ` ${i + 1}` : ""} yet: give a shape`);
+        const path = now ? maskPath(clip, i) : "";
+        if (now) for (const k of MASK_PARAMS) if (a[k] !== undefined) keyedNeedsAt(clip, `${path}.${k}`, a.at);
         const shape = (a.shape as MaskShape | undefined) ?? now!.shape;
         let mask: Mask = now ? { ...now, shape } : newMask(shape, pictureAspect(p, clip, clip.start));
         if (a.points !== undefined) {
@@ -2057,7 +2090,11 @@ export const COMMANDS: Command[] = [
         }
         if (a.closed !== undefined) mask = { ...mask, closed: a.closed === true };
         if (a.invert !== undefined) mask = { ...mask, invert: a.invert === true };
-        p = ops.updateClip(p, clip.id, (c) => ({ ...c, mask }) as Clip);
+        if (a.mode !== undefined) mask = { ...mask, mode: a.mode === "add" ? undefined : (a.mode as Mask["mode"]) };
+        // Absent is 1, and a key's path needs the number it starts from.
+        if (a.opacity !== undefined) mask = { opacity: 1, ...mask };
+        p = ops.updateClip(p, clip.id, (c) => withMask(c, i, mask, uid("mk")));
+        const base = maskPath(ops.findClip(p, clip.id)!.clip, i);
         const rel = a.at !== undefined ? f(p, a.at) - clip.start : undefined;
         const at = clip.start + (rel ?? 0);
         // aspect: the size the caller left out, so the mask is that many
@@ -2065,21 +2102,21 @@ export const COMMANDS: Command[] = [
         const sizes: Record<string, unknown> = { ...a };
         if (a.aspect !== undefined) {
           const now = ops.findClip(p, clip.id)!.clip as Exclude<Clip, { type: "audio" }>;
-          const width = a.width !== undefined ? Number(a.width) : a.height !== undefined ? undefined : paramAt(now, "mask.width", rel ?? 0);
+          const width = a.width !== undefined ? Number(a.width) : a.height !== undefined ? undefined : paramAt(now, `${base}.width`, rel ?? 0);
           const s = sizeForAspect({ width, height: a.height !== undefined ? Number(a.height) : undefined }, Number(a.aspect), pictureAspect(p, now, at));
           sizes.width = +s.width.toFixed(5);
           sizes.height = +s.height.toFixed(5);
-          for (const k of ["width", "height"] as const) keyedNeedsAt(clip, `mask.${k}`, a.at);
+          if (path) for (const k of ["width", "height"] as const) keyedNeedsAt(clip, `${path}.${k}`, a.at);
         }
         // at keys what it is given, from the values the mask had at the
         // clip's start when they were still: it used to set them for the
         // whole clip and say nothing (Claude film test 3, ADR-120).
         for (const k of MASK_PARAMS) {
           if (sizes[k] === undefined) continue;
-          p = now && rel !== undefined ? keyFrom(p, clip.id, `mask.${k}`, Number(sizes[k]), rel) : ops.setParam(p, [clip.id], `mask.${k}`, Number(sizes[k]), rel);
+          p = now && rel !== undefined ? keyFrom(p, clip.id, `${base}.${k}`, Number(sizes[k]), rel) : ops.setParam(p, [clip.id], `${base}.${k}`, Number(sizes[k]), rel);
         }
         if (!now && rel !== undefined && report && MASK_PARAMS.some((k) => sizes[k] !== undefined)) (report.notes ??= []).push(`The mask on ${clip.id} is new, so its values hold from the clip's start; set_mask again with at keys a move from them.`);
-        const note = maskEdgeNote(p, clip.id, rel ?? 0, at);
+        const note = maskEdgeNote(p, clip.id, i, rel ?? 0, at);
         if (note && report) (report.notes ??= []).push(note);
       }
       return p;
@@ -3913,16 +3950,29 @@ function keyFrom(p: Project, id: Id, path: string, value: number, rel: number): 
 /** A keyed value given without `at` would go under its keys, where nothing
  * shows it, and the answer would tell it as set (ADR-108). */
 function keyedNeedsAt(clip: Clip, path: string, at: unknown) {
-  if (at === undefined && clip.keyframes?.[path]?.length) throw new CommandError(`${path} is keyframed on clip ${clip.id}: give at (timeline seconds) to key it there, or set_keyframes path ${path} clear true first`);
+  const name = maskNumbered(clip, path);
+  if (at === undefined && clip.keyframes?.[path]?.length) throw new CommandError(`${name} is keyframed on clip ${clip.id}: give at (timeline seconds) to key it there, or set_keyframes path ${name} clear true first`);
+}
+
+/** The same for a command that takes no `at`: its keys are set_keyframes'. */
+function keyedElsewhere(clip: Clip, path: string) {
+  if (clip.keyframes?.[path]?.length) throw new CommandError(`${path} is keyframed on clip ${clip.id}: change its keys with set_keyframes, or clear them with its clear true first`);
 }
 
 /**
  * A parameter path as stored. An effect's parameter can be named by the
  * effect's place in the stack (effects.0.amount), its id (as stored), or its
  * type (effects.glow.amount, the first glow); an effect path naming no
- * effect or no parameter of it is an error, never a silent no-op.
+ * effect or no parameter of it is an error, never a silent no-op. A mask's
+ * is mask.x, or by its number mask.2.x (ADR-167).
  */
 function paramPath(clip: Clip, path: string): string {
+  const nth = /^mask\.(\d+)\.(.+)$/.exec(path);
+  if (nth) {
+    const had = masksOf(clip).length, i = Number(nth[1]) - 1;
+    if (i < 0 || i >= had) throw new CommandError(`clip ${clip.id} has no mask ${nth[1]}: it has ${had || "none"} (set_mask adds one)`);
+    return `${maskPath(clip, i)}.${nth[2]}`;
+  }
   const m = /^effects\.([^.]+)\.(.+)$/.exec(path);
   if (!m) return path;
   const stack = "effects" in clip ? clip.effects : [];
@@ -4173,6 +4223,7 @@ export function describeProject(p: Project) {
         ...(c.type === "video" && c.punch ? { punch_in: c.punch.scale } : {}),
         ...("blend" in c && c.blend !== "normal" ? { blend: c.blend } : {}),
         ...((c.type === "video" || c.type === "image") && c.chromaKey?.enabled ? { chroma_key: c.chromaKey.color } : {}),
+        ...((c.type === "video" || c.type === "image") && c.lumaKey?.enabled ? { luma_key: { threshold: c.lumaKey.threshold, softness: c.lumaKey.softness, ...(c.lumaKey.invert ? { invert: true } : {}) } } : {}),
         ...((c.type === "video" || c.type === "image") && c.canvas ? { canvas_fill: c.canvas.type } : {}),
         ...graphicsSummary(c),
         ...anchorSummary(p, c),
@@ -4253,10 +4304,13 @@ function keySummary(c: Clip, s: (frames: number) => number) {
   const MAX = 24;
   return {
     keyframes: Object.fromEntries(
-      paths.map(([path, ks]) => [path, ks.length <= MAX && !bakedKeys(ks) ? ks.map(key) : { count: ks.length, first: key(ks[0]), last: key(ks.at(-1)!), range: [r(Math.min(...ks.map((k) => k.v))), r(Math.max(...ks.map((k) => k.v)))] }]),
+      paths.map(([path, ks]) => [maskNumbered(c, path), ks.length <= MAX && !bakedKeys(ks) ? ks.map(key) : { count: ks.length, first: key(ks[0]), last: key(ks.at(-1)!), range: [r(Math.min(...ks.map((k) => k.v))), r(Math.max(...ks.map((k) => k.v)))] }]),
     ),
   };
 }
+
+/** A later mask's path by its number, as the commands take it (mask.2.x). */
+const maskNumbered = (c: Clip, path: string) => (path.startsWith("moreMasks.") ? `mask.${masksOf(c).findIndex((_, i) => path.startsWith(`${maskPath(c, i)}.`)) + 1}.${path.split(".")[2]}` : path);
 
 /** A clip's animations by slot, for describeProject: pictures carry no
  * animIn key until one is set, so this reads all three slots on any clip. */
@@ -4283,21 +4337,23 @@ function placement(t: Transform) {
 }
 
 /** Masks on pictures and adjustments share the command's inspectable shape. */
-function maskSummary(m: Mask | undefined) {
-  if (!m) return {};
+function maskSummary(c: Clip) {
   const r = (v: number) => +v.toFixed(4);
-  return { mask: { shape: m.shape, x: r(m.x), y: r(m.y), width: r(m.width), height: r(m.height),
+  const one = (m: Mask) => ({ shape: m.shape, x: r(m.x), y: r(m.y), width: r(m.width), height: r(m.height),
     ...(m.rotation ? { rotation: r(m.rotation) } : {}), ...(m.feather ? { feather: r(m.feather) } : {}),
     ...(m.radius ? { radius: r(m.radius) } : {}), ...(m.invert ? { invert: true } : {}),
+    ...(m.opacity !== undefined && m.opacity !== 1 ? { opacity: r(m.opacity) } : {}), ...(m.mode ? { mode: m.mode } : {}),
     ...(m.shape === "path" ? { points: m.points ?? [], closed: m.closed !== false } : {}),
-  } };
+  });
+  const [first, ...more] = masksOf(c);
+  return { ...(first ? { mask: one(first) } : {}), ...(more.length ? { more_masks: more.map((m, i) => ({ mask: i + 2, ...one(m) })) } : {}) };
 }
 
 /** Shapes, mattes, motion blur, edges and wiggles, for describeProject
  * (ADR-056 to ADR-059, ADR-062): what an agent needs to check its graphics. */
 function graphicsSummary(c: Clip) {
   if (c.type === "audio") return {};
-  if (c.type === "adjustment") return maskSummary(c.mask);
+  if (c.type === "adjustment") return maskSummary(c);
   const r = (v: number) => +v.toFixed(4);
   const s = c.type === "color" ? c.shape : undefined;
   return {
@@ -4318,7 +4374,7 @@ function graphicsSummary(c: Clip) {
         }
       : {}),
     // The same fields set_mask/set_crop accept, so agents can inspect them.
-    ...maskSummary(c.mask),
+    ...maskSummary(c),
     ...("crop" in c && c.crop && c.crop.left + c.crop.right + c.crop.top + c.crop.bottom + (c.crop.feather ?? 0) > 0 ? { crop: { left: r(c.crop.left), top: r(c.crop.top), right: r(c.crop.right), bottom: r(c.crop.bottom), ...(c.crop.feather ? { feather: r(c.crop.feather) } : {}) } } : {}),
     ...(c.trackMatte ? { track_matte: { mode: c.trackMatte.mode, matte: c.trackMatte.clipId ?? "above" } } : {}),
     ...(c.motionBlur ? { motion_blur: { shutter_angle: c.motionBlur.shutter } } : {}),
@@ -4401,9 +4457,6 @@ function fxEdit(p: Project, a: Record<string, unknown>, what: string, fn: (c: Cl
     p,
   );
 }
-
-/** A mask's numbers, each keyable as mask.<name>. */
-const MASK_PARAMS = ["x", "y", "width", "height", "rotation", "feather", "radius"] as const;
 
 /** A clip without the keyframes of `paths`. */
 function withoutKeys(c: Clip, paths: string[]): Clip {

@@ -463,14 +463,18 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
     },
     {
       name: "remove_background",
-      description: "Cut the subject out of its background: by looking (people and objects), or by keying one color such as a green screen. With clip_id alone a model on this computer makes a matte for every frame of a video (seconds to minutes; the first run downloads it). color (or similarity, smoothness, spill) keys that color out instead, at once. enabled false turns either off, true back on.",
-      inputSchema: wide("remove_background", { ...omit(p("set_chroma_key"), "clip_ids", "enabled") as Props, color: { ...p("set_chroma_key").color, description: "Key this color out instead (#00b140 is studio green)" }, enabled: bool("Turn the cutout or key off, or back on") }),
+      description: "Cut the subject out of its background: by looking (people and objects), or by keying out one color such as a green screen, or the dark or bright part. With clip_id alone a model on this computer makes a matte for every frame of a video (seconds to minutes; the first run downloads it). color (or similarity, smoothness, spill) keys that color out instead, at once; luma keys out black (smoke, sparks, ink filmed on black) or, with invert, white paper. enabled false turns any of them off, true back on.",
+      inputSchema: wide("remove_background", { ...omit(p("set_chroma_key"), "clip_ids", "enabled") as Props, color: { ...p("set_chroma_key").color, description: "Key this color out instead (#00b140 is studio green)" }, luma: obj(omit(p("set_luma_key"), "clip_ids") as Props, [], "Key out the dark part instead, or with invert the bright part; {} takes the defaults"), enabled: bool("Turn the cutout or key off, or back on") }),
       to: (a, project) => {
         const { clip_id, ...rest } = omit(a, "wait"), clip_ids = [clip_id];
-        if (has(rest, "color", "similarity", "smoothness", "spill")) return ["set_chroma_key", { clip_ids, ...rest }, "with color"];
+        const color = has(rest, "color", "similarity", "smoothness", "spill");
+        if (color && rest.luma !== undefined) throw new Error("color and luma are two keys: call once for each (a clip can have both)");
+        if (color) return ["set_chroma_key", { clip_ids, ...rest }, "with color"];
+        if (rest.luma !== undefined) return ["set_luma_key", { clip_ids, enabled: a.enabled ?? true, ...(rest.luma as Args) }, "with luma"];
         if (a.enabled === undefined) return null;
-        const clip = project().tracks.flatMap((t) => t.clips).find((c) => c.id === clip_id) as { chromaKey?: unknown; cutout?: unknown } | undefined;
+        const clip = project().tracks.flatMap((t) => t.clips).find((c) => c.id === clip_id) as { chromaKey?: unknown; lumaKey?: unknown; cutout?: unknown } | undefined;
         if (clip?.chromaKey && !clip.cutout) return ["set_chroma_key", { clip_ids, enabled: a.enabled }, "with enabled"];
+        if (clip?.lumaKey && !clip.cutout) return ["set_luma_key", { clip_ids, enabled: a.enabled }, "with enabled"];
         if (clip?.cutout || a.enabled === false) return ["set_background_removal", { clip_ids, enabled: a.enabled }, "with enabled"];
         return ["remove_background", omit(a, "enabled"), "with enabled"];
       },
@@ -488,8 +492,8 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
     },
     {
       name: "pin_to_footage",
-      description: "Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it. none unpins them where they are.",
-      inputSchema: obj({ clip_ids: ids("The clips to pin (follow takes one)"), anchor: p("set_anchor").anchor, follow: obj({ box: p("track_motion").box, at: { ...p("track_motion").at, description: "Timeline seconds where box is drawn; default the playhead" }, video_clip_id: { ...p("track_motion").video_clip_id, description: "The video with the subject; default the one under the clip" } }, [], "Track a moving subject to the end of the clip"), none: p("set_anchor").none, wait }, ["clip_ids"]),
+      description: "Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it, or with mask one of its masks on it (a blur that stays on a face). none unpins them where they are.",
+      inputSchema: obj({ clip_ids: ids("The clips to pin (follow takes one)"), anchor: p("set_anchor").anchor, follow: obj({ box: p("track_motion").box, at: { ...p("track_motion").at, description: "Timeline seconds where box is drawn; default the playhead" }, video_clip_id: { ...p("track_motion").video_clip_id, description: "The video with the subject; default the one under the clip" }, mask: p("track_motion").mask }, [], "Track a moving subject to the end of the clip"), none: p("set_anchor").none, wait }, ["clip_ids"]),
       to: (a) => {
         const { clip_ids, follow, wait, ...rest } = a;
         if (follow === undefined) return ["set_anchor", { clip_ids, ...rest }, "with anchor or none"];

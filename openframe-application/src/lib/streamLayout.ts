@@ -52,8 +52,8 @@ export function applyStreamLayout(p: Project, id: string, o: StreamOptions = {})
     const fit = streamBand(fittedSize(p, original), r, band, p, part === "facecam" ? o.facecam_fit : "fill");
     return { ...original, id: part === "gameplay" ? original.id : uid("c"), name: part === "facecam" ? "Facecam" : "Gameplay", group, streamLayout: part,
       crop: fit.crop, transform: { x: fit.x, y: fit.y, scale: fit.scale, rotation: 0, flipX: false, flipY: false },
-      keyframes: Object.fromEntries(Object.entries(original.keyframes ?? {}).filter(([k]) => !/^(transform|crop|mask)\./.test(k))),
-      muted: part === "facecam" || original.muted, ...(part === "facecam" ? { inserts: undefined } : {}), canvas: undefined, mask: undefined, border: undefined, shadow: undefined, anchor: undefined,
+      keyframes: Object.fromEntries(Object.entries(original.keyframes ?? {}).filter(([k]) => !/^(transform|crop|mask|moreMasks)\./.test(k))),
+      muted: part === "facecam" || original.muted, ...(part === "facecam" ? { inserts: undefined } : {}), canvas: undefined, mask: undefined, moreMasks: undefined, border: undefined, shadow: undefined, anchor: undefined,
       animIn: undefined, animOut: undefined, animLoop: undefined, edge: undefined, wiggle: undefined,
     };
   };

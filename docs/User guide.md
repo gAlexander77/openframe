@@ -167,6 +167,25 @@ point. Choosing Pen again starts a new path. Position, size, rotation,
 Feather and Invert affect the whole path; key the numeric controls to move
 it over time. Individual anchors do not animate.
 
+A clip takes several masks. The **Mask** tab lists them: **+** adds one, and
+the sliders and the handles on the viewer change the one you pick. **Combine**
+says what a mask does with the ones before it: **Add** shows its area too,
+**Subtract** cuts it away, **Intersect** keeps only where they overlap. Each
+has its own Opacity, Feather, Invert and keyframes.
+
+To keep a mask on something that moves, put it over the subject and choose
+**Track mask**. From the playhead on, the mask follows what it covers and gets
+ordinary position keyframes you can edit. On an adjustment layer it follows
+the video underneath, so a blur stays on a face. It does not grow or turn with
+the subject: key Width, Height or Rotate for that.
+
+To put smoke, sparks or a light leak filmed on black over your video, open
+**Video > Remove BG** and turn on **Luma key**. **Remove: Dark** takes the
+black away and **Bright** takes white paper away from a drawing. Raise
+**Threshold** until the background is gone. Keep **Softness** high for smoke
+and glows, whose dim parts turn gray without it; lower it when the subject is
+solid and should not be see-through. Both take keyframes.
+
 To grade one region, add an **adjustment layer**, open its **Mask** tab, and
 choose a circle, rectangle or Pen path on the canvas. Set its exposure to
 darken a sky, or add Blur to soften a face. Only the masked region receives

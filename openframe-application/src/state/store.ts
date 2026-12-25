@@ -132,6 +132,10 @@ export interface EditorState {
   /** The inspector's Mask tab is open: the viewer draws the selected
    * clip's mask with its handles instead of the transform box. */
   maskHandles: boolean;
+  /** The mask the Mask tab and the viewer's handles edit, of a clip with
+   * several (ADR-167): its id, or null for the first. One the clip does not
+   * have reads as the first. */
+  maskId: Id | null;
 }
 
 export interface CropSession {
@@ -192,6 +196,7 @@ let state: EditorState = {
   textEdit: null,
   cropEdit: null,
   maskHandles: false,
+  maskId: null,
 };
 
 let past: HistoryEntry[] = [];

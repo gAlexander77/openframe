@@ -6,7 +6,7 @@
 // with the layer's center at 0,0 and y down.
 
 import { maskPathData, cleanMaskPoints, flattenPath } from "./maskPath";
-import type { Mask } from "./project/types";
+import type { Clip, ExtraMask, Mask } from "./project/types";
 
 export type MaskShape = Mask["shape"];
 export const MASK_SHAPES: MaskShape[] = ["linear", "mirror", "circle", "rectangle", "heart", "star", "path"];
@@ -20,6 +20,41 @@ export const MASK_LABELS: Record<MaskShape, string> = {
   star: "Star",
   path: "Pen",
 };
+
+/** A mask's numbers, each keyable by path (maskPath). */
+export const MASK_PARAMS = ["x", "y", "width", "height", "rotation", "feather", "radius", "opacity"] as const;
+
+/** A clip's masks in the order they combine (ADR-167). */
+export const masksOf = (c: Clip): Mask[] => ("mask" in c && c.mask ? [c.mask, ...(c.moreMasks ?? [])] : []);
+
+/** The place in masksOf of the mask with this id (null: the first). */
+export const maskIndex = (c: Clip, id: string | null) => ("moreMasks" in c ? (c.moreMasks ?? []).findIndex((m) => m.id === id) : -1) + 1;
+
+/** Where the values and keyframes of mask `i` of masksOf are stored. */
+export const maskPath = (c: Clip, i: number) => (i > 0 && "moreMasks" in c ? `moreMasks.${c.moreMasks![i - 1].id}` : "mask");
+
+/** The clip with its mask `i` changed; one past the last adds it, as `newId`. */
+export function withMask<T extends Clip>(c: T, i: number, mask: Mask, newId = ""): T {
+  if (i === 0) return { ...c, mask };
+  const more = [...(("moreMasks" in c && c.moreMasks) || [])];
+  more[i - 1] = { ...mask, id: more[i - 1]?.id ?? newId };
+  return { ...c, moreMasks: more };
+}
+
+/** The clip without its mask `i` and that mask's keyframes, which would
+ * animate the next one (ADR-108). Without the first, the second takes its
+ * place, its keyframes with it. */
+export function withoutMask<T extends Clip>(c: T, i: number): T {
+  const masks: (Mask & { id?: string })[] = masksOf(c);
+  const gone = `${maskPath(c, i)}.`, next = i === 0 && masks.length > 1 ? `${maskPath(c, 1)}.` : null;
+  const keys = Object.fromEntries(Object.entries(c.keyframes ?? {}).filter(([p]) => !p.startsWith(gone)).map(([p, k]) => [next && p.startsWith(next) ? `mask.${p.slice(next.length)}` : p, k]));
+  const [first, ...more] = masks.filter((_, j) => j !== i);
+  const { mask: _, moreMasks: __, keyframes: ___, ...out } = c as T & { mask?: Mask; moreMasks?: ExtraMask[]; anchor?: { mask?: boolean } };
+  // A callout's hole is written on the first mask: it follows no other one.
+  if (next && out.anchor?.mask) delete out.anchor;
+  const { id: ____, ...mask } = first ?? {};
+  return { ...out, ...(first ? { mask } : {}), ...(more.length ? { moreMasks: more } : {}), ...(Object.keys(keys).length ? { keyframes: keys } : {}) } as unknown as T;
+}
 
 /** A new mask, as the Mask tab adds it. Heart and star start square on
  * the layer (`aspect`: its width over height), as CapCut's do; the
@@ -42,8 +77,25 @@ export function cleanMask(raw: unknown): Mask | undefined {
   // picture (lib/anchors.ts), so the bounds only keep the shader's numbers sane.
   return { shape: m.shape as MaskShape, x: n("x", 0, -1e4, 1e4), y: n("y", 0, -1e4, 1e4), width: n("width", m.shape === "path" ? 1 : 0.6, 1e-4, 1e4), height: n("height", m.shape === "path" ? 1 : 0.6, 1e-4, 1e4), rotation: n("rotation", 0, -360, 360), feather: n("feather", 0.05, 0, 1), invert: m.invert === true,
     ...(m.radius !== undefined ? { radius: n("radius", 0, 0, 1) } : {}),
+    ...(m.opacity !== undefined ? { opacity: n("opacity", 1, 0, 1) } : {}),
+    ...(m.mode === "subtract" || m.mode === "intersect" ? { mode: m.mode } : {}),
     ...(points ? { points, ...(m.closed === false ? { closed: false } : {}) } : {}),
   };
+}
+
+/** The masks after the first as a file holds them: each its own id. */
+export function cleanMoreMasks(raw: unknown, id: () => string): ExtraMask[] | undefined {
+  const seen = new Set<string>();
+  const out = (Array.isArray(raw) ? raw : []).flatMap((r) => {
+    const mask = cleanMask(r);
+    if (!mask) return [];
+    const own = (r as { id?: unknown }).id;
+    // A path splits on dots, so an id with one could not be keyed.
+    const key = typeof own === "string" && /^[^.]+$/.test(own) && !seen.has(own) ? own : id();
+    seen.add(key);
+    return [{ ...mask, id: key }];
+  });
+  return out.length ? out : undefined;
 }
 
 export interface MaskFrame {

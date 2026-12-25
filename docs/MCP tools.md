@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-The 98 tools the editor offers an AI model over MCP, in the order a video gets made, then the 35 specialist ones `call_tool` runs and the 91 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+The 98 tools the editor offers an AI model over MCP, in the order a video gets made, then the 35 specialist ones `call_tool` runs and the 92 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -1394,7 +1394,7 @@ Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, m
 | `flip` | { horizontal, vertical } |  | Mirror the picture |
 | `flip.horizontal` | boolean |  | Flipped left-right |
 | `flip.vertical` | boolean |  | Flipped upside down |
-| `blend` | "normal" \| "darken" \| "multiply" \| "colorBurn" \| "lighten" \| "screen" \| "colorDodge" \| "add" \| "overlay" \| "softLight" \| "hardLight" \| "difference" \| "exclusion" |  | How it mixes with what is under it: screen or add for light on black, multiply for paper on white, normal undoes it |
+| `blend` | "normal" \| "darken" \| "multiply" \| "colorBurn" \| "lighten" \| "screen" \| "colorDodge" \| "add" \| "overlay" \| "softLight" \| "hardLight" \| "difference" \| "exclusion" \| "hue" \| "saturation" \| "color" \| "luminosity" |  | How it mixes with what is under it: screen or add for light on black, multiply for paper on white, normal undoes it |
 | `canvas_fill` | { fill, amount, color } |  | What fills the canvas around a picture that does not cover it |
 | `canvas_fill.fill` | "blur" \| "color" \| "none" | yes | Kind of fill |
 | `canvas_fill.amount` | number |  | Blur strength 0..100 (0..100) |
@@ -1461,12 +1461,15 @@ Example:
 
 Show only part of a picture: a shape, a drawn path, or another clip's alpha or brightness (matte). On an adjustment clip it limits the grade and effects to that part. x, y, width and height are fractions of the picture, from its center; feather softens the edge, invert keeps the outside; shape none removes it. matte cuts the clip to a title or shape (video inside big letters).
 
-Masks on pictures and adjustment layers (canvas fractions on an adjustment): shape linear (keeps above a line), mirror (a band), circle, rectangle, heart, star or path; none removes it. x and y move its center from the picture's center, width and height size it, all as fractions of the visible picture's width and height (so on a 16:9 picture width 0.44 with height 0.44 is an oval: aspect 1 makes a round circle or a square, its height following its width, or its width a height given alone); rotation in degrees turns it; feather 0..1 softens the edge; radius 0..1 rounds a rectangle's corners; invert keeps the outside. A new mask starts centered at 0.6 of the picture (hearts and stars square); a path starts at unit width and height. A circle, rectangle, heart or star reaching past the picture's edge is cut flat there: the answer's notes name the edge and the x, y or size that keeps it whole. Values left out keep theirs. With at (timeline seconds), the values given are keyed there: one with no keys yet first gets a key at the clip's start holding what it was, so two calls (the same values at the moment it leaves, the new ones where it lands) move the mask; on a mask this call makes, at is not used (the answer says so). For path, points are anchors in the mask's own frame as layer fractions; width/height multiply them before rotation and position. in/out are two-number bezier handle offsets; closed defaults true (false leaves an unfilled draft). Points do not animate; at keys only the mask transform. A spotlight that follows a screen recording's zooms is add_callout.
+Masks on pictures and adjustment layers (canvas fractions on an adjustment): shape linear (keeps above a line), mirror (a band), circle, rectangle, heart, star or path; none removes it. x and y move its center from the picture's center, width and height size it, all as fractions of the visible picture's width and height (so on a 16:9 picture width 0.44 with height 0.44 is an oval: aspect 1 makes a round circle or a square, its height following its width, or its width a height given alone); rotation in degrees turns it; feather 0..1 softens the edge; radius 0..1 rounds a rectangle's corners; invert keeps the outside. A new mask starts centered at 0.6 of the picture (hearts and stars square); a path starts at unit width and height. A circle, rectangle, heart or star reaching past the picture's edge is cut flat there: the answer's notes name the edge and the x, y or size that keeps it whole. Values left out keep theirs. With at (timeline seconds), the values given are keyed there: one with no keys yet first gets a key at the clip's start holding what it was, so two calls (the same values at the moment it leaves, the new ones where it lands) move the mask; on a mask this call makes, at is not used (the answer says so). For path, points are anchors in the mask's own frame as layer fractions; width/height multiply them before rotation and position. in/out are two-number bezier handle offsets; closed defaults true (false leaves an unfilled draft). Points do not animate; at keys only the mask transform. A clip can hold several masks: mask 2 adds a second one (its shape is needed), 3 a third, and the same number changes or, with shape none, removes it; mode is how one joins those before it (add, subtract, intersect) and opacity how much of it counts. Without mask, the call is about the first, and none removes them all. A spotlight that follows a screen recording's zooms is add_callout.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `clip_ids` | string[] | yes | Visual or adjustment clips |
+| `mask` | integer |  | Which of the clip's masks, from 1 (default); one more than it has adds one (1..) |
 | `shape` | "none" \| "linear" \| "mirror" \| "circle" \| "rectangle" \| "heart" \| "star" \| "path" |  | Mask shape |
+| `mode` | "add" \| "subtract" \| "intersect" |  | How it joins the masks before it: add shows it too, subtract cuts it out, intersect keeps only the overlap. The first mask's subtract cuts it out of the whole picture |
+| `opacity` | number |  | How much of it counts, 1 all (0..1) |
 | `x` | number |  | Center offset, fraction of the picture's width (-1..1) |
 | `y` | number |  | Center offset, fraction of the picture's height (-1..1) |
 | `width` | number |  | Fraction of the picture's width (0.01..2) |
@@ -1567,7 +1570,7 @@ Example:
 
 ### remove_background
 
-Cut the subject out of its background: by looking (people and objects), or by keying one color such as a green screen. With clip_id alone a model on this computer makes a matte for every frame of a video (seconds to minutes; the first run downloads it). color (or similarity, smoothness, spill) keys that color out instead, at once. enabled false turns either off, true back on.
+Cut the subject out of its background: by looking (people and objects), or by keying out one color such as a green screen, or the dark or bright part. With clip_id alone a model on this computer makes a matte for every frame of a video (seconds to minutes; the first run downloads it). color (or similarity, smoothness, spill) keys that color out instead, at once; luma keys out black (smoke, sparks, ink filmed on black) or, with invert, white paper. enabled false turns any of them off, true back on.
 
 Remove the background of a video clip of a person or object (CapCut's Remove BG): a segmentation model on this machine makes a matte for every frame (seconds to minutes; the first run downloads the model), then the subject plays over whatever is on the tracks below. One undoable edit; enabled turns it off and on again instantly.
 
@@ -1579,6 +1582,11 @@ Remove the background of a video clip of a person or object (CapCut's Remove BG)
 | `similarity` | number |  | 0..1 (0..1) |
 | `smoothness` | number |  | 0..1 (0..1) |
 | `spill` | number |  | 0..1 (0..1) |
+| `luma` | { threshold, softness, invert, enabled } |  | Key out the dark part instead, or with invert the bright part; {} takes the defaults |
+| `luma.threshold` | number |  | How far from black (invert: white) vanishes whole (0..1) |
+| `luma.softness` | number |  | How gradually the rest comes in: 1 smoke and glows, 0.2 something solid (0..1) |
+| `luma.invert` | boolean |  | Remove the bright part instead of the dark (default false) |
+| `luma.enabled` | boolean |  | Keying on (default true) |
 | `enabled` | boolean |  | Turn the cutout or key off, or back on |
 
 Example:
@@ -1589,7 +1597,7 @@ Example:
 
 ### pin_to_footage
 
-Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it. none unpins them where they are.
+Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it, or with mask one of its masks on it (a blur that stays on a face). none unpins them where they are.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -1598,7 +1606,7 @@ Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed
 | `anchor.clip_id` | string | yes | The clip whose picture it follows (the screen recording or shot under it), on the same timeline |
 | `anchor.x` | number | yes | The point across that clip's source picture: 0 its left edge, 1 its right (frame_region's units) (-1..2) |
 | `anchor.y` | number | yes | The point down it: 0 its top, 1 its bottom (-1..2) |
-| `follow` | { box, at, video_clip_id } |  | Track a moving subject to the end of the clip |
+| `follow` | { box, at, video_clip_id, mask } |  | Track a moving subject to the end of the clip |
 | `follow.box` | { x, y, w, h } |  | The subject, as a rectangle of the video's picture |
 | `follow.box.x` | number | yes | Left edge, a fraction of the picture's width |
 | `follow.box.y` | number | yes | Top edge, a fraction of its height |
@@ -1606,6 +1614,7 @@ Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed
 | `follow.box.h` | number | yes | Height, a fraction of its height |
 | `follow.at` | number |  | Timeline seconds where box is drawn; default the playhead (0..) |
 | `follow.video_clip_id` | string |  | The video with the subject; default the one under the clip |
+| `follow.mask` | integer |  | Move this mask of the clip, not the clip: 1 the first. The subject is what the mask covers unless box says; a video's own mask follows its own picture (1..) |
 | `none` | boolean |  | true: unpin them; they stay where they are now |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
 
@@ -3391,6 +3400,7 @@ Tools a listed one does now. Each still works, called directly, through `call_to
 | `set_blend` | set_picture blend |
 | `set_canvas_fill` | set_picture canvas_fill |
 | `set_chroma_key` | remove_background with color |
+| `set_luma_key` | remove_background with luma |
 | `set_background_removal` | remove_background with enabled |
 | `track_motion` | pin_to_footage follow |
 | `set_anchor` | pin_to_footage anchor |

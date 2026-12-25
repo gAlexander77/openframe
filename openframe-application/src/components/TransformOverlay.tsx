@@ -4,7 +4,8 @@ import { layerBox, otherBoxes, SNAP, snapBox, snapLines, tidy, type Box } from "
 import { paramAt } from "../lib/keyframes";
 import { findClip, setParam } from "../lib/project/ops";
 import type { Project, VisualClip } from "../lib/project/types";
-import { anchorShift, layerAt, resolveMask } from "../lib/render/plan";
+import { maskIndex } from "../lib/mask";
+import { anchorShift, layerAt, resolveMasks } from "../lib/render/plan";
 import { store, useEditor } from "../state/store";
 import { editOnCanvas } from "../state/textEdit";
 import { CropOverlay } from "./CropOverlay";
@@ -36,6 +37,7 @@ export function TransformOverlay({ width: W, height: H }: { width: number; heigh
   const editing = useEditor((s) => s.textEdit);
   const cropping = useEditor((s) => s.cropEdit);
   const maskTab = useEditor((s) => s.maskHandles);
+  const maskId = useEditor((s) => s.maskId);
   const trackBox = useTrackBox();
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const drag = useRef<Drag | null>(null);
@@ -47,9 +49,10 @@ export function TransformOverlay({ width: W, height: H }: { width: number; heigh
   if (!clip || playing || W === 0 || clip.type === "audio") return null;
   if (frame < clip.start || frame >= clip.start + clip.duration || loc!.track.hidden) return null;
 
+  const nth = maskIndex(clip, maskId);
   if (clip.type === "adjustment") {
-    const mask = resolveMask(clip, frame - clip.start);
-    return maskTab && mask ? <MaskOverlay project={project} clip={clip} mask={mask} k={W / project.width} /> : null;
+    const { mask, moreMasks = [] } = resolveMasks(clip, frame - clip.start);
+    return maskTab && mask ? <MaskOverlay key={nth} project={project} clip={clip} mask={[mask, ...moreMasks][nth]} nth={nth} k={W / project.width} /> : null;
   }
   const layer = layerAt(project, clip, frame);
   if (!layer) return null;
@@ -63,7 +66,7 @@ export function TransformOverlay({ width: W, height: H }: { width: number; heigh
   const k = W / project.width;
   if (cropping?.id === clip.id) return <CropOverlay project={project} clip={clip} layer={layer} session={cropping} k={k} />;
   if (trackBox?.target === clip.id) return <TrackBoxOverlay box={trackBox} k={k} />;
-  if (maskTab && layer.mask) return <MaskOverlay project={project} clip={clip as VisualClip} layer={layer} mask={layer.mask} k={k} />;
+  if (maskTab && layer.mask) return <MaskOverlay key={nth} project={project} clip={clip as VisualClip} layer={layer} mask={[layer.mask, ...(layer.moreMasks ?? [])][nth]} nth={nth} k={k} />;
   const box = layerBox(project, clip, layer);
   const cx = box.cx * k, cy = box.cy * k, bw = box.w * k, bh = box.h * k;
   // Scale and rotation turn about the anchor point (the center unless set).

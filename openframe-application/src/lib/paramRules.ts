@@ -50,7 +50,7 @@ function rangeOf(clip: Clip, path: string, look: Look): readonly [number, number
     const s = path.split(".").slice(1).reduce<Look | undefined>((at, k) => at?.properties?.[k], look);
     return s?.type === "number" ? [s.minimum ?? -Infinity, s.maximum ?? Infinity] : null;
   }
-  if (path === "opacity" || path === "adjust.lut.intensity" || path === "adjust.colorize.amount" || path === "filter.intensity" || /^chromaKey\./.test(path)) return UNIT;
+  if (path === "opacity" || path === "adjust.lut.intensity" || path === "adjust.colorize.amount" || path === "filter.intensity" || /^(chromaKey|lumaKey)\./.test(path)) return UNIT;
   if (path === "volume" || path === "transform.scale" || path === "transform.scaleY") return [0, Infinity];
   if (path === "pan") return [-1, 1];
   if (path === "transform.rotateX" || path === "transform.rotateY") return [-TILT_MAX, TILT_MAX];
@@ -81,8 +81,8 @@ export function meantPath(clip: Clip, path: string): string | undefined {
   return didYouMean(path, paths) ?? paths.find((x) => x.endsWith(`.${path}`));
 }
 
-/** What stands at `path`; the stack's effects go by id, as setPath's do. */
-const numberAt = (c: Clip, path: string) => path.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), c);
+/** What stands at `path`; the parts of a list go by id, as setPath's do. */
+const numberAt = (c: Clip, path: string) => path.split(".").reduce<unknown>((o, k) => (Array.isArray(o) ? o.find((e) => e.id === k) : o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), c);
 
 /**
  * Why `value` cannot stand at `path` (as stored), or null when it can.

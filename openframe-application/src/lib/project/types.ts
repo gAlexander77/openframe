@@ -318,7 +318,8 @@ interface ClipBase {
   labelColor?: ClipLabel;
   /** Animated parameters by path ("transform.x", "opacity", "volume",
    * "adjust.exposure", "adjust.hsl.red.hue", "adjust.wheels.lift.y",
-   * "adjust.lut.intensity", "effects.<effectId>.<param>"). A path with
+   * "adjust.lut.intensity", "effects.<effectId>.<param>",
+   * "moreMasks.<maskId>.x"). A path with
    * keyframes ignores its static value. */
   keyframes?: Record<string, Keyframe[]>;
 }
@@ -444,7 +445,11 @@ export type BlendMode =
   | "softLight"
   | "difference"
   | "exclusion"
-  | "add";
+  | "add"
+  | "hue"
+  | "saturation"
+  | "color"
+  | "luminosity";
 
 export interface Effect {
   id: Id;
@@ -509,6 +514,25 @@ export interface Mask {
   /** Rectangle only: round corners, 0 square to 1 a radius of half the
    * shorter side. Absent = 0. */
   radius?: number;
+  /** 0..1, how much of what it covers it shows (or takes away). Absent = 1. */
+  opacity?: number;
+  /** How it joins the masks before it (ADR-167). The first joins an empty
+   * picture when it adds, a whole one when it subtracts. Absent = add. */
+  mode?: "add" | "subtract" | "intersect";
+}
+
+/** A mask after a clip's first; its keyframes name it by id. */
+export type ExtraMask = Mask & { id: Id };
+
+/** The dark or the bright part of the picture made transparent (ADR-167). */
+export interface LumaKey {
+  enabled: boolean;
+  /** 0..1, how far from black (inverted: from white) still vanishes whole. */
+  threshold: number;
+  /** 0..1, how gradually the rest comes in past the threshold. */
+  softness: number;
+  /** Take the bright part out instead of the dark. Absent = false. */
+  invert?: boolean;
 }
 
 export interface ChromaKey {
@@ -533,7 +557,10 @@ export interface Visual {
   filter?: { type: string; intensity: number };
   effects: Effect[];
   mask?: Mask;
+  /** The masks after the first, in order (ADR-167); never without `mask`. */
+  moreMasks?: ExtraMask[];
   chromaKey?: ChromaKey;
+  lumaKey?: LumaKey;
   animIn?: Animation;
   animOut?: Animation;
   /** Repeats for the clip's whole length (CapCut's "combo"). */
@@ -1096,7 +1123,7 @@ export type ColorClip = ClipBase & Visual & { type: "color"; color: string; shap
 /** Applies its color, filter and effects to everything composited below it
  * (Premiere's adjustment layer, CapCut's effect/filter tracks). */
 export type AdjustmentClip = ClipBase &
-  Pick<Visual, "opacity" | "adjust" | "filter" | "effects" | "mask"> & {
+  Pick<Visual, "opacity" | "adjust" | "filter" | "effects" | "mask" | "moreMasks"> & {
     type: "adjustment";
   };
 

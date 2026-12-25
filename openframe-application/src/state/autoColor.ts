@@ -45,7 +45,7 @@ export async function autoAdjustClip(clipId?: Id): Promise<AutoAdjust> {
   const k = Math.min(1, 320 / Math.max(a.width, a.height));
   const w = Math.max(2, Math.round((a.width * k) / 2) * 2), h = Math.max(2, Math.round((a.height * k) / 2) * 2);
   const plain = { ...c, adjust: { ...DEFAULT_ADJUST, lut: undefined }, effects: [], transform: { ...DEFAULT_TRANSFORM }, keyframes: undefined } as Clip & Record<string, unknown>;
-  for (const key of ["filter", "mask", "chromaKey", "animIn", "animOut", "animLoop", "transitionOut", "canvas", "cutout"]) delete plain[key];
+  for (const key of ["filter", "mask", "moreMasks", "chromaKey", "lumaKey", "animIn", "animOut", "animLoop", "transitionOut", "canvas", "cutout"]) delete plain[key];
   const solo: Project = { ...p, width: w, height: h, tracks: [{ ...createTrack("video", "Main", true), clips: [plain as Clip] }] };
   const f = Math.min(Math.max(s.playhead, c.start), c.start + c.duration - 1);
   const [pixels] = await sampleColorFrames(solo, [f], w, h, undefined, signal);

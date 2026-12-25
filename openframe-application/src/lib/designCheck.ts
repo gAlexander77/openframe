@@ -472,7 +472,7 @@ export function seenShots(p: Project, solids = false): { start: number; duration
  */
 function hidesBelow(p: Project, c: Clip, f: number): boolean {
   if (c.disabled || !(c.type === "video" || (c.type === "color" && !c.shape))) return false;
-  if ((c.blend ?? "normal") !== "normal" || c.mask || c.chromaKey || c.trackMatte || (c.type === "video" && c.cutout)) return false;
+  if ((c.blend ?? "normal") !== "normal" || c.mask || c.chromaKey || c.lumaKey || c.trackMatte || (c.type === "video" && c.cutout)) return false;
   const l = layerAt(p, c, f);
   if (!l || l.opacity < 0.99 || Math.abs(l.rotation % 360) > 0.01) return false;
   const b = layerBox(p, c, l);

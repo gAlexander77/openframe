@@ -298,6 +298,7 @@ export const BLEND_MODES: [BlendMode, string][] = [
   ["lighten", "Lighten"], ["screen", "Screen"], ["colorDodge", "Color dodge"], ["add", "Add"],
   ["overlay", "Overlay"], ["softLight", "Soft light"], ["hardLight", "Hard light"],
   ["difference", "Difference"], ["exclusion", "Exclusion"],
+  ["hue", "Hue"], ["saturation", "Saturation"], ["color", "Color"], ["luminosity", "Luminosity"],
 ];
 
 /** The families shipped with the app (public/fonts, styles/fonts.css): they

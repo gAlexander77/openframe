@@ -6,6 +6,8 @@
 // moves (the launch film's style.letterSpacing, ADR-066). One table: a path
 // the renderer learns to interpolate is one row here.
 
+import { CHROMA_PARAMS, LUMA_PARAMS } from "./lumaKey";
+import { MASK_PARAMS, masksOf } from "./mask";
 import { DEFAULT_ADJUST } from "./project/defaults";
 import { HSL_BANDS, WHEELS } from "./grade";
 import { SHADOW_PARAMS } from "./shadow";
@@ -18,6 +20,8 @@ import type { Clip, WiggleTarget } from "./project/types";
 interface Row {
   /** The path as a model reads it: `<a|b>` is one of the choices. */
   path: string;
+  /** The path as stored, where that is another. */
+  stored?: RegExp;
   /** Which clips it animates on. */
   on: (c: Clip) => boolean;
   /** Why this clip's key would not show yet, and what turns it on. */
@@ -28,6 +32,7 @@ const any = (xs: readonly string[]) => `<${xs.join("|")}>`;
 const visual = (c: Clip) => "transform" in c;
 const graded = (c: Clip) => "adjust" in c;
 const sound = (c: Clip) => "volume" in c;
+const picture = (c: Clip) => c.type === "video" || c.type === "image";
 
 const ROWS: Row[] = [
   { path: "transform.x", on: visual },
@@ -51,7 +56,11 @@ const ROWS: Row[] = [
   { path: "adjust.lut.intensity", on: graded, needs: (c) => ("adjust" in c && c.adjust.lut ? null : "it has no LUT: set_color lut first") },
   { path: "adjust.colorize.amount", on: graded, needs: (c) => ("adjust" in c && c.adjust.colorize ? null : "it is not colorized: set_color colorize first") },
   { path: "effects.<index|id|type>.<param>", on: (c) => "effects" in c },
-  { path: "mask.<x|y|width|height|rotation|feather|radius>", on: visual, needs: (c) => ("mask" in c && c.mask ? null : "it has no mask: set_mask first") },
+  { path: `mask.${any(MASK_PARAMS)}`, on: (c) => c.type !== "audio", needs: (c) => ("mask" in c && c.mask ? null : "it has no mask: set_mask first") },
+  // The commands take a later mask by its number (ADR-167).
+  { path: `mask.<number>.${any(MASK_PARAMS)}`, stored: new RegExp(`^moreMasks\\.[^.]+\\.(?:${MASK_PARAMS.join("|")})$`), on: (c) => masksOf(c).length > 1 },
+  { path: `chromaKey.${any(CHROMA_PARAMS)}`, on: picture, needs: (c) => ("chromaKey" in c && c.chromaKey ? null : "it has no chroma key: remove_background color first") },
+  { path: `lumaKey.${any(LUMA_PARAMS)}`, on: picture, needs: (c) => ("lumaKey" in c && c.lumaKey ? null : "it has no luma key: remove_background luma first") },
   { path: `shape.${any(SHAPE_PARAMS)}`, on: (c) => c.type === "color" && !!c.shape },
   // A wiggle's keys shake only a target it wiggles (set_wiggle makes one).
   {
@@ -75,7 +84,7 @@ const ROWS: Row[] = [
 
 /** A row's path as a pattern: `<a|b>` one of the choices, `<index|id|type>`
  * and `<param>` any segment. */
-const patterns = ROWS.map((r) => new RegExp(`^${r.path.replace(/\./g, "\\.").replace(/<([^>]+)>/g, (_, g: string) => (g === "param" || g === "index|id|type" ? "[^.]+" : `(?:${g})`))}$`));
+const patterns = ROWS.map((r) => r.stored ?? new RegExp(`^${r.path.replace(/\./g, "\\.").replace(/<([^>]+)>/g, (_, g: string) => (g === "param" || g === "index|id|type" ? "[^.]+" : `(?:${g})`))}$`));
 
 /** Shape keys that only draw when the shape has the part they shape. */
 function shapeNeeds(c: Clip, path: string): string | null {

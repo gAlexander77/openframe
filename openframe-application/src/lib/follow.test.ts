@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
-import { centerKeys, inSource, onCanvas, pin, pinKeys, pointAt, smooth, type Path } from "./follow";
+import { centerKeys, inSource, maskRegion, onCanvas, pin, pinKeys, pointAt, smooth, type Path } from "./follow";
 import { paramAt } from "./keyframes";
-import { clipForAsset, createProject, createTextClip } from "./project/defaults";
+import { newMask } from "./mask";
+import { clipForAsset, createAdjustmentClip, createProject, createTextClip } from "./project/defaults";
 import type { Asset, VideoClip } from "./project/types";
 import { layerAt } from "./render/plan";
 
@@ -98,4 +99,42 @@ it("reframes a wide shot onto a tall canvas, following the subject but never pas
   const room = (shown - 1080) / 2160;
   for (const k of keys.x) expect(Math.abs(k.v)).toBeLessThanOrEqual(room + 1e-6);
   expect(keys.x.length).toBeLessThan(20);
+});
+
+it("moves a mask with what it covers, on the video's own picture or from an adjustment over it (ADR-167)", () => {
+  const { p, video } = setup();
+  // A quarter of the picture is cropped off the left, and it is mirrored,
+  // shrunk and zooming: none of it is the mask's business, which sits on
+  // the visible picture.
+  Object.assign(video, { crop: { left: 0.25, right: 0, top: 0, bottom: 0 }, mask: newMask("circle", 1), moreMasks: [{ ...newMask("rectangle", 1), x: -0.3, id: "b" }] });
+  Object.assign(video.transform, { flipX: true, scale: 0.5, x: 0.1 });
+  video.keyframes = { "transform.scale": [{ f: 0, v: 0.5 }, { f: 90, v: 0.8 }] };
+  const own = pin(p, video.id, pinKeys(p, video, path, video, 0, "moreMasks.b"), "moreMasks.b").tracks[0].clips[0];
+  expect(paramAt(own, "moreMasks.b.x", 0)).toBeCloseTo(-0.3, 4);
+  expect(paramAt(own, "moreMasks.b.x", 30)).toBeCloseTo(-0.3 + 0.25 / 0.75, 3);
+  expect(paramAt(own, "moreMasks.b.y", 30)).toBeCloseTo(0, 4);
+  expect(Object.keys(own.keyframes!).sort()).toEqual(["moreMasks.b.x", "moreMasks.b.y", "transform.scale"]);
+  // From above, the mask follows the subject as it is drawn on the canvas.
+  const over = { ...createAdjustmentClip(0, 60), mask: { ...newMask("circle", 16 / 9), x: 0.2 } };
+  const at = (f: number) => { const l = layerAt(p, video, f)!, s = pointAt(path, l.source.kind === "video" ? l.source.time : 0); return onCanvas(p, video, l, s.x, s.y); };
+  const keyed = { ...over, keyframes: { "mask.x": pinKeys(p, video, path, over, 0, "mask").x, "mask.y": pinKeys(p, video, path, over, 0, "mask").y } };
+  expect(paramAt(keyed, "mask.x", 45) - 0.2).toBeCloseTo((at(45).x - at(0).x) / p.width, 3);
+  expect(paramAt(keyed, "mask.y", 45)).toBeCloseTo((at(45).y - at(0).y) / p.height, 3);
+});
+
+it("takes the middle of a mask as the subject, in the picture under it", () => {
+  const { p, video } = setup();
+  const near = (r: object | null, want: Record<string, number>) => expect(r).toEqual(Object.fromEntries(Object.entries(want).map(([k, v]) => [k, expect.closeTo(v, 5)])));
+  const m = { ...newMask("circle", 16 / 9), x: 0.1, y: -0.2, width: 0.2, height: 0.4 };
+  // On its own picture, a cropped one: fractions of what is left of it.
+  near(maskRegion(p, video, m, video, 0), { x: 0.6 - 0.07, y: 0.3 - 0.14, w: 0.14, h: 0.28 });
+  const cropped = { ...video, crop: { left: 0.5, right: 0, top: 0, bottom: 0 } };
+  near(maskRegion(p, cropped, m, cropped, 0), { x: 0.8 - 0.035, y: 0.3 - 0.14, w: 0.07, h: 0.28 });
+  // An adjustment's mask is on the canvas, over a video half its size.
+  const small = { ...video, transform: { ...video.transform, scale: 0.5 } };
+  const q = { ...p, tracks: [{ ...p.tracks[0], clips: [small] }, ...p.tracks.slice(1)] };
+  near(maskRegion(q, createAdjustmentClip(0, 60), m, small, 0), { x: 0.7 - 0.14, y: 0.1 - 0.1, w: 0.28, h: 0.38 });
+  // A line has no box of its own; off the picture there is nothing to follow.
+  near(maskRegion(p, video, { ...newMask("linear", 1), x: 0 }, video, 0), { x: 0.5 - (0.7 / 12) * (9 / 16), y: 0.5 - 0.7 / 12, w: (1.4 / 12) * (9 / 16), h: 1.4 / 12 });
+  expect(maskRegion(q, createAdjustmentClip(0, 60), { ...m, x: 0.45 }, small, 0)).toBeNull();
 });

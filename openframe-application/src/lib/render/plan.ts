@@ -7,6 +7,8 @@
 import { DEFAULT_ADJUST } from "../project/defaults";
 import { ANIMATIONS, effectDefaults, FILTERS, IDENTITY_ANIM, type AnimState } from "../catalog";
 import { resolveGrade, type GradeParams } from "../grade";
+import { resolveKeys } from "../lumaKey";
+import { MASK_PARAMS, maskPath, masksOf } from "../mask";
 import { ease, paramAt } from "../keyframes";
 import { findCompound, getAsset, sourceTimeAt, timelineEnd } from "../project/ops";
 import { correctionAt } from "../analysis/stabilize";
@@ -35,6 +37,7 @@ import type {
   EdgeMode,
   Effect,
   Id,
+  LumaKey,
   Mask,
   MatteMode,
   Project,
@@ -110,7 +113,10 @@ export interface Layer {
   grade?: GradeParams;
   effects: ResolvedEffect[];
   mask?: Mask;
+  /** The masks after the first, in order (ADR-167). */
+  moreMasks?: Mask[];
   chromaKey?: ChromaKey;
+  lumaKey?: LumaKey;
   /** Remove background: the matte video and the time in it that matches
    * the source frame (ADR-033). */
   matte?: { src: string; time: number };
@@ -150,6 +156,7 @@ export type PlanItem =
   | {
       kind: "adjust";
       mask?: Mask;
+      moreMasks?: Mask[];
       clipId: Id;
       opacity: number;
       adjust: Adjust;
@@ -191,17 +198,15 @@ function resolveEffects(clip: Clip & { effects: { id: Id; type: string; enabled:
     }));
 }
 
-/** The mask's numbers that animate (CapCut keys every mask parameter). */
-const MASK_PARAMS = ["x", "y", "width", "height", "rotation", "feather", "radius"] as const;
-
-/** The clip's mask at frame r, keyframes applied; the stored object when
- * nothing on it is animated. */
-export function resolveMask(clip: VisualClip | AdjustmentClip, r: number): Mask | undefined {
-  const m = clip.mask;
-  if (!m || !MASK_PARAMS.some((k) => clip.keyframes?.[`mask.${k}`]?.length)) return m;
-  const out = { ...m };
-  for (const k of MASK_PARAMS) if (m[k] !== undefined || clip.keyframes?.[`mask.${k}`]?.length) out[k] = paramAt(clip, `mask.${k}`, r);
-  return out;
+/** The clip's masks at frame r, keyframes applied (CapCut keys every mask
+ * parameter); the stored object for one nothing on is animated. */
+export function resolveMasks(clip: VisualClip | AdjustmentClip, r: number): { mask?: Mask; moreMasks?: Mask[] } {
+  const [mask, ...more] = masksOf(clip).map((m, i) => {
+    const at = maskPath(clip, i);
+    const keyed = MASK_PARAMS.filter((k) => clip.keyframes?.[`${at}.${k}`]?.length);
+    return keyed.length ? { ...m, ...Object.fromEntries(keyed.map((k) => [k, paramAt(clip, `${at}.${k}`, r)])) } : m;
+  });
+  return { ...(mask ? { mask } : {}), ...(more.length ? { moreMasks: more } : {}) };
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -409,8 +414,8 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
     tone,
     grade: resolveGrade(p, clip, r),
     effects: resolveEffects(clip, r),
-    mask: resolveMask(clip, r),
-    chromaKey: clip.chromaKey?.enabled ? clip.chromaKey : undefined,
+    ...resolveMasks(clip, r),
+    ...resolveKeys(clip, r),
     // Matte frames carry their source frame's timestamp minus `from`, so
     // the same lookup (quarter frame past the edge) lands on the same frame.
     // Past the matte (a clip trimmed longer since) the picture shows whole,
@@ -467,7 +472,7 @@ export function anchorShift(
 export function canvasLayer(p: Project, clip: VisualClip, layer: Layer): Layer | null {
   const fill = clip.canvas;
   if (!fill) return null;
-  const base: Layer = { ...layer, clipId: `${layer.clipId}#canvas`, x: 0, y: 0, rotation: 0, flipX: false, flipY: false, opacity: 1, blend: "normal", mask: undefined, chromaKey: undefined, matte: undefined, effects: [], blur: 0, shadow: undefined, border: undefined, tilt: undefined };
+  const base: Layer = { ...layer, clipId: `${layer.clipId}#canvas`, x: 0, y: 0, rotation: 0, flipX: false, flipY: false, opacity: 1, blend: "normal", mask: undefined, moreMasks: undefined, chromaKey: undefined, lumaKey: undefined, matte: undefined, effects: [], blur: 0, shadow: undefined, border: undefined, tilt: undefined };
   if (fill.type === "color") return { ...base, scale: 1, scaleY: undefined, crop: { left: 0, top: 0, right: 0, bottom: 0 }, motion: undefined, edge: undefined, trackMatte: undefined, adjust: { ...DEFAULT_ADJUST }, grade: undefined, tone: undefined, source: { kind: "color", color: fill.color } };
   if (clip.type !== "video" && clip.type !== "image") return null;
   const a = getAsset(p, clip.assetId);
@@ -583,7 +588,7 @@ function planTracks(p: Project, tracks: Track[], f: number, prefix: string, dept
       const { adjust, tone } = resolveAdjust(a, r);
       items.push({
         kind: "adjust",
-        mask: resolveMask(a, r),
+        ...resolveMasks(a, r),
         clipId: prefix + a.id,
         opacity: Math.max(0, Math.min(1, paramAt(a, "opacity", r))),
         adjust,

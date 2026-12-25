@@ -14,7 +14,7 @@ const LABELS: Record<string, string> = {
   set_pitch: "Pitch", apply_voice_preset: "Voice changer",
   add_media_clip: "Add clip", set_param: "Change parameter", set_text: "Edit text",
   set_project: "Project settings", batch: "Edit clips", edit_compound: "Edit compound clip",
-  set_hsl: "Change HSL", apply_lut: "Apply LUT", set_chroma_key: "Change chroma key",
+  set_hsl: "Change HSL", apply_lut: "Apply LUT", set_chroma_key: "Change chroma key", set_luma_key: "Change luma key",
   set_colorize: "Colorize", set_crossfade: "Crossfade", set_anchor: "Pin to footage",
   edit_track: "Edit track", edit_markers: "Edit markers",
 };
