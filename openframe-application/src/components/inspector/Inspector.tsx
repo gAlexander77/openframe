@@ -515,8 +515,8 @@ function AdjustmentMaskTab({ clip }: { clip: Clip }) {
   return <MaskSection clip={clip} />;
 }
 
-/** Premiere's Track mask (ADR-167): the mask follows what it covers, from
- * the playhead on. */
+/** Premiere's Track mask (ADR-167, ADR-174): the mask follows what it covers,
+ * its size and angle too, from the playhead on. */
 function MaskTracking({ clip, nth }: { clip: Clip; nth: number }) {
   const why = useEditor((s) => cannotTrack(s.project, clip.id, s.playhead, "mask", nth));
   const job = useTracking();
@@ -524,7 +524,7 @@ function MaskTracking({ clip, nth }: { clip: Clip; nth: number }) {
   return (
     <>
       <p className="insp-hint" role={mine ? "status" : undefined}>
-        {mine ? `Following… ${Math.round(job.progress * 100)}%` : (why ?? "Track mask keeps it on what it covers now, a face or a sign, from the playhead on.")}
+        {mine ? `Following… ${Math.round(job.progress * 100)}%` : (why ?? "Track mask keeps it on what it covers now, a face or a sign, from the playhead on, and sizes and turns it with that.")}
       </p>
       <div className="insp-actions">
         {mine ? (

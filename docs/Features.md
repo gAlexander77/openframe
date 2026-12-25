@@ -1355,8 +1355,9 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   **Track mask** (Premiere's; in the Mask tab, `pin_to_footage` with
   `follow: {mask}`) moves a mask instead, on what it covers: a blur on an
   adjustment layer stays on a face, a cutout stays on its subject. The mask
-  is the box, so there is none to place. Position only: the mask keeps its
-  size as the subject comes closer.
+  is the box, so there is none to place. It grows, shrinks and turns with
+  the subject, and gets no size or rotation keys when the subject does not
+  ([[ADR-174 A tracked mask grows and turns with its subject]]).
 - **Sync audio by waveform** (CapCut's Sync video and audio, Resolve's
   Auto Sync Audio > Based on Waveform; `sync_audio`): select a separately
   recorded sound (a lav, a recorder) and its video, right-click, and

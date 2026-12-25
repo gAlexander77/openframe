@@ -1150,14 +1150,14 @@ APP_TOOLS.push(
   {
     name: "track_motion",
     description:
-      "Pin a title, sticker or picture to a moving subject in the video under it (CapCut's Tracking): follows the subject from `at` to the end of the shorter clip on this computer and writes the layer's position keyframes, keeping the layer's offset from the subject. box is the subject in fractions of the video's picture (x, y its top-left corner); without it, a box around the layer's own center. mask moves one of the clip's masks instead, on what it covers, so a blur or a grade stays on a face or a sign; the clip may then be an adjustment layer. One undoable edit.",
+      "Pin a title, sticker or picture to a moving subject in the video under it (CapCut's Tracking): follows the subject from `at` to the end of the shorter clip on this computer and writes the layer's position keyframes, keeping the layer's offset from the subject. box is the subject in fractions of the video's picture (x, y its top-left corner); without it, a box around the layer's own center. mask keeps one of the clip's masks on what it covers instead, growing, shrinking and turning with it, so a blur or a grade stays on a face or a sign; the clip may then be an adjustment layer. Its answer's keyed names the mask's numbers that got keyframes: x and y alone when the subject kept its size and angle. One undoable edit.",
     inputSchema: obj(
       {
         clip_id: { type: "string", description: "The layer to pin (title, sticker, picture or video), or the clip with the mask" },
         at: { type: "number", minimum: 0, description: "Timeline seconds to start from; default the playhead" },
         box: { ...obj({ x: { type: "number", description: "Left edge, a fraction of the picture's width" }, y: { type: "number", description: "Top edge, a fraction of its height" }, w: { type: "number", description: "Width, a fraction of the picture's width" }, h: { type: "number", description: "Height, a fraction of its height" } }, ["x", "y", "w", "h"]), description: "The subject, as a rectangle of the video's picture" },
         video_clip_id: { type: "string", description: "The video to follow; default the one under the layer (main track first)" },
-        mask: { type: "integer", minimum: 1, description: "Move this mask of the clip, not the clip: 1 the first. The subject is what the mask covers unless box says; a video's own mask follows its own picture" },
+        mask: { type: "integer", minimum: 1, description: "Move, size and turn this mask of the clip, not the clip: 1 the first. The subject is what the mask covers unless box says; a video's own mask follows its own picture" },
       },
       ["clip_id"],
     ),

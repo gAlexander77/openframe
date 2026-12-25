@@ -5,7 +5,10 @@
 // the title has moved 60/960 of the canvas right and not at all down, in
 // one undo step, with a few keyframes rather than one a frame. Then the same
 // for masks (ADR-167): a blur's, on an adjustment layer, by its button, and
-// the video's own second one, by an agent's call.
+// the video's own second one, by an agent's call. Last, a subject that comes
+// closer and turns (ADR-174), made here with ffmpeg: its mask grows and turns
+// with it, on its own picture and from above a mirrored half-size one, and a
+// locked track is refused. Needs ffmpeg on PATH.
 async (page) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.reload();
@@ -91,6 +94,64 @@ async (page) => {
     return { r, path: `moreMasks.${c.moreMasks[0].id}.x`, keyed: Object.keys(c.keyframes), missing };
   }, ids.video);
   const sx = await at(ids.video, second.path);
-  details.ownMask = { ok: Math.abs(sx[1] - sx[0] - 60 / 960) < 0.004 && second.keyed.length === 2 && second.r.keys < 20 && second.missing === "This clip has no mask 3", x: sx, ...second };
+  details.ownMask = { ok: Math.abs(sx[1] - sx[0] - 60 / 960) < 0.004 && second.keyed.length === 2 && second.r.keyed?.join() === "x,y" && second.r.keys < 20 && second.missing === "This clip has no mask 3", x: sx, ...second };
+
+  // A round cut of one photo, 110 pixels in radius around (700, 311) of it,
+  // slides over another, doubles in size and turns 30 degrees in 90 frames.
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  fs.mkdirSync("__REPO__/scratch/motion-tracking", { recursive: true });
+  const going = (n) => ({ x: 420 + 4.5 * n, y: 340 + 50 * Math.sin(n / 18), size: 1 + n / 89, turn: (30 * n) / 89 });
+  const [cx, cy, s, a] = ["(420+4.5*(on-1))", "(340+50*sin((on-1)/18))", "(1+(on-1)/89)", "(30*(on-1)/89*PI/180)"];
+  // Where in the cut each corner of the frame is taken from.
+  const corners = [[0, 0], [1280, 0], [0, 720], [1280, 720]].map(([X, Y], i) => `x${i}='700+(cos${a}*(${X}-${cx})+sin${a}*(${Y}-${cy}))/${s}':y${i}='311+(cos${a}*(${Y}-${cy})-sin${a}*(${X}-${cx}))/${s}'`).join(":");
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-loop", "1", "-r", "30", "-i", "__REPO__/fixtures/media/photo.jpg", "-i", "__REPO__/fixtures/media/_cc0-portrait.jpg", "-filter_complex",
+    `[1:v]scale=1280:-2,crop=1280:720:0:0,format=yuva444p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*lte(hypot(X-700,Y-311),110)',loop=-1:size=1,setpts=N/30/TB,fps=30,perspective=${corners}:interpolation=cubic:eval=frame[cut];[0:v]scale=1280:720,format=yuv444p[under];[under][cut]overlay,format=yuv420p`,
+    "-frames:v", "90", "-c:v", "libx264", "-crf", "20", "-g", "30", "__REPO__/scratch/motion-tracking/closer.mp4"], { timeout: 120000 });
+  // The most a mask's edge is off the subject's, in canvas pixels, given where
+  // its picture puts the subject.
+  const off = (rows, seen) => Math.max(...rows.map(([x, y, w, h, r], n) => {
+    const g = seen(going(n)), t = ((r - g.turn) * Math.PI) / 180;
+    return Math.hypot((x + 0.5) * 1920 - g.x, (y + 0.5) * 1080 - g.y) + g.r * Math.max(...[w * 1920, h * 1080].map((d) => Math.hypot((d / 2 / g.r) * Math.cos(t) - 1, (d / 2 / g.r) * Math.sin(t))));
+  }));
+  const own = ({ x, y, size, turn }) => ({ x: x * 1.5, y: y * 1.5, r: 165 * size, turn });
+  const above = (g) => { const o = own(g); return { x: 960 + 192 - (o.x - 960) / 2, y: 540 + (o.y - 540) / 2, r: o.r / 2, turn: -o.turn }; };
+  const closer = await page.evaluate(async ([first, over]) => {
+    const api = window.videoEditor;
+    const clips = () => api.project().tracks.flatMap((t) => t.clips);
+    api.exec("delete_clips", { clip_ids: clips().map((c) => c.id) });
+    const [v] = await api.import([{ name: "closer.mp4", src: `${location.origin}/scratch/motion-tracking/closer.mp4` }]);
+    api.exec("add_media_clip", { asset_id: v.id, start: 0 });
+    const video = clips()[0].id;
+    const mask = (id, g) => api.exec("set_mask", { clip_ids: [id], shape: "circle", width: (2 * g.r) / 1920, height: (2 * g.r) / 1080, x: g.x / 1920 - 0.5, y: g.y / 1080 - 0.5, feather: 0 });
+    const rows = (id) => Array.from({ length: 90 }, (_, f) => ["x", "y", "width", "height", "rotation"].map((k) => api.paramAt(id, `mask.${k}`, f)));
+    mask(video, first);
+    const r = await api.ai.trackMotion(video, { mask: 1, at: 0 });
+    const own = { rows: rows(video), r };
+    api.exec("set_mask", { clip_ids: [video], shape: "none" });
+    api.exec("set_param", { clip_ids: [video], path: "transform.x", value: 0.1 });
+    api.exec("set_param", { clip_ids: [video], path: "transform.scale", value: 0.5 });
+    api.exec("set_flip", { clip_ids: [video], horizontal: true });
+    api.exec("add_adjustment_clip", { start: 0, duration: 3 });
+    const id = clips().find((c) => c.type === "adjustment").id;
+    api.exec("add_effect", { clip_id: id, type: "blur", params: { amount: 80 } });
+    mask(id, over);
+    const track = api.project().tracks.find((t) => t.clips.some((c) => c.id === id)).id;
+    api.exec("update_track", { track_id: track, locked: true });
+    const locked = await api.ai.trackMotion(id, { mask: 1, at: 0 }).then(() => "", (e) => e.message);
+    const untouched = !clips().find((c) => c.id === id).keyframes;
+    api.exec("update_track", { track_id: track, locked: false });
+    const up = await api.ai.trackMotion(id, { mask: 1, at: 0 });
+    return { own, above: { rows: rows(id), r: up }, locked, untouched };
+  }, [own(going(0)), above(going(0))]);
+  for (const [name, seen] of [["own", own], ["above", above]]) {
+    const { rows, r } = closer[name], most = off(rows, seen);
+    details[`${name}MaskGrowsAndTurns`] = { ok: most < 5 && r.lost === 0 && r.keyed?.join() === "x,y,width,height,rotation", off: most, first: rows[0], last: rows[89], ...r };
+  }
+  details.lockedRefused = { ok: /is locked/.test(closer.locked) && closer.untouched, said: closer.locked };
+  for (const f of [0, 89]) {
+    await page.evaluate(async (f) => { window.videoEditor.seek(f); await window.videoEditor.rendered(); }, f);
+    await page.screenshot({ path: `__REPO__/scratch/motion-tracking-closer-${f}.png` });
+  }
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

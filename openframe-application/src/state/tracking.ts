@@ -6,14 +6,15 @@
 // ("center", centerKeys), as one undo step. While a box is being placed,
 // the viewer draws it (TrackBoxOverlay) instead of the transform handles.
 // A mask is its own box ("mask", ADR-167): what it covers is followed, on
-// the clip's own video or the one under it, and the mask gets the keys.
+// the clip's own video or the one under it, and the mask gets the keys, for
+// its size and angle too when the subject's change (ADR-174).
 
 import { useSyncExternalStore } from "react";
 import { frameGrays } from "../engine/analyze";
-import { BoxTracker, LOST } from "../lib/analysis/track";
+import { BoxTracker, LOST, settled, ShapeTracker, type Shaped, type Tracked } from "../lib/analysis/track";
 import { frameClips, type Region } from "../lib/align";
-import { bridge, centerKeys, inSource, maskRegion, pin, pinKeys, type Path } from "../lib/follow";
-import { getPath } from "../lib/keyframes";
+import { bridge, centerKeys, inSource, maskKeys, maskRegion, pin, pinKeys, type Path, type PinKeys } from "../lib/follow";
+import { LockedTrackError } from "../lib/commands";
 import { maskPath, masksOf } from "../lib/mask";
 import * as ops from "../lib/project/ops";
 import type { AdjustmentClip, Asset, Clip, Id, Project, VideoClip, VisualClip } from "../lib/project/types";
@@ -21,6 +22,7 @@ import { layerAt, resolveMasks } from "../lib/render/plan";
 import { fittedSize, sourceSize } from "../lib/render/size";
 import { framesToSeconds, secondsToFrames } from "../lib/time";
 import { run } from "./actions";
+import { sayRefused } from "./lockNotice";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
 import { dismiss, toast, updateToast } from "./toast";
@@ -130,10 +132,11 @@ function regionOf(p: Project, video: VideoClip, f: number, b: { cx: number; cy: 
 
 /**
  * Follow `region` (source fractions) through `video` from timeline frame
- * `from` to `end`: the subject's center per decoded frame, and how many
- * frames it was not seen on (bridged to where it is found again).
+ * `from` to `end`: the subject's center per decoded frame, with `shape` its
+ * size and angle too, and how many frames it was not seen on (bridged to
+ * where it is found again).
  */
-export async function trackPath(p: Project, video: VideoClip, asset: Asset, region: Region, from: number, end: number, onProgress: (x: number) => void, signal: AbortSignal): Promise<{ path: Path; lost: number }> {
+export async function trackPath(p: Project, video: VideoClip, asset: Asset, region: Region, from: number, end: number, onProgress: (x: number) => void, signal: AbortSignal, shape = false): Promise<{ path: Path; lost: number }> {
   const src = sourceSize(p, video);
   const ah = Math.max(16, Math.round((AW * src.h) / src.w / 2) * 2);
   const first = layerAt(p, video, from)!, last = layerAt(p, video, end - 1)!;
@@ -141,13 +144,15 @@ export async function trackPath(p: Project, video: VideoClip, asset: Asset, regi
   const t0 = (first.source.kind === "video" ? first.source.time : video.in) - step / 2;
   const t1 = (last.source.kind === "video" ? last.source.time : t0) + step;
   const path: Path = { times: [], x: [], y: [] };
+  const scale: number[] = [1], turn: number[] = [0];
   const lost: boolean[] = [];
-  let tracker: BoxTracker | null = null;
+  const box = { x: region.x * AW, y: region.y * ah, w: region.w * AW, h: region.h * ah };
+  let tracker: { next(gray: Uint8Array): Tracked | Shaped } | null = null;
   await frameGrays(asset, Math.max(0, t0), t1, AW, ah, (t, gray) => {
     path.times.push(t);
     lost.push(false);
     if (!tracker) {
-      tracker = new BoxTracker(gray, AW, ah, { x: region.x * AW, y: region.y * ah, w: region.w * AW, h: region.h * ah });
+      tracker = new (shape ? ShapeTracker : BoxTracker)(gray, AW, ah, box);
       path.x.push(region.x + region.w / 2);
       path.y.push(region.y + region.h / 2);
       return;
@@ -156,21 +161,25 @@ export async function trackPath(p: Project, video: VideoClip, asset: Asset, regi
     if (r.score < LOST) lost[lost.length - 1] = true;
     path.x.push(r.x / AW);
     path.y.push(r.y / ah);
+    if (!("scale" in r)) return;
+    // Turns add up past half a turn.
+    const more = r.turn - turn.at(-1)!;
+    scale.push(r.scale);
+    turn.push(r.turn - 2 * Math.PI * Math.round(more / (2 * Math.PI)));
   }, onProgress, signal);
   signal.throwIfAborted();
   if (path.times.length < 2) throw new Error("The video is too short to track there");
+  const reach = Math.hypot(box.w, box.h) / 2;
+  if (shape) Object.assign(path, { scale: settled(scale, 1, reach), turn: settled(turn, 0, reach) });
   return { path: bridge(path, lost), lost: lost.filter(Boolean).length };
 }
 
-/** The edit a finished track makes: pin the target, or its mask at path
- * `mask`, to the tracked path, or
+/** The edit a finished track makes: pin the target to the tracked path, or
  * (center) fill the canvas with the video if it does not already, then
  * keep the subject centered. */
-export function applyTrack(q: Project, targetId: Id, videoId: Id, path: Path, f: number, mode: TrackMode, mask?: string): Project {
+export function applyTrack(q: Project, targetId: Id, videoId: Id, path: Path, f: number, mode: Exclude<TrackMode, "mask">): Project {
   const t = ops.findClip(q, targetId)?.clip, v = ops.findClip(q, videoId)?.clip;
   if (!t || !v || v.type !== "video") return q;
-  // The mask may be gone by the time the tracking is done.
-  if (mask) return t.type === "audio" || getPath(t, `${mask}.x`) === undefined ? q : pin(q, targetId, pinKeys(q, v, path, t, f, mask), mask);
   if (!pinnable(t)) return q;
   if (mode === "pin") return pin(q, targetId, pinKeys(q, v, path, t, f));
   const l = layerAt(q, v, f);
@@ -187,6 +196,9 @@ export interface TrackResult {
   lost: number;
   /** Position keyframes written. */
   keys: number;
+  /** For a mask: which of its numbers got keyframes. Only x and y when the
+   * subject kept its size and angle. */
+  keyed?: string[];
 }
 
 /**
@@ -194,8 +206,8 @@ export interface TrackResult {
  * picture) from `opts.at` (timeline seconds; the playhead) and pin
  * `targetId` to it, or with mode "center" keep it centered in `targetId`
  * (a video) itself, or with `mask` (1 the first) keep that mask of it on
- * what it covers. Without a box, the one being placed in the viewer is
- * used, or else one around the layer's center.
+ * what it covers, sized and turned with it. Without a box, the one being
+ * placed in the viewer is used, or else one around the layer's center.
  */
 export async function trackMotion(targetId?: Id, opts: { box?: Region; at?: number; videoId?: Id; mode?: TrackMode; mask?: number } = {}): Promise<TrackResult> {
   const scope = projectWork.capture();
@@ -209,7 +221,13 @@ export async function trackMotion(targetId?: Id, opts: { box?: Region; at?: numb
   const why = id ? cannotTrack(p, id, f, mode, nth) : "Select a layer to pin";
   if (why) throw new Error(why);
   if (running) throw new Error("Already tracking");
-  const target = ops.findClip(p, id)!.clip as VisualClip | AdjustmentClip;
+  const { track, clip } = ops.findClip(p, id)!, target = clip as VisualClip | AdjustmentClip;
+  if (track.locked) {
+    // Said before the watching, not after it.
+    const locked = new LockedTrackError(track, "pin_to_footage");
+    sayRefused(locked, "");
+    throw locked;
+  }
   const v = mode !== "center" && opts.videoId ? ops.findClip(p, opts.videoId)?.clip : videoFor(p, target, f, mode);
   if (!v || v.type !== "video" || f < v.start || f >= v.start + v.duration) throw new Error("No video to follow at that time");
   const video = v;
@@ -236,7 +254,7 @@ export async function trackMotion(targetId?: Id, opts: { box?: Region; at?: numb
       updateToast(tid, { progress: x });
       if (running) running = { ...running, progress: x };
       changed();
-    }, signal);
+    }, signal, mode === "mask");
   } catch (e) {
     toast(signal.aborted ? "Canceled" : e instanceof Error ? e.message : String(e), signal.aborted ? "info" : "error");
     throw e;
@@ -246,13 +264,22 @@ export async function trackMotion(targetId?: Id, opts: { box?: Region; at?: numb
     changed();
   }
   let keys = 0;
+  let keyed: string[] | undefined;
   store.edit(mode === "center" ? "Reframe" : mask ? "Track mask" : "Track motion", (q) => {
-    const next = applyTrack(q, id, video.id, result.path, f, mode, mask);
+    let next = q;
+    if (mode === "mask") {
+      // The mask, its clip or the video may be gone by the time the tracking is done.
+      const t = ops.findClip(q, id)?.clip, v = ops.findClip(q, video.id)?.clip;
+      const i = t ? masksOf(t).findIndex((_, j) => maskPath(t, j) === mask) : -1;
+      const own: PinKeys = i >= 0 && v?.type === "video" ? maskKeys(q, v, result.path, t as VisualClip | AdjustmentClip, f, i) : { x: [], y: [] };
+      keyed = Object.keys(own).filter((k) => own[k as keyof PinKeys]?.length);
+      next = pin(q, id, own, mask);
+    } else next = applyTrack(q, id, video.id, result.path, f, mode);
     keys = (ops.findClip(next, id)?.clip.keyframes?.[`${mask ?? "transform"}.x`] ?? []).length;
     return next;
   });
   const frames = result.path.times.length, lost = result.lost;
   const done = mode === "center" ? `Reframed on the subject for ${framesToSeconds(end - f, p.fps).toFixed(1)} s` : `${mask ? "The mask follows its" : "Pinned to the"} subject for ${framesToSeconds(end - f, p.fps).toFixed(1)} s`;
   toast(lost > frames / 4 ? `Lost the subject on ${lost} of ${frames} frames; try a bigger box on something with detail` : done, lost > frames / 4 ? "error" : "info");
-  return { frames, lost, keys };
+  return { frames, lost, keys, ...(keyed && { keyed }) };
 }

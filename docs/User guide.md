@@ -201,10 +201,12 @@ says what a mask does with the ones before it: **Add** shows its area too,
 has its own Opacity, Feather, Invert and keyframes.
 
 To keep a mask on something that moves, put it over the subject and choose
-**Track mask**. From the playhead on, the mask follows what it covers and gets
-ordinary position keyframes you can edit. On an adjustment layer it follows
-the video underneath, so a blur stays on a face. It does not grow or turn with
-the subject: key Width, Height or Rotate for that.
+**Track mask**. From the playhead on, the mask follows what it covers, growing,
+shrinking and turning with it, and gets ordinary keyframes you can edit. On an
+adjustment layer it follows the video underneath, so a blur stays on a face.
+To keep the size or the angle as it was, delete the Width and Height or the
+Rotate keyframes. A subject that turns its other side to the camera, or a cut
+inside the clip, still needs a look and a key or two by hand.
 
 To put smoke, sparks or a light leak filmed on black over your video, open
 **Video > Remove BG** and turn on **Luma key**. **Remove: Dark** takes the

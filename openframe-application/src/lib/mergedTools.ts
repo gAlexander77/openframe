@@ -505,7 +505,7 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
     },
     {
       name: "pin_to_footage",
-      description: "Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it, or with mask one of its masks on it (a blur that stays on a face). none unpins them where they are.",
+      description: "Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it, or with mask one of its masks on it, sized and turned with it (a blur that stays on a face); keyed in the answer names the mask's numbers that got keyframes. none unpins them where they are.",
       inputSchema: obj({ clip_ids: ids("The clips to pin (follow takes one)"), anchor: p("set_anchor").anchor, follow: obj({ box: p("track_motion").box, at: { ...p("track_motion").at, description: "Timeline seconds where box is drawn; default the playhead" }, video_clip_id: { ...p("track_motion").video_clip_id, description: "The video with the subject; default the one under the clip" }, mask: p("track_motion").mask }, [], "Track a moving subject to the end of the clip"), none: p("set_anchor").none, wait }, ["clip_ids"]),
       to: (a) => {
         const { clip_ids, follow, wait, ...rest } = a;

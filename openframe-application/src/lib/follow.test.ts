@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-import { bridge, centerKeys, inSource, maskRegion, onCanvas, pin, pinKeys, pointAt, smooth, type Path } from "./follow";
+import { bridge, centerKeys, inSource, maskKeys, maskRegion, onCanvas, pin, pinKeys, pointAt, smooth, type Path, type PinKeys } from "./follow";
 import { paramAt } from "./keyframes";
-import { newMask } from "./mask";
+import { newMask, type MaskShape } from "./mask";
 import { clipForAsset, createAdjustmentClip, createProject, createTextClip } from "./project/defaults";
-import type { Asset, VideoClip } from "./project/types";
-import { layerAt } from "./render/plan";
+import type { AdjustmentClip, Asset, VideoClip } from "./project/types";
+import { layerAt, resolveMasks } from "./render/plan";
 
 const asset: Asset = { id: "v", src: "v.mp4", name: "v", kind: "video", duration: 4, width: 1280, height: 720, fps: 30, hasAudio: false, hasVideo: true };
 function setup() {
@@ -37,6 +37,8 @@ it("carries a path across the frames the subject was hidden on", () => {
   const out = bridge(held, [false, false, true, true, false, false]);
   expect(out.x.map((v) => +v.toFixed(3))).toEqual([0.1, 0.2, 0.4, 0.6, 0.8, 0.8]);
   expect(out.y[2]).toBeCloseTo(0.4, 6);
+  // Its size and angle with it, when they are known.
+  expect(bridge({ ...held, scale: [1, 1, 1, 1, 1.6, 1.6], turn: [0, 0, 0, 0, 0.3, 0.3] }, [false, false, true, true, false, false])).toMatchObject({ scale: [1, 1, expect.closeTo(1.2, 6), expect.closeTo(1.4, 6), 1.6, 1.6], turn: [0, 0, expect.closeTo(0.1, 6), expect.closeTo(0.2, 6), 0.3, 0.3] });
   // Never seen again: held where it was last.
   expect(bridge(held, [false, false, true, true, true, true]).x).toEqual(held.x);
 });
@@ -74,6 +76,14 @@ it("pins a layer to the subject with a few keyframes", () => {
   expect(paramAt(pin(p, text.id, pinKeys(p, video, path, text, 0)).tracks[1].clips[0], "transform.x", 30)).toBeCloseTo(-0.1 + 0.125, 3);
 });
 
+it("pins to the subject on the frame shown, not a quarter of one ahead", () => {
+  const { p, video, text } = setup();
+  // Still for a second, then on its way.
+  const late: Path = { times: [0, 1, 2], x: [0.25, 0.25, 0.75], y: [0.5, 0.5, 0.5] };
+  const t = pin(p, text.id, pinKeys(p, video, late, text, 0)).tracks[1].clips[0];
+  expect(paramAt(t, "transform.x", 45)).toBeCloseTo(-0.1 + 0.25, 3);
+});
+
 it("starts from the playhead and keeps the keys before it", () => {
   const { p, video, text } = setup();
   text.keyframes = { "transform.x": [{ f: 0, v: -0.4 }, { f: 30, v: -0.1 }, { f: 80, v: 0.3 }] };
@@ -83,7 +93,6 @@ it("starts from the playhead and keeps the keys before it", () => {
   expect(keys[1].f).toBe(30);
   expect(keys[1].v).toBeCloseTo(-0.1);
   // Past the path's end (2 s) the subject holds, so the pin does too.
-  // (The source frame is read a quarter frame in: 1.008 s at frame 30.)
   expect(paramAt(q.tracks[1].clips[0], "transform.x", 85)).toBeCloseTo(-0.1 + 0.25, 2);
 });
 
@@ -101,9 +110,9 @@ it("reframes a wide shot onto a tall canvas, following the subject but never pas
   // picture's width is in canvas widths.
   const shown = 1280 * (1080 / 1280) * video.transform.scale; // picture width on canvas
   expect(paramAt(v, "transform.x", 0)).toBeCloseTo((0.25 * shown) / 1080, 1);
-  // Halfway (1 s), the subject is at the picture's center: no shift but
-  // the quarter frame the plan reads ahead (7 canvas pixels here).
-  expect(paramAt(v, "transform.x", 30)).toBeCloseTo(0, 1);
+  // Halfway (1 s), the subject is at the picture's center: no shift, though
+  // the plan looks the frame up a quarter of one late (7 canvas pixels here).
+  expect(paramAt(v, "transform.x", 30)).toBeCloseTo(0, 3);
   // It never slides so far that an edge shows.
   const room = (shown - 1080) / 2160;
   for (const k of keys.x) expect(Math.abs(k.v)).toBeLessThanOrEqual(room + 1e-6);
@@ -118,17 +127,88 @@ it("moves a mask with what it covers, on the video's own picture or from an adju
   Object.assign(video, { crop: { left: 0.25, right: 0, top: 0, bottom: 0 }, mask: newMask("circle", 1), moreMasks: [{ ...newMask("rectangle", 1), x: -0.3, id: "b" }] });
   Object.assign(video.transform, { flipX: true, scale: 0.5, x: 0.1 });
   video.keyframes = { "transform.scale": [{ f: 0, v: 0.5 }, { f: 90, v: 0.8 }] };
-  const own = pin(p, video.id, pinKeys(p, video, path, video, 0, "moreMasks.b"), "moreMasks.b").tracks[0].clips[0];
+  const own = pin(p, video.id, maskKeys(p, video, path, video, 0, 1), "moreMasks.b").tracks[0].clips[0];
   expect(paramAt(own, "moreMasks.b.x", 0)).toBeCloseTo(-0.3, 4);
   expect(paramAt(own, "moreMasks.b.x", 30)).toBeCloseTo(-0.3 + 0.25 / 0.75, 3);
   expect(paramAt(own, "moreMasks.b.y", 30)).toBeCloseTo(0, 4);
   expect(Object.keys(own.keyframes!).sort()).toEqual(["moreMasks.b.x", "moreMasks.b.y", "transform.scale"]);
   // From above, the mask follows the subject as it is drawn on the canvas.
-  const over = { ...createAdjustmentClip(0, 60), mask: { ...newMask("circle", 16 / 9), x: 0.2 } };
-  const at = (f: number) => { const l = layerAt(p, video, f)!, s = pointAt(path, l.source.kind === "video" ? l.source.time : 0); return onCanvas(p, video, l, s.x, s.y); };
-  const keyed = { ...over, keyframes: { "mask.x": pinKeys(p, video, path, over, 0, "mask").x, "mask.y": pinKeys(p, video, path, over, 0, "mask").y } };
-  expect(paramAt(keyed, "mask.x", 45) - 0.2).toBeCloseTo((at(45).x - at(0).x) / p.width, 3);
+  const at = (f: number) => { const l = layerAt(p, video, f)!, s = pointAt(path, f / 30); return onCanvas(p, video, l, s.x, s.y); };
+  const x0 = at(0).x / p.width - 0.5, over = { ...createAdjustmentClip(0, 60), mask: { ...newMask("circle", 16 / 9), x: x0 } };
+  const keyed = { ...over, keyframes: { "mask.x": maskKeys(p, video, path, over, 0, 0).x, "mask.y": maskKeys(p, video, path, over, 0, 0).y } };
+  expect(paramAt(keyed, "mask.x", 45) - x0).toBeCloseTo((at(45).x - at(0).x) / p.width, 3);
   expect(paramAt(keyed, "mask.y", 45)).toBeCloseTo((at(45).y - at(0).y) / p.height, 3);
+});
+
+// The same, twice the size and 40 degrees round by the end.
+const growing: Path = { ...path, scale: [1, 2], turn: [0, (40 * Math.PI) / 180] };
+/** The clip with these keys on a mask of it. */
+const keyed = (c: VideoClip | AdjustmentClip, keys: PinKeys, at = "mask") => ({ ...c, keyframes: { ...c.keyframes, ...Object.fromEntries(Object.entries(keys).map(([k, v]) => [`${at}.${k}`, v])) } });
+
+it("grows and turns a mask with its subject, as if drawn on it (ADR-174)", () => {
+  const { p, video } = setup();
+  // A quarter off the subject's middle, so its center swings round it too.
+  Object.assign(video, { crop: { left: 0.2, right: 0, top: 0, bottom: 0.1 }, mask: { ...newMask("rectangle", 1), x: -0.2, y: 0.1, width: 0.2, height: 0.3, rotation: 10 } });
+  Object.assign(video.transform, { flipX: true, rotation: 25, scale: 0.6 });
+  const own = keyed(video, maskKeys(p, video, growing, video, 0, 0));
+  expect(Object.keys(own.keyframes!).sort()).toEqual(["mask.height", "mask.rotation", "mask.width", "mask.x", "mask.y"]);
+  // A steady change is a few keys, not one a frame.
+  for (const k of ["width", "height", "rotation"]) expect(own.keyframes![`mask.${k}`].length).toBeLessThan(12);
+  // Any point of the mask is on the same point of the subject at every frame:
+  // its corners, carried to the subject's own axes.
+  const W = asset.width!, H = asset.height!;
+  const corner = (f: number, i: number, j: number) => {
+    const m = resolveMasks(own, f).mask!, r = (m.rotation * Math.PI) / 180, kw = 0.8, kh = 0.9;
+    const x = (i * m.width * kw * W) / 2, y = (j * m.height * kh * H) / 2;
+    const px = (0.2 + (0.5 + m.x) * kw) * W + Math.cos(r) * x - Math.sin(r) * y, py = (0.5 + m.y) * kh * H + Math.sin(r) * x + Math.cos(r) * y;
+    const s = pointAt(growing, f / 30), dx = px - s.x * W, dy = py - s.y * H, c = Math.cos(s.turn) / s.scale, d = Math.sin(s.turn) / s.scale;
+    return [c * dx + d * dy, -d * dx + c * dy];
+  };
+  for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const first = corner(0, i, j);
+    for (const f of [13, 30, 47, 59]) corner(f, i, j).forEach((v, k) => expect(Math.abs(v - first[k])).toBeLessThan(2));
+  }
+});
+
+it("sizes and turns a mask over a video by what is seen of it, through a zoom, a flip and a speed", () => {
+  const { p, video } = setup();
+  Object.assign(video, { speed: 2, duration: 60 });
+  Object.assign(video.transform, { flipX: true });
+  video.keyframes = { "transform.scale": [{ f: 0, v: 1 }, { f: 30, v: 1.5 }] };
+  const over = { ...createAdjustmentClip(0, 60), mask: { ...newMask("star", 16 / 9), x: 0.25, y: 0, rotation: 5 } };
+  const own = keyed(over, maskKeys(p, video, growing, over, 0, 0));
+  // At twice the speed frame 20 is two thirds of the way through the path, a
+  // subject 5/3 its size on a picture 4/3 its own; mirrored, it turns the
+  // other way.
+  const m = resolveMasks(own, 20).mask!;
+  expect(m.width / over.mask.width).toBeCloseTo(20 / 9, 1);
+  expect(m.height / over.mask.height).toBeCloseTo(20 / 9, 1);
+  expect(Math.abs(m.rotation - (5 - 80 / 3))).toBeLessThan(0.3);
+  expect(Math.abs(m.x - -1 / 9)).toBeLessThan(0.002);
+  // A subject that keeps its size and angle, on a picture that keeps its own:
+  // position keys alone.
+  video.keyframes = {};
+  expect(Object.keys(maskKeys(p, video, path, over, 0, 0))).toEqual(["x", "y"]);
+});
+
+it("writes only what a shape has, and replaces the keys that were there", () => {
+  const { p, video } = setup();
+  const of = (shape: MaskShape, more = {}) => ({ ...video, mask: { ...newMask(shape, 16 / 9), ...more } });
+  const names = (c: VideoClip, by = growing, from = 0) => Object.keys(maskKeys(p, video, by, c, from, 0)).slice(2);
+  expect(names(of("linear"))).toEqual(["rotation"]);
+  expect(names(of("mirror"))).toEqual(["height", "rotation"]);
+  expect(names(of("circle"))).toEqual(["width", "height", "rotation"]);
+  // From the playhead on, from the size the mask has there by its own keys;
+  // those before it stay.
+  const c = { ...of("circle", { width: 0.2 }), keyframes: { "mask.width": [{ f: 0, v: 0.1 }, { f: 20, v: 0.4 }, { f: 80, v: 0.9 }] } };
+  const after = pin({ ...p, tracks: [{ ...p.tracks[0], clips: [c] }] }, c.id, maskKeys(p, video, growing, c, 30, 0), "mask").tracks[0].clips[0];
+  const w = after.keyframes!["mask.width"], here = paramAt(c, "mask.width", 30);
+  expect(w.slice(0, 2)).toEqual(c.keyframes["mask.width"].slice(0, 2));
+  expect(w[2]).toEqual({ f: 30, v: expect.closeTo(here, 4) });
+  expect(paramAt(after, "mask.width", 60)).toBeCloseTo((here * 2) / 1.5, 2);
+  // Nothing changes size here, so an old track's keys must not go on doing so.
+  expect(maskKeys(p, video, path, c, 30, 0)).toMatchObject({ width: [{ f: 30, v: expect.closeTo(here, 4) }] });
+  expect(names(c, path, 30)).toEqual(["width"]);
 });
 
 it("takes the middle of a mask as the subject, in the picture under it", () => {

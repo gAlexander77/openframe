@@ -80,6 +80,7 @@ clip's the video under it.
   canvas. At full opacity all four blends are within 1.
 - The joined picture is the canvas's size: a hard-edged mask on a picture
   zoomed in four times is a few pixels softer when it is one of several.
-- Tracking moves a mask but does not size or turn it.
+- Tracking moves a mask but does not size or turn it, until
+  [[ADR-174 A tracked mask grows and turns with its subject]].
 - `scripts/drive/keys-and-masks.js` checks the key, the blends and the masks
   against their formulas; `motion-tracking.js` checks the tracked masks.
