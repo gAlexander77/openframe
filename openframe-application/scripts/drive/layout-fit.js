@@ -7,6 +7,9 @@
 // once went above every title and hid them). Undo restores the project.
 // Then the inspector: two clips selected, Fit chosen, the split tile
 // clicked: the same contained layout in one undo step; Fill crops again.
+// Then Subject: the cell of a recording whose person slides right one source
+// pixel a frame follows them, from the inspector and from an agent's
+// follow_subjects alike, in one undo step.
 // The frame is saved to scratch/layout-fit.png.
 async (page) => {
   const fs = await import("node:fs");
@@ -87,6 +90,30 @@ async (page) => {
   p = await project();
   details.inspectorFill = { ok: clip(a).crop.left > 0 || clip(a).crop.top > 0 };
   await json("undo");
+
+  // ---- Subject: the cell keeps the person in it ---------------------------------------
+  // The point of the picture in the cell's middle, by the clip's own values;
+  // the face is 0.44 of the way across on frame 0 and moves 1 of 960 pixels a frame.
+  const followed = () => page.evaluate((id) => [0, 40, 80, 119].map((f) => Math.abs(0.5 + window.videoEditor.paramAt(id, "mask.x", f) - (0.44 + f / 960))), b);
+  // A tall canvas: its side-by-side cells are narrow, so the person leaves a still one.
+  await json("set_project", { width: 1080, height: 1920 });
+  await page.evaluate((ids) => window.videoEditor.select(ids), [a, b]);
+  await page.getByRole("radio", { name: "Fill each cell, following the picture's subject" }).click();
+  await page.getByRole("button", { name: "split vertical", exact: true }).click();
+  await page.waitForFunction(() => window.videoEditor.state().undoLabel === "Apply layout", null, { timeout: 60000 });
+  p = await project();
+  const offs = await followed(), width = clip(b).mask.width;
+  details.inspectorSubject = { ok: offs.every((o) => o < 0.3 * width) && (clip(b).keyframes?.["mask.x"]?.length ?? 0) > 1 && labelRows.every((r) => r < row(b)), offs, width };
+  await page.screenshot({ path: "__REPO__/scratch/layout-subject.png" });
+  await json("undo");
+  const asked = await json("apply_layout", { clip_ids: [a, b], layout: "split-vertical", follow_subjects: true });
+  p = await project();
+  const again = await followed();
+  details.agentSubject = { ok: asked.follows.includes(b) && again.every((o, i) => Math.abs(o - offs[i]) < 1e-9), follows: asked.follows };
+  const refused = await mcp("apply_layout", { clip_ids: [a, b], layout: "split-vertical", follow_subjects: true, fit: "contain" });
+  details.agentRefused = { ok: !!refused.result.isError && /follow_subjects/.test(refused.result.content[0].text), said: refused.result.content[0].text };
+  await json("undo");
+  await json("undo"); // the canvas
   details.undoAll = { ok: before === (await snapshot()) };
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

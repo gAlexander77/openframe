@@ -64,7 +64,7 @@ about 12 points on filmed clips and 28 on synthesized ones, where the subject
 is off center, so they were not taken.
 
 **"high" was wrong in 0 of 27 answers on the halves held out**, and 1 of 64 in
-all. The price is a longer list to look at: 59 of the 77 shots of the real edit.
+all. The price is a longer list to look at: 59 of the 77 shots of that edit.
 
 70 shots of 2.1 s, headless Chromium, other work keeping the CPU at 60 to 100%:
 
@@ -77,6 +77,15 @@ all. The price is a longer list to look at: 59 of the 77 shots of the real edit.
 
 **4K misses the goal of 20 s.** Of 3.4 s a shot, decoding the looks is 2.5,
 checking for cuts 0.7 and the maps 0.2.
+
+## A layout's cells use it too
+
+A cell is a small canvas, so the same finder places the picture in it:
+`apply_layout` with `follow_subjects`, and **Subject** in the inspector's
+Layouts. The points it finds are the `focus` the layout already took
+(ADR-162), straight lines between them, with one on the last frame before a
+cut so the cell jumps on the cut. Bars burned into a picture are left out by
+coming closer. Text and shapes keep their middle.
 
 ## Considered and left out
 

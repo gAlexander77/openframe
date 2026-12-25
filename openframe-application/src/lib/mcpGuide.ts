@@ -92,7 +92,7 @@ export const UNLISTED: Record<string, string> = {
   // picture and motion
   add_keyframe: "set_keyframes keys", move_keyframe: "set_keyframes keys with to", set_keyframe_ease: "set_keyframes keys with ease", remove_keyframes: "set_keyframes remove_at or clear",
   frame_clips: "align_clips frame", distribute_clips: "align_clips distribute", set_uniform_scale: "set_picture uniform_scale", set_flip: "set_picture flip", set_crop: "set_picture crop", set_blend: "set_picture blend", set_canvas_fill: "set_picture canvas_fill",
-  set_chroma_key: "remove_background with color", set_luma_key: "remove_background with luma", set_background_removal: "remove_background with enabled", track_motion: "pin_to_footage follow", set_anchor: "pin_to_footage anchor",
+  set_chroma_key: "remove_background with color", set_luma_key: "remove_background with luma", set_background_removal: "remove_background with enabled", track_motion: "pin_to_footage follow", layout_on_subjects: "apply_layout with follow_subjects", set_anchor: "pin_to_footage anchor",
   stabilize_clip: "clean_up_clip fix shake", reduce_noise: "clean_up_clip fix noise", auto_adjust: "clean_up_clip fix exposure",
   set_shape: "set_picture shape", set_shadow: "set_picture shadow", set_border: "set_picture border", set_tilt: "set_picture tilt", set_motion_blur: "set_picture motion_blur", set_edge_mode: "set_picture edge", set_wiggle: "set_picture wiggle", set_track_matte: "set_mask matte",
   set_speed_curve: "set_speed curve", set_speed_ramp: "set_speed ramp", set_reverse: "set_speed reverse", set_preserve_pitch: "set_speed preserve_pitch", set_frame_blending: "set_speed frame_blending or optical_flow", freeze_frame: "set_speed freeze",

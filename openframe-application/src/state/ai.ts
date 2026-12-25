@@ -21,7 +21,8 @@ import { canvasSize } from "../lib/canvas";
 import { withCanvas } from "../lib/versions";
 import { applyTrack, trackPath } from "./tracking";
 import { lookAtClip } from "./autoFrame";
-import { autoFrame, clipShots, framedByHand, type Framable, type Framed, type ShotFrames, type Sure } from "../lib/autoFrame";
+import { autoFrame, cellFocus, clipShots, framedByHand, type Framable, type Framed, type Shot, type ShotFrames, type Sure } from "../lib/autoFrame";
+import { applyLayout, layoutCells, type Layout, type LayoutOptions } from "../lib/layouts";
 import { pictureInsideBars } from "../lib/analysis/bars";
 import type { Rect01 } from "../lib/analysis/subject";
 import { adoptAndImport } from "./media";
@@ -1527,6 +1528,71 @@ export function reframeScope(): { ids: Id[]; selected: boolean } {
 }
 const framable = (c: Clip): c is Framable => c.type === "video" || c.type === "image";
 
+/** Look at each clip and hand `use` its shots and the part of its picture
+ * inside burned-in bars. One that cannot be read is told to `unread`. */
+async function lookAtShots<T>(p: Project, todo: { clip: Framable; asset: Asset }[], unread: (clip: Framable, why: string) => void, progress: (f: number) => void, signal: AbortSignal, use: (clip: Framable, shots: Shot[], inside?: Rect01) => T): Promise<T[]> {
+  const seenOf = new Map<Id, ShotFrames>();
+  const queue = [...todo];
+  // Two at once: a decoder mostly waits, and a third one gained nothing (ADR-164).
+  await Promise.all([0, 1].map(async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      try {
+        seenOf.set(next.clip.id, await lookAtClip(p, next.clip, next.asset, signal));
+      } catch (e) {
+        signal.throwIfAborted();
+        unread(next.clip, `its picture could not be read: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      progress((1 - queue.length / todo.length) * 0.8);
+    }
+  }));
+  const looks = todo.flatMap((t) => (seenOf.has(t.clip.id) ? [{ ...t, seen: seenOf.get(t.clip.id)! }] : []));
+  // Bars are the file's: every clip of it helps to see them.
+  const bars = new Map<Id, Rect01 | undefined>();
+  for (const { asset, seen } of looks) {
+    if (bars.has(asset.id)) continue;
+    const all = looks.filter((l) => l.asset.id === asset.id).flatMap((l) => l.seen.frames), step = Math.max(1, Math.floor(all.length / 24));
+    const r = pictureInsideBars(all.filter((_, i) => i % step === 0), seen.w, seen.h);
+    bars.set(asset.id, r ? { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h } : undefined);
+  }
+  const out: T[] = [];
+  let drew = performance.now();
+  const pause = async () => {
+    if (performance.now() - drew < 40) return;
+    await new Promise((r) => setTimeout(r, 0)); // let the app draw
+    signal.throwIfAborted();
+    drew = performance.now();
+  };
+  for (const { clip, asset, seen } of looks) {
+    out.push(use(clip, await clipShots(clip.duration, seen, pause), bars.get(asset.id)));
+    progress(0.8 + (0.2 * out.length) / looks.length);
+  }
+  return out;
+}
+
+/** A layout (lib/layouts.ts) whose cells follow the subject of each video
+ * or picture in them, found as Auto reframe finds it. One undo step. */
+export async function layoutOnSubjects(ids: Id[], { layout, ...options }: { layout: Layout } & Omit<LayoutOptions, "focus" | "fit" | "animate" | "background">): Promise<{ follows: Id[]; unread?: string[] }> {
+  const p = store.get().project;
+  applyLayout(p, ids, layout, options); // refused before the look, not after it
+  const cells = new Map(layoutCells(layout, ids.length, p.width, p.height, options.gap, options.margin).map((cell, i) => [ids[i], cell]));
+  const clips = ids.map((id) => ops.findClip(p, id)!.clip);
+  const todo = clips.flatMap((clip) => {
+    const asset = framable(clip) ? ops.getAsset(p, clip.assetId) : undefined;
+    return asset?.width && asset.height ? [{ clip: clip as Framable, asset }] : [];
+  });
+  if (!todo.length) throw new Error("None of these clips is a video or a picture with a subject to follow");
+  const unread: string[] = [];
+  const focus = (await job("reframe", todo[0].clip, "Finding the subjects", (progress, signal) =>
+    lookAtShots(p, todo, (_, why) => unread.push(why), progress, signal, (clip, shots, inside) => cellFocus(p, clip, shots, cells.get(clip.id)!, inside)))).flat();
+  if (!focus.length) refuse(unread[0]);
+  const now = store.get().project;
+  if (clips.some((c) => ops.findClip(now, c.id)?.clip !== c)) refuse("The clips were changed while they were being looked at: choose the layout again");
+  edit("Apply layout", (q) => applyLayout(q, ids, layout, { ...options, focus }));
+  const follows = [...new Set(focus.map((f) => f.clip_id))];
+  finish("reframe", `Laid out on the subject of ${plural(follows.length, "clip")}${unread.length ? `. In another, ${unread[0]}` : ""}`);
+  return { follows, ...(unread.length ? { unread } : {}) };
+}
+
 /**
  * CapCut's and Premiere's Auto reframe: the canvas takes the new shape (its
  * short side kept) and each clip fills it, placed on its subject and
@@ -1564,45 +1630,11 @@ export async function reframeClip(clipId?: Id, opts: ReframeRequest = {}): Promi
   }
 
   const framed = todo.length ? await job("reframe", todo[0].clip, todo.length > 1 ? `Reframing ${todo.length} clips` : `Reframing ${todo[0].asset.name}`, async (progress, signal) => {
-    const seenOf = new Map<Id, ShotFrames>();
-    const queue = [...todo];
-    // Two at once: a decoder mostly waits, and a third one gained nothing (ADR-164).
-    await Promise.all([0, 1].map(async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) {
-        try {
-          seenOf.set(next.clip.id, await lookAtClip(p0, next.clip, next.asset, signal));
-        } catch (e) {
-          signal.throwIfAborted();
-          skipped.push({ clip_id: next.clip.id, why: `its picture could not be read: ${e instanceof Error ? e.message : String(e)}` });
-        }
-        progress((1 - queue.length / todo.length) * 0.8);
-      }
-    }));
-    const looks = todo.flatMap((t) => (seenOf.has(t.clip.id) ? [{ ...t, seen: seenOf.get(t.clip.id)! }] : []));
-    // Bars are the file's: every clip of it helps to see them.
-    const bars = new Map<Id, Rect01 | undefined>();
-    for (const { asset, seen } of looks) {
-      if (bars.has(asset.id)) continue;
-      const all = looks.filter((l) => l.asset.id === asset.id).flatMap((l) => l.seen.frames), step = Math.max(1, Math.floor(all.length / 24));
-      const r = pictureInsideBars(all.filter((_, i) => i % step === 0), seen.w, seen.h);
-      bars.set(asset.id, r ? { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h } : undefined);
-    }
-    const out: { was: Framable; clip: Framable; found: Framed }[] = [];
-    let drew = performance.now();
-    const pause = async () => {
-      if (performance.now() - drew < 40) return;
-      await new Promise((r) => setTimeout(r, 0)); // let the app draw
-      signal.throwIfAborted();
-      drew = performance.now();
-    };
-    for (const { clip, asset, seen } of looks) {
-      const shots = await clipShots(clip.duration, seen, pause);
+    return lookAtShots(p0, todo, (clip, why) => skipped.push({ clip_id: clip.id, why }), progress, signal, (clip, shots, inside) => {
       let found: Framed | undefined;
-      const next = underPunch(clip, (base) => (found = autoFrame(q0, base, shots, { zoom: opts.zoom, inside: bars.get(asset.id) })).clip);
-      out.push({ was: clip, clip: next, found: found! });
-      progress(0.8 + (0.2 * out.length) / looks.length);
-    }
-    return out;
+      const next = underPunch(clip, (base) => (found = autoFrame(q0, base, shots, { zoom: opts.zoom, inside })).clip);
+      return { was: clip, clip: next, found: found! };
+    });
   }) : [];
 
   // One edited while it was being looked at keeps what it has now.

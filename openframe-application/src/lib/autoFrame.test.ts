@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { frameClips } from "./align";
-import { autoFrame, cutAmong, cutSuspects, framedByHand, framingSignature, clipShots, lookFrames, type Shot } from "./autoFrame";
+import { autoFrame, cellFocus, cutAmong, cutSuspects, framedByHand, framingSignature, clipShots, lookFrames, type Shot } from "./autoFrame";
 import { inSource } from "./follow";
 import { paramAt } from "./keyframes";
 import { clipForAsset, createProject } from "./project/defaults";
@@ -126,6 +126,34 @@ describe("a shot framed on its subject", () => {
     const { p, c } = tall();
     c.transform = { ...c.transform, flipX: true };
     expect(Math.abs(shown(p, autoFrame(p, c, await look(120, () => wall([{ u: 0.75 }]))).clip as VideoClip, 0).x - 0.75)).toBeLessThan(0.05);
+  });
+});
+
+describe("a layout's cell on its subject", () => {
+  // Half of a tall canvas, stacked: 1080 by 960, wider than the picture's shape allows.
+  const cell = { w: 1080, h: 960 };
+  it("follows one that walks across, inside the picture", async () => {
+    const { p, c } = tall();
+    const at = (rel: number) => 0.2 + (0.6 * rel) / 119;
+    const points = cellFocus(p, { ...c, start: 30 }, await look(120, (rel) => wall([{ u: at(rel) }])), cell);
+    expect(points.length).toBeGreaterThan(1);
+    // Of the clip's own time on the timeline, and never far from the walker.
+    expect(points[0].at).toBeCloseTo(1, 6);
+    for (const q of points) expect(Math.abs(q.x - Math.min(1 - 0.316, Math.max(0.316, at(q.at! * FPS - 30))))).toBeLessThan(0.2);
+    expect(points[0]).not.toHaveProperty("zoom");
+  });
+  it("jumps on a cut inside the clip, not before it", async () => {
+    const { p, c } = tall();
+    const points = cellFocus(p, c, await look(120, (rel) => wall([{ u: rel < 50 ? 0.35 : 0.65 }], rel < 50 ? WALL : [150, 160, 140]), [50]), cell);
+    expect(points.map((q) => Math.round(q.at! * FPS))).toEqual([0, 49, 50]);
+    expect(points[1].x).toBe(points[0].x);
+    expect(points[2].x - points[1].x).toBeGreaterThan(0.2);
+  });
+  it("comes closer to leave burned-in bars out", async () => {
+    const { p, c } = tall();
+    const seen = await look(120, () => wall([{ u: 0.6 }], WALL, 0.14));
+    const [q] = cellFocus(p, c, seen, cell, { left: 0, top: 0.14, right: 1, bottom: 0.86 });
+    expect(q.zoom).toBeCloseTo(1 / 0.72, 6);
   });
 });
 

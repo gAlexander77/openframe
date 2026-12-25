@@ -186,7 +186,7 @@ async function projectOr(h: McpHost, key: unknown): Promise<SavedProject> {
   return open;
 }
 
-export type AiTool ="findHighlights" | "autoCaptions" | "generateMusic" | "removeSilences" | "removeFillers" | "clipTranscript" | "splitScenes" | "markBeats" | "normalizeLoudness" | "duckUnderSpeech" | "reduceNoise" | "stabilizeClip" | "removeBackground" | "textToSpeech" | "autoAdjustClip" | "matchColor" | "trackMotion" | "syncAudio" | "reframeClip" | "addSoundEffects" | "addAmbience" | "analyzeMusic" | "loudnessReport" | "textBehindSubject" | "retakeVoiceover" | "reviewVoiceover";
+export type AiTool ="findHighlights" | "autoCaptions" | "generateMusic" | "removeSilences" | "removeFillers" | "clipTranscript" | "splitScenes" | "markBeats" | "normalizeLoudness" | "duckUnderSpeech" | "reduceNoise" | "stabilizeClip" | "removeBackground" | "textToSpeech" | "autoAdjustClip" | "matchColor" | "trackMotion" | "syncAudio" | "reframeClip" | "layoutOnSubjects" | "addSoundEffects" | "addAmbience" | "analyzeMusic" | "loudnessReport" | "textBehindSubject" | "retakeVoiceover" | "reviewVoiceover";
 
 /** What export_versions hands the host: the versions spelled out, and the
  * export settings they share. */
@@ -1415,6 +1415,16 @@ APP_TOOLS.push(
   },
   // ---- ads: text behind the subject, deliverables ----
   {
+    name: "layout_on_subjects",
+    description: "Arrange 2 to 4 overlapping clips as apply_layout does, each cell on the subject of its picture (found on this computer as auto_reframe finds it) and following it. Text, shapes and stickers keep their middle. Check the result with preview_frames. One undo step.",
+    inputSchema: ((all) => obj(Object.fromEntries(["clip_ids", "layout", "gap", "margin", "radius", "border"].map((k) => [k, all[k]])), ["clip_ids", "layout"]))(COMMAND_INDEX.get("apply_layout")!.input.properties!),
+    call: async (h, a) => {
+      const before = h.describe();
+      const r = (await h.ai("layoutOnSubjects", a.clip_ids as string[], given({ layout: a.layout, gap: a.gap, margin: a.margin, radius: a.radius, border: a.border }))) as object;
+      return json({ ...(appAnswer(r) as object), ...(describeChanges(before, h.describe()) as object) });
+    },
+  },
+  {
     name: "text_behind_subject",
     description:
       "Put titles (or stickers) behind the person or product in a video or picture clip, the 'text behind the subject' look: the clip's background is removed on this computer (a video's matte as Remove background makes it; a picture is cut out once into a new picture; the first run downloads the model), and a copy showing only the subject goes on a new track right above the titles' track, silent and grouped with the original so they move together; an adjustment layer between the copy and the clip (a grade kept under the titles) would not reach the copy, so the copy takes its grade (look, sliders, LUT, effects) as its own. The answer says where the copy went (placed) and what grade it took (graded, note). Titles below the clip are lifted above it first. Works best when a large title overlaps the subject. One undoable edit; answers the copy's id (subject_clip_id).",
@@ -1507,7 +1517,7 @@ APP_TOOLS.push(...autoEditTools);
 
 const LONG_TOOLS = new Set([
   ...autoEditTools.map((t) => t.name),
-  "find_highlights", "get_transcript", "auto_captions", "remove_filler_words", "remove_silences", "split_scenes", "mark_beats", "normalize_loudness", "duck_under_speech", "analyze_music", "review_voiceover", "add_voiceover", "text_to_speech", "retake_voiceover", "generate_music", "match_color", "auto_adjust", "create_clips", "remove_background", "text_behind_subject", "reduce_noise", "stabilize_clip", "track_motion", "auto_reframe", "sync_audio", "measure_loudness", "export_projects", "export_video", "export_versions", "add_sound_effect", "add_ambience", "import_media", "create_proxies", "delete_proxies", "preview_audio", "preview_media", "preview_frames", "preview_motion", "preview_frame", "check_project",
+  "find_highlights", "get_transcript", "auto_captions", "remove_filler_words", "remove_silences", "split_scenes", "mark_beats", "normalize_loudness", "duck_under_speech", "analyze_music", "review_voiceover", "add_voiceover", "text_to_speech", "retake_voiceover", "generate_music", "match_color", "auto_adjust", "create_clips", "remove_background", "text_behind_subject", "reduce_noise", "stabilize_clip", "track_motion", "auto_reframe", "layout_on_subjects", "sync_audio", "measure_loudness", "export_projects", "export_video", "export_versions", "add_sound_effect", "add_ambience", "import_media", "create_proxies", "delete_proxies", "preview_audio", "preview_media", "preview_frames", "preview_motion", "preview_frame", "check_project",
 ]);
 /**
  * Where a shot list looks (preview_media shots): the middle of a short

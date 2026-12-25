@@ -19,9 +19,12 @@ import { contentScore, rgbaToHsv } from "./analysis/scenes";
 import { gaussian } from "./analysis/stabilize";
 import { centerPull, followPath, salienceInside, shotMaps, subjectBox, windowScores, CANDIDATES, PAN_COST, type Rect01, type ShotMap } from "./analysis/subject";
 import { thin } from "./analysis/track";
+import { interpolate } from "./keyframes";
+import type { LayoutFocus } from "./layouts";
 import type { ImageClip, Keyframe, Project, VideoClip } from "./project/types";
 import { sourceSize } from "./render/size";
 import { underPunch } from "./punchIn";
+import { framesToSeconds } from "./time";
 
 export type Framable = VideoClip | ImageClip;
 
@@ -63,6 +66,8 @@ export interface Framed {
   /** Center of the frame in the picture (fractions), at `at`. */
   x: number;
   y: number;
+  /** That center over the clip, as keys at its frames. */
+  centers: Record<"x" | "y", Keyframe[]>;
 }
 
 const PATHS = ["transform.x", "transform.y", "transform.scale", "transform.scaleY"] as const;
@@ -304,5 +309,17 @@ export function autoFrame(p: Project, c: Framable, shots: Shot[], o: { zoom?: nu
   const clip = { ...rest, transform, ...(Object.keys(keyframes).length ? { keyframes } : {}) } as Framable;
   const rank: Sure[] = ["low", "medium", "high"];
   const worst = doubts.reduce((a, b) => (rank.indexOf(b.sure) < rank.indexOf(a.sure) ? b : a));
-  return { clip: { ...clip, framed: framingSignature(clip) }, ...worst };
+  return { clip: { ...clip, framed: framingSignature(clip) }, ...worst, centers: keys };
+}
+
+/** The same for a layout's cell of `cell` canvas pixels: the points of the
+ * clip's picture it shows, straight lines between them (applyLayout). */
+export function cellFocus(p: Project, c: Framable, shots: Shot[], cell: { w: number; h: number }, inside?: Rect01): LayoutFocus[] {
+  const { centers: { x, y } } = autoFrame({ ...p, width: cell.w, height: cell.h }, c, shots, { inside });
+  // A shot's last frame keeps its place, so the next one's jumps on the cut.
+  const at = [...new Set([...x, ...y].map((k) => k.f).concat(shots.slice(1).map((s) => s.from - 1)))].sort((a, b) => a - b);
+  // Bars burned into the picture stay outside: closer, by as much as they take.
+  const src = sourceSize(p, c), covers = (r: Rect01) => Math.min(((r.right - r.left) * src.w) / cell.w, ((r.bottom - r.top) * src.h) / cell.h);
+  const zoom = inside ? covers(WHOLE) / covers(inside) : 1;
+  return at.map((f) => ({ clip_id: c.id, x: interpolate(x, f), y: interpolate(y, f), at: framesToSeconds(c.start + f, p.fps), ...(zoom > 1 ? { zoom } : {}) }));
 }

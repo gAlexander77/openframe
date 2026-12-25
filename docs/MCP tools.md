@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-The 99 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 92 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+The 99 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 93 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -1510,7 +1510,7 @@ Example:
 
 ### apply_layout
 
-Arrange 2 to 4 overlapping visual clips in input order. fit cover (default) fills each cell, cropping the picture; contain shows the whole picture centered in its cell (screen recordings, slides), with background filling the cell behind it. Triptych needs 3. PIP keeps the first clip full frame and stacks the remaining cards above it. The clips move to Layout tracks directly above the highest of their tracks, so titles already above them stay on top. Resets transform, crop and mask keys and clip animations to fit the cells. Optional borders and backgrounds are editable shape layers grouped with their pictures. One undo step.
+Arrange 2 to 4 overlapping visual clips in input order: side by side, stacked, a grid, or picture in picture (the first clip full frame, the others as cards above it). fit cover (default) fills each cell, cropping the picture; contain shows the whole picture in it, over background. follow_subjects finds the person or action in each picture and keeps it in its cell as it moves; focus names the points yourself. The clips move to Layout tracks directly above the highest of their tracks, so titles above them stay on top; their transform, crop, mask and animations are reset. One undo step.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -1531,6 +1531,8 @@ Arrange 2 to 4 overlapping visual clips in input order. fit cover (default) fill
 | `focus[].y` | number | yes | Fraction down its picture (0..1) |
 | `focus[].at` | number |  | Timeline seconds the point is centered at (0..) |
 | `focus[].zoom` | number |  | Shows less of the picture, larger; the clip's first point's zoom holds for all of it (default 1) (1..8) |
+| `follow_subjects` | boolean |  | Find the subject of each video or picture on this computer (seconds) and keep it in its cell, following it as it moves, instead of showing the picture's middle. Finds focus itself; with fit cover and animate none |
+| `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
 
 Example:
 
@@ -3499,6 +3501,7 @@ Tools a listed one does now. Each still works, called directly, through `call_to
 | `set_luma_key` | remove_background with luma |
 | `set_background_removal` | remove_background with enabled |
 | `track_motion` | pin_to_footage follow |
+| `layout_on_subjects` | apply_layout with follow_subjects |
 | `set_anchor` | pin_to_footage anchor |
 | `stabilize_clip` | clean_up_clip fix shake |
 | `reduce_noise` | clean_up_clip fix noise |

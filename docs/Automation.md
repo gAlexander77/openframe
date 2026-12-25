@@ -376,7 +376,9 @@ recordings), with `background` (a CSS color) filling the cell behind it as
 an editable shape. The Layout tracks go directly above the highest of the
 chosen clips' tracks, so titles already above them stay on top. `focus`
 `[{clip_id, x, y, at?, zoom?}]` centers a cell on a point of its picture
-instead of the middle; several with `at` are followed.
+instead of the middle; several with `at` are followed. `follow_subjects:
+true` finds those points itself, on this computer (seconds, so not in a
+`batch`), with `fit` cover and no entrance.
 
 `set_sound`'s `compressor` evens out a video's or audio clip's sound: `{"clip_ids":
 [...], "compressor": {"preset": "voice"}}` (voice, gentle, strong or off), with threshold,

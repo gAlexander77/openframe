@@ -481,6 +481,16 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
       },
     },
     {
+      name: "apply_layout",
+      description: "Arrange 2 to 4 overlapping visual clips in input order: side by side, stacked, a grid, or picture in picture (the first clip full frame, the others as cards above it). fit cover (default) fills each cell, cropping the picture; contain shows the whole picture in it, over background. follow_subjects finds the person or action in each picture and keeps it in its cell as it moves; focus names the points yourself. The clips move to Layout tracks directly above the highest of their tracks, so titles above them stay on top; their transform, crop, mask and animations are reset. One undo step.",
+      inputSchema: wide("apply_layout", { follow_subjects: bool("Find the subject of each video or picture on this computer (seconds) and keep it in its cell, following it as it moves, instead of showing the picture's middle. Finds focus itself; with fit cover and animate none"), wait }),
+      to: (a) => {
+        if (!a.follow_subjects) return null;
+        if (has(a, "focus", "background") || a.fit === "contain" || (a.animate ?? "none") !== "none") throw new Error("follow_subjects finds each cell's focus itself, with fit cover and animate none: leave focus, background, fit and animate out");
+        return ["layout_on_subjects", omit(a, "follow_subjects", "focus", "fit", "animate"), "with follow_subjects"];
+      },
+    },
+    {
       name: "sync_audio",
       description: "Line a separately recorded sound up with its video by listening, or put it at a known offset. clip_id moves (the sound, or a second camera's video on a track above the main one, for switch_angles); video_clip_id is what it lines up with. offset places it without listening. Answers the offset and a confidence, and refuses when the sounds do not match.",
       inputSchema: wide("sync_audio", { offset: { ...p("sync_to_clip").offset, description: "Do not listen: clip_id's source seconds minus video_clip_id's for the same moment (0 for a clip's own detached sound)" } }),
