@@ -307,6 +307,8 @@ export function chordOf(
     // Shift changes e.key ("+" for "="); the physical code keeps chords stable.
     if (e.code?.startsWith("Key")) key = e.code.slice(3);
     else if (e.code?.startsWith("Digit")) key = e.code.slice(5);
+    // VEGAS nudges with the keypad's digits and not with the row's.
+    else if (/^Numpad\d$/.test(e.code ?? "")) key = `Num${e.code!.slice(6)}`;
     else if (e.code === "Equal") key = "=";
     else if (e.code === "Minus") key = "-";
     else if (e.code === "Slash") key = "/";
@@ -329,14 +331,19 @@ export type Keymap = Record<ActionId, string[]>;
 /** A viewer's changes: an action listed takes exactly those chords. */
 export type KeymapChanges = Partial<Keymap>;
 
-/** The defaults with a viewer's changes; anything unreadable is ignored. */
-export function withChanges(changes: unknown): Keymap {
-  const map = { ...DEFAULT_KEYMAP };
+/** `base` (the defaults, or a preset over them) with changes on top; anything
+ * unreadable is ignored. A chord the changes claim leaves the action that
+ * has it in `base`, so each chord does one thing. */
+export function withChanges(changes: unknown, base: Keymap = DEFAULT_KEYMAP): Keymap {
+  const over: KeymapChanges = {};
   if (changes && typeof changes === "object") {
     for (const [id, chords] of Object.entries(changes)) {
-      if (id in DEFAULT_KEYMAP && Array.isArray(chords) && chords.every((c) => typeof c === "string")) map[id as ActionId] = chords;
+      if (id in DEFAULT_KEYMAP && Array.isArray(chords) && chords.every((c) => typeof c === "string")) over[id as ActionId] = chords;
     }
   }
+  const taken = new Set(Object.values(over).flat());
+  const map = { ...base };
+  for (const id of Object.keys(map) as ActionId[]) map[id] = over[id] ?? map[id].filter((c) => !taken.has(c));
   return map;
 }
 
@@ -345,14 +352,19 @@ export const usersOf = (map: Keymap, chord: string, except?: ActionId) =>
   (Object.keys(map) as ActionId[]).filter((id) => id !== except && map[id].includes(chord));
 
 /** Give `id` exactly `chord`, taking it from any action that had it (the
- * caller has asked first). A change back to the defaults is dropped. */
-export function bindChord(changes: KeymapChanges, id: ActionId, chord: string | null): KeymapChanges {
-  const map = withChanges(changes);
-  const next: KeymapChanges = { ...changes, [id]: chord ? [chord] : [] };
-  if (chord) for (const other of usersOf(map, chord, id)) next[other] = map[other].filter((c) => c !== chord);
-  for (const k of Object.keys(next) as ActionId[]) if (JSON.stringify(next[k]) === JSON.stringify(DEFAULT_KEYMAP[k])) delete next[k];
+ * caller has asked first). A change back to `base` is dropped. Only the
+ * viewer's own choices are kept: what an action loses to them follows from
+ * withChanges, so it comes back with the next preset or a reset. */
+export function bindChord(changes: KeymapChanges, id: ActionId, chord: string | null, base: Keymap = DEFAULT_KEYMAP): KeymapChanges {
+  const next: KeymapChanges = { ...changes };
+  for (const other of Object.keys(next) as ActionId[]) next[other] = next[other]!.filter((c) => c !== chord);
+  next[id] = chord ? [chord] : [];
+  for (const k of Object.keys(next) as ActionId[]) if (JSON.stringify(next[k]) === JSON.stringify(base[k])) delete next[k];
   return next;
 }
+
+/** The actions whose chords differ between two keymaps. */
+export const differing = (a: Keymap, b: Keymap) => (Object.keys(a) as ActionId[]).filter((id) => a[id].join() !== b[id].join());
 
 /** Reverse index: chord -> action. Later bindings for the same chord lose. */
 export function buildIndex(map: Record<ActionId, string[]>): Map<string, ActionId> {

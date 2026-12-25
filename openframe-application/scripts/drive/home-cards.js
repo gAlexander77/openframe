@@ -71,6 +71,6 @@ async (page) => {
   await card("Listed drive").click({ button: "right" });
   const items = await page.locator(".ctx-anchor .menu-label").allTextContents();
   await page.keyboard.press("Escape");
-  details.cardMenu = { ok: items.join(",") === "Open,Rename…,Duplicate,Delete" && (await page.locator(".ctx-anchor").count()) === 0, items };
+  details.cardMenu = { ok: items.join(",") === "Open,Rename…,Duplicate,Earlier versions…,Delete" && (await page.locator(".ctx-anchor").count()) === 0, items };
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

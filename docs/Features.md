@@ -26,6 +26,14 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   copy that the next start saves into the project, and the desktop window
   waits up to four seconds for its save
   ([[ADR-155 A head trim carries the shot's own words and sound, and the last edit is kept as the app closes]]).
+- **Earlier versions** (File menu, and a project's menu on Home): one is
+  kept about every 5 minutes of editing: all of the last two hours, then one
+  an hour for two days, then one a day for 30 days, within 50 MB a project.
+  Each shows its picture, date, length and what differs in clips and
+  seconds. **Restore** keeps the present state as a version first and is one
+  undo step; if the project's own file is damaged, the version opens as a
+  copy. Agents: `list_backups`, `restore_backup`
+  ([[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its color]]).
 - **Safe project switching:** edits made during a slow save are persisted
   before leaving; overlapping navigation requests are ignored. Save errors
   keep the project open. Home shows a loading status and supports keyboard
@@ -66,6 +74,14 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   tab: shot logs need the desktop app ([[ADR-145 The shot log is a second transcript written locally]]).
 - Import from the picker, by dropping files anywhere in the window, or on
   the timeline (which also places them).
+- **Import a folder** (File > Import folder, the folder button beside
+  Import, or drop one on the window): the media inside comes into the
+  library with its subfolders as media folders, in one undo step. Files the
+  project has already are not taken twice; one message counts what was
+  skipped. Over 200 files it asks first; one import takes up to 2,000. The
+  web build uses the browser's folder picker. Agents: `import_media` with
+  `folder`
+  ([[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its color]]).
 - **Web build: imports by address are kept** in the browser's storage, as
   picked files are, so a project keeps playing when the address goes
   away; a toast shows the copy. Over 1 GB a file stays linked to its
@@ -791,7 +807,12 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
     geometry, so the wheel and the scope agree) with luminance rings.
   - **LUT**: import a 1D or 3D .cube (or drop one on the window), pick it,
     set its intensity ([[ADR-021 LUTs are files by reference, sampled as
-    3D textures]]).
+    3D textures]]). **Export color as .cube** writes the clip's or
+    adjustment layer's color as a 33 point LUT for other projects and
+    editors: the look, sliders, its LUT, curves, wheels, HSL and colorize.
+    Vignette, grain, sharpen, masks and effects cannot be in a LUT, and the
+    message names the ones the clip has (`export_lut`,
+    [[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its color]]).
 - **Match color** (Adjust > Match color; also in a multi-selection): pick a
   reference clip on the timeline, set Strength and Match saturation, then
   Match. Strength stages the next match without changing the clip or undo
@@ -1772,8 +1793,13 @@ A quiet recording need not leave the music nearly silent.
   viewer, a slider, or a button a click left focused, it plays (ADR-111).
 - **Custom shortcuts**, as in Premiere's Keyboard Shortcuts: Change on any
   row and press the new keys; a chord another action uses is named and
-  moves only on Replace. Remove, per-row reset and Reset all; changes are
-  per viewer and survive restarts.
+  moves only on Replace. Remove, undo one change or undo them all; changes
+  are per viewer and survive restarts.
+- **Keys of other editors:** OpenFrame, CapCut, Premiere Pro, Final Cut Pro,
+  DaVinci Resolve or VEGAS Pro, from each vendor's own list
+  ([[Keymaps of other editors]]). The panel counts and can show only the
+  shortcuts that differ, with OpenFrame's own beside each. Your own changes
+  stay on top, and menus and tooltips follow.
 
 ## Automation
 

@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-The 98 tools the editor offers an AI model over MCP, in the order a video gets made, then the 35 specialist ones `call_tool` runs and the 92 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+The 98 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 92 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -58,7 +58,7 @@ A client is offered the 98 tools and `call_tool`. One that connects with `?tools
 - **Look**: `set_color`, `match_color`, `add_effect`, `set_transition`, `add_cinematic_bars`
 - **Sound**: `add_sound_effect`, `add_ambience`, `set_sound`, `set_fades`, `set_crossfade`, `normalize_loudness`, `duck_under_speech`, `sync_audio`
 - **Check and deliver**: `preview_frames`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `export_versions`, `job_status`
-- **Specialist tools**: `suggest_edit_points`, `add_highlight_markers`, `apply_stream_layout`, `save_project_copy`, `collect_project`, `export_timeline`, `create_proxies`, `delete_proxies`, `remove_media`, `relink_media`, `rename_media`, `edit_media_folder`, `organize_media`, `replace_clip`, `split_scenes`, `mark_beats`, `extend_edit`, `trim_edits`, `nudge_clips`, `edit_from_source`, `seek`, `move_motion_point`, `detach_audio`, `style_text_range`, `animate_text_style`, `edit_effects`, `copy_effects`, `apply_effect_preset`, `paste_attributes`, `add_audio_insert`, `update_audio_insert`, `move_audio_insert`, `remove_audio_insert`, `set_dynamics`, `text_to_speech`
+- **Specialist tools**: `suggest_edit_points`, `add_highlight_markers`, `apply_stream_layout`, `save_project_copy`, `list_backups`, `restore_backup`, `collect_project`, `export_timeline`, `export_lut`, `create_proxies`, `delete_proxies`, `remove_media`, `relink_media`, `rename_media`, `edit_media_folder`, `organize_media`, `replace_clip`, `split_scenes`, `mark_beats`, `extend_edit`, `trim_edits`, `nudge_clips`, `edit_from_source`, `seek`, `move_motion_point`, `detach_audio`, `style_text_range`, `animate_text_style`, `edit_effects`, `copy_effects`, `apply_effect_preset`, `paste_attributes`, `add_audio_insert`, `update_audio_insert`, `move_audio_insert`, `remove_audio_insert`, `set_dynamics`, `text_to_speech`
 - **Older names**: the table at the end
 
 ## Start here
@@ -328,15 +328,17 @@ Example:
 
 ### import_media
 
-Bring files into the project: video, sound, pictures, a .cube LUT, a font. files is a list of {src, name}: src an absolute path on the desktop, a URL in the browser. Answers one entry a file, in order, with the asset id the other tools take (a font answers the family to write in style.font); a file that failed says why.
+Bring files into the project: video, sound, pictures, a .cube LUT, a font. files is a list of {src, name}: src an absolute path on the desktop, a URL in the browser. folder instead takes a whole folder with the folders inside it (desktop). Answers one entry a file, in order, with the asset id the other tools take (a font answers the family to write in style.font); a file that failed says why.
 
-Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role, what was heard in its first minute and why, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for set_color lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.
+Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role, what was heard in its first minute and why, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for set_color lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason. folder (desktop) instead of files imports everything in a folder and the folders inside it as one undo step, each of those folders a media folder: it answers the new assets by media folder, how many files the project had already (they are not imported twice), those that failed, and those skipped as nothing the app opens.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
-| `files` | { src, name }[] | yes | Files to import |
+| `files` | { src, name }[] |  | Files to import |
 | `files[].src` | string | yes | Absolute path or URL |
 | `files[].name` | string |  | The name the library shows (default the file's name); any text, it does not decide the format |
+| `folder` | string |  | Desktop, instead of files: absolute path of a folder to import whole, up to 2,000 files |
+| `large` | boolean |  | With folder: true imports a folder of more than 200 files, which is refused with its count otherwise |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
 
 Example:
@@ -2823,6 +2825,33 @@ Example:
 {"name":"save_project_copy","arguments":{"name":"Ember Roast 16x9","open":true}}
 ```
 
+### list_backups
+
+Not in the tool list: run it with call_tool.
+
+List the earlier versions the app kept of a project, newest first, for restore_backup. Each has its time (backup), length in seconds, clip count and how it differs from the project now. One is kept about every five minutes of editing: all of the last two hours, then one an hour, then one a day. For an edit made a moment ago, undo is the way back.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `project` | string |  | Project id or name (default the open one) |
+
+### restore_backup
+
+Not in the tool list: run it with call_tool.
+
+Put an earlier version of a project (list_backups) in place of what it is now, opening the project if it is not open. What it is now is kept as a backup first, and undo takes the restore back. The project keeps its name. When the project's own file is damaged the version opens as a copy instead (copy: true). Answers a summary, as open_project does.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `backup` | string | yes | The version's time, as list_backups gives it |
+| `project` | string |  | Project id or name (default the open one) |
+
+Example:
+
+```json
+{"name":"restore_backup","arguments":{"project":"Spring sale short","backup":"2026-12-24T18:30:05.123Z"}}
+```
+
 ### collect_project
 
 Not in the tool list: run it with call_tool.
@@ -2843,6 +2872,19 @@ Save the timeline as OpenTimelineIO, FCPXML 1.10 or CMX 3600 EDL through the pla
 |---|---|---|---|
 | `format` | "otio" \| "fcpxml" \| "edl" | yes | Timeline interchange format |
 | `folder` | string |  | Absolute destination folder, created if missing (desktop only); omit for the usual exports folder |
+
+### export_lut
+
+Not in the tool list: run it with call_tool.
+
+Save one clip's color as a 33 point .cube LUT file, for other clips, other projects or another editor. It holds the look, the sliders, the clip's own LUT, curves, wheels, HSL and colorize of a visual or adjustment clip. A LUT knows only a pixel's color, so vignette, grain, sharpen, masks and effects are left out; the answer names those this clip has (left_out). An animated color is taken at one moment. Desktop writes into folder (or its usual exports folder), with a numbered name when taken. import_media brings the file into a project; set_color lut applies it.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `clip_id` | string | yes | Visual or adjustment clip id |
+| `at` | number |  | Timeline seconds inside the clip, for an animated color; default the playhead, or the clip's start when it is elsewhere (0..) |
+| `name` | string |  | File name without .cube; default from the media's name |
+| `folder` | string |  | Absolute destination folder, created if missing (desktop only) |
 
 ### create_proxies
 

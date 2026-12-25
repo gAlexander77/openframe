@@ -16,8 +16,9 @@ export const isLutName = (name: string) => /\.cube$/i.test(name);
 
 /** Import LUT files; returns the ones that parsed. With `applyTo`, the
  * first one is also put on that clip at full intensity, in the same undo
- * step (what picking a file in the LUT tab means). */
-export async function importLuts(files: { name: string; src: string }[], applyTo?: Id, signal = projectWork.signal()): Promise<LutFile[]> {
+ * step (what picking a file in the LUT tab means). A `batch` (a folder)
+ * speaks for its files itself, and its media joins this undo step. */
+export async function importLuts(files: { name: string; src: string }[], applyTo?: Id, signal = projectWork.signal(), batch = false): Promise<LutFile[]> {
   if (signal.aborted) return [];
   const added: LutFile[] = [];
   for (const f of files) {
@@ -28,10 +29,12 @@ export async function importLuts(files: { name: string; src: string }[], applyTo
       added.push({ id: uid("lut"), name: f.name, src: f.src, kind: lut.kind, size: lut.size });
     } catch (e) {
       if (signal.aborted) return [];
-      toast(`${f.name}: ${e instanceof Error ? e.message : e}`, "error");
+      if (!batch) toast(`${f.name}: ${e instanceof Error ? e.message : e}`, "error");
     }
   }
   if (!added.length) return added;
+  // Part of a batch: importEach adds the media to this step and ends it.
+  if (batch) store.beginRun();
   store.edit(added.length === 1 ? `Import LUT ${added[0].name}` : `Import ${added.length} LUTs`, (p) => {
     const next = { ...p, luts: [...(p.luts ?? []), ...added] };
     if (!applyTo) return next;

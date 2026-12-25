@@ -30,6 +30,8 @@ import { findClips, type FindClipsOptions } from "./timelineIndex";
 import { sentencesOf } from "./transcript";
 import type { Project } from "./project/types";
 import { didYouMean } from "./didYouMean";
+import { backupDiffers, type Backup } from "./backups";
+import { FOLDER_ASK } from "./folderImport";
 import { expandVersions, VERSION_CAPTIONS, VERSION_FITS, VERSION_PUSHES, VERSION_RATIOS, type VersionCaptions, type VersionFit, type VersionOverride, type VersionPushes, type VersionRatio, type VersionSpec } from "./versions";
 import { REFRAMES, type Focus, type Reframe } from "./reframe";
 import { appAnswer, groupFindings, markerMoves, oneDuck, quietAnswer, reviewSummary, shareClips, shiftedTogether, wholeClips } from "./answerSize";
@@ -95,6 +97,9 @@ export interface McpHost {
   createProxies?(assetIds: string[], size: "half" | "quarter" | "720p"): Promise<unknown>;
   deleteProxies?(assetIds: string[]): Promise<unknown>;
   importMedia(files: { src: string; name?: string }[]): Promise<unknown>;
+  /** Every file in a folder and below it (desktop). large: over FOLDER_ASK
+   * files are wanted too. */
+  importFolder?(path: string, large: boolean): Promise<unknown>;
   undo(): unknown;
   redo(): unknown;
   seek(seconds: number): unknown;
@@ -144,6 +149,11 @@ export interface McpHost {
   newProject(name?: string): Promise<unknown>;
   /** Save the open project as a copy (sharing its media), opening it or not. */
   saveCopy(name: string, open: boolean): Promise<unknown>;
+  /** A project as it is now, and its earlier versions, newest first (ADR-172). */
+  listBackups(id: string): Promise<{ now: { duration: number; clips?: number }; versions: Backup[] }>;
+  /** Put one in place of what the project is now, which is kept first.
+   * copy: the project's own file was damaged, so it opened as a copy. */
+  restoreBackup(id: string, at: number): Promise<{ copy: boolean }>;
 }
 
 export interface SavedProject {
@@ -167,7 +177,16 @@ export function findProject(all: SavedProject[], key: string): SavedProject {
   throw new Error(`No project "${key}". ${names ? `Recent: ${names}.` : "There are no saved projects."} open_project with nothing given lists them all with ids.`);
 }
 
-export type AiTool = "findHighlights" | "autoCaptions" | "generateMusic" | "removeSilences" | "removeFillers" | "clipTranscript" | "splitScenes" | "markBeats" | "normalizeLoudness" | "duckUnderSpeech" | "reduceNoise" | "stabilizeClip" | "removeBackground" | "textToSpeech" | "autoAdjustClip" | "matchColor" | "trackMotion" | "syncAudio" | "reframeClip" | "addSoundEffects" | "addAmbience" | "analyzeMusic" | "loudnessReport" | "textBehindSubject" | "retakeVoiceover" | "reviewVoiceover";
+/** The project a tool means: the one named, else the open one. */
+async function projectOr(h: McpHost, key: unknown): Promise<SavedProject> {
+  const all = await h.listProjects();
+  if (key !== undefined) return findProject(all, String(key));
+  const open = all.find((p) => p.open);
+  if (!open) throw new Error("No project is open: give project, an id or a name (open_project with nothing given lists them).");
+  return open;
+}
+
+export type AiTool ="findHighlights" | "autoCaptions" | "generateMusic" | "removeSilences" | "removeFillers" | "clipTranscript" | "splitScenes" | "markBeats" | "normalizeLoudness" | "duckUnderSpeech" | "reduceNoise" | "stabilizeClip" | "removeBackground" | "textToSpeech" | "autoAdjustClip" | "matchColor" | "trackMotion" | "syncAudio" | "reframeClip" | "addSoundEffects" | "addAmbience" | "analyzeMusic" | "loudnessReport" | "textBehindSubject" | "retakeVoiceover" | "reviewVoiceover";
 
 /** What export_versions hands the host: the versions spelled out, and the
  * export settings they share. */
@@ -651,12 +670,20 @@ export const APP_TOOLS: AppTool[] = [
   {
     name: "import_media",
     description:
-      "Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role, what was heard in its first minute and why, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for set_color lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason.",
+      "Import media files into the project by absolute path (desktop) or URL. What a file is comes from the file (its path's or address's extension, else its contents), never from name, which is only the label the library shows. Answers one entry per file, in the order given: the new asset (id, name, kind, duration, width, height) for add_media_clip; audio also answers role (dialog, music, or null) and audio_role, what was heard in its first minute and why, leaving uncertain audio unset, a .cube LUT as {lut_id, name, kind: lut} for set_color lut, a font file (TTF, OTF, WOFF, WOFF2) as {font, kind: font}: the family to write in style.font and set_brand, which is the name given (default the file's name), kept on this computer for every project, or {src, name, error} saying why that file failed; when every file fails, the call is an error naming each reason. folder (desktop) instead of files imports everything in a folder and the folders inside it as one undo step, each of those folders a media folder: it answers the new assets by media folder, how many files the project had already (they are not imported twice), those that failed, and those skipped as nothing the app opens.",
     inputSchema: obj(
-      { files: { type: "array", description: "Files to import", items: obj({ src: { type: "string", description: "Absolute path or URL" }, name: { type: "string", description: "The name the library shows (default the file's name); any text, it does not decide the format" } }, ["src"]) } },
-      ["files"],
+      {
+        files: { type: "array", description: "Files to import", items: obj({ src: { type: "string", description: "Absolute path or URL" }, name: { type: "string", description: "The name the library shows (default the file's name); any text, it does not decide the format" } }, ["src"]) },
+        folder: { type: "string", description: "Desktop, instead of files: absolute path of a folder to import whole, up to 2,000 files" },
+        large: { type: "boolean", description: `With folder: true imports a folder of more than ${FOLDER_ASK} files, which is refused with its count otherwise` },
+      },
     ),
     call: async (h, a) => {
+      if ((a.files === undefined) === (a.folder === undefined)) throw new Error("give files, a list of {src}, or folder, one path");
+      if (a.folder !== undefined) {
+        if (!h.importFolder) throw new Error("This app cannot import folders.");
+        return appJson(await h.importFolder(String(a.folder), a.large === true));
+      }
       const files = a.files as { src: string; name?: string }[];
       if (!files.length) throw new Error("files needs at least one file");
       const got = (await h.importMedia(files)) as { src?: string; error?: string }[];
@@ -746,6 +773,30 @@ export const APP_TOOLS: AppTool[] = [
     description: "Save the open project as a copy under a new name, sharing its media, and open the copy (default) or stay. For a variant worked by hand, or a try that may be thrown away; the original stays as it was. For another shape of the same film, export_versions with save_projects saves it already laid out in that shape, to fine-tune.",
     inputSchema: obj({ name: { type: "string", description: "The copy's name, e.g. 'Ember Roast 16x9'" }, open: { type: "boolean", description: "Open the copy to edit it (default true)" } }, ["name"]),
     call: async (h, a) => json(await h.saveCopy(String(a.name), a.open !== false)),
+  },
+  {
+    name: "list_backups",
+    description: "List the earlier versions the app kept of a project, newest first, for restore_backup. Each has its time (backup), length in seconds, clip count and how it differs from the project now. One is kept about every five minutes of editing: all of the last two hours, then one an hour, then one a day. For an edit made a moment ago, undo is the way back.",
+    inputSchema: obj({ project: { type: "string", description: "Project id or name (default the open one)" } }),
+    call: async (h, a) => {
+      const p = await projectOr(h, a.project);
+      const { now, versions } = await h.listBackups(p.id);
+      const holds = (b: { duration?: number; clips?: number }) => ({ duration: b.duration === undefined ? undefined : +b.duration.toFixed(2), clips: b.clips });
+      return json({ project: { id: p.id, name: p.name, ...holds(now) }, backups: versions.map((b) => ({ backup: new Date(b.at).toISOString(), ...holds(b), differs: backupDiffers(b, now) || undefined, ...(b.restore ? { kept_before_a_restore: true } : {}) })) });
+    },
+  },
+  {
+    name: "restore_backup",
+    description: "Put an earlier version of a project (list_backups) in place of what it is now, opening the project if it is not open. What it is now is kept as a backup first, and undo takes the restore back. The project keeps its name. When the project's own file is damaged the version opens as a copy instead (copy: true). Answers a summary, as open_project does.",
+    inputSchema: obj({ backup: { type: "string", description: "The version's time, as list_backups gives it" }, project: { type: "string", description: "Project id or name (default the open one)" } }, ["backup"]),
+    call: async (h, a) => {
+      const p = await projectOr(h, a.project);
+      const { versions } = await h.listBackups(p.id);
+      const at = Date.parse(String(a.backup));
+      if (!versions.some((b) => b.at === at)) throw new Error(`"${p.name}" has no backup "${a.backup}". ${versions.length ? `The newest is ${new Date(versions[0].at).toISOString()}; list_backups lists them all.` : "None has been kept of it yet."}`);
+      const { copy } = await h.restoreBackup(p.id, at);
+      return json({ restored: a.backup, ...(copy ? { copy: true } : {}), ...(projectSummary(h.describe()) as object) });
+    },
   },
   {
     name: "preview_frame",

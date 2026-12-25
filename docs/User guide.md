@@ -117,6 +117,10 @@ resizing does not submit an unfinished project rename.
    dropping files into the app. Dropping onto the timeline also places them.
    What a file is comes from the file itself: its extension, or its
    contents when its name has none. A file that cannot be imported says why.
+   To bring in a whole folder, choose **File → Import folder…** or drop the
+   folder on the window. Its subfolders become media folders, files you
+   already have are not imported twice, and nothing goes on the timeline.
+   Over 200 files, the app asks first.
 3. Arrange clips on the timeline. Drag to move them, drag an edge to trim,
    and use the toolbar or context menu to split. The magnet keeps the main
    track gapless; snapping helps align edits, and linkage makes overlays
@@ -276,6 +280,9 @@ ruler to hear short snippets of the sound under it, to find a word or a
 beat by ear; turn this off in **Preferences** under Playback. The gear at the top right opens
 **Preferences** (also on Home); the keyboard beside it lists the shortcuts.
 The app's shortcut panel is the source for the current keyboard bindings.
+If your hands know another editor, pick it under **Keys of** in that panel:
+CapCut, Premiere Pro, Final Cut Pro, DaVinci Resolve or VEGAS Pro. Shortcuts
+you changed yourself stay as you set them.
 [[Features]] explains the deeper trim, color, keyframe, and audio tools.
 
 **File → New project** saves the current project and creates a new one.
@@ -321,6 +328,15 @@ to open it after saving. The original saves first and remains independent:
 later edits to either version do not change the other. Both reference the
 same footage, so keep those media files available. A project copy is not a
 backup of the footage. Save errors keep the dialog open for retry.
+
+To go back, choose **File → Earlier versions…**, or right-click the project
+on Home. While you edit, a version is kept about every five minutes: all of
+the last two hours, then one an hour for two days, then one a day for thirty
+days. The list shows each version's picture, date and length, and how many
+clips and seconds it differs by. **Restore** keeps the project as it is now
+as a version first, and Undo takes the restore back. If the project's own
+file is damaged, the version opens as a copy. A version holds the edit, not
+the media files.
 
 ## Find and reuse imported media
 
@@ -467,6 +483,16 @@ Agents can call `match_color` with `reference_clip_id`, target `clip_ids`,
 use `preview_frames` with `before: true`; optional
 `before_clip_ids` limits the bypass to those clips, otherwise every visible
 look, including adjustment layers, is bypassed.
+
+### Take a grade to another project or editor
+
+Select the clip or adjustment layer, open **Adjust > LUT** and choose
+**Export color as .cube**. The file holds the look, the sliders, the clip's
+LUT, curves, wheels, HSL and colorize. A LUT knows only a pixel's color, so
+vignette, grain, sharpen, masks and effects stay behind; the message names
+the ones this clip has. When the color changes over time, the file holds it
+as it is at the playhead. **Import .cube** in the same place brings it into
+another project.
 
 ## Apply transitions at several cuts
 
@@ -635,7 +661,8 @@ part of an animated effect keeps the same interpolation.
 ## Where your work lives
 
 **Desktop:** project JSON and home-screen summaries are saved in the app's
-data folder. Saves keep a previous project version as a `.json.bak` file.
+data folder. Saves keep the previous save as a `.json.bak` file, and earlier
+versions (**File → Earlier versions…**) take up to 50 MB a project.
 Imported media is referenced by its path, so keep the original files
 available. Autosave does not make a portable backup of all source footage.
 

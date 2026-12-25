@@ -73,7 +73,7 @@ export const TOOL_GROUPS: { name: string; blurb: string; tools: string[] }[] = [
  */
 export const UNLISTED: Record<string, string> = {
   // specialist tools
-  suggest_edit_points: "", add_highlight_markers: "", apply_stream_layout: "", save_project_copy: "", collect_project: "", export_timeline: "",
+  suggest_edit_points: "", add_highlight_markers: "", apply_stream_layout: "", save_project_copy: "", list_backups: "", restore_backup: "", collect_project: "", export_timeline: "", export_lut: "",
   create_proxies: "", delete_proxies: "", remove_media: "", relink_media: "", rename_media: "", edit_media_folder: "", organize_media: "",
   replace_clip: "", split_scenes: "", mark_beats: "", extend_edit: "", trim_edits: "", nudge_clips: "", edit_from_source: "", seek: "", move_motion_point: "", detach_audio: "",
   style_text_range: "", animate_text_style: "", edit_effects: "", copy_effects: "", apply_effect_preset: "", paste_attributes: "",
@@ -128,7 +128,7 @@ export const CORE_TOOLS = [
  * then the whole description under it.
  */
 export const OPENINGS: Record<string, string> = {
-  import_media: "Bring files into the project: video, sound, pictures, a .cube LUT, a font. files is a list of {src, name}: src an absolute path on the desktop, a URL in the browser. Answers one entry a file, in order, with the asset id the other tools take (a font answers the family to write in style.font); a file that failed says why.",
+  import_media: "Bring files into the project: video, sound, pictures, a .cube LUT, a font. files is a list of {src, name}: src an absolute path on the desktop, a URL in the browser. folder instead takes a whole folder with the folders inside it (desktop). Answers one entry a file, in order, with the asset id the other tools take (a font answers the family to write in style.font); a file that failed says why.",
   preview_media: "Look inside imported media before using it: a sheet of frames with their source seconds. times picks the moments, count spreads frames over the file (default 12), and shots true lists every shot between the file's own cuts. One time with grid true rules the frame in tenths, to read a region off for frame_region or add_callout. file looks at a file on disk, such as an export.",
   get_transcript: "Hear the speech of a clip (clip_id), or of a recording not placed yet (asset_id, with start and end for a part of it): its sentences with source seconds and the pause after each, and every word. Choose the lines to keep, then cut_ranges from one sentence's end to the next kept one's start. words false answers the sentences alone, much shorter.",
   find_highlights: "Find the best moments of a long recording by its sound, its speech, its chat (chat_file) and its scenes. Answers source seconds with a score and reasons, ready for create_clips. count, min_length and max_length shape them; times adds moments viewers clipped. Changes nothing unless markers is true.",
@@ -171,7 +171,7 @@ export const groupOf = (name: string) => TOOL_GROUPS.find((g) => g.tools.include
 const specialists = Object.keys(UNLISTED).filter((n) => UNLISTED[n] === "");
 
 /** Tools that only read: clients may run them without asking. */
-const READ_ONLY = new Set(["analyze_footage", "get_shot_log", "find_shots", "suggest_edit_points", "describe_moment", "plan_music", "help", "describe_project", "find_clips", "list_catalog", "list_projects", "preview_frame", "preview_frames", "preview_motion", "preview_media", "preview_audio", "check_project", "measure_loudness", "export_status", "get_transcript", "review_voiceover", "seek"]);
+const READ_ONLY = new Set(["analyze_footage", "get_shot_log", "find_shots", "suggest_edit_points", "describe_moment", "plan_music", "help", "describe_project", "find_clips", "list_catalog", "list_projects", "preview_frame", "preview_frames", "preview_motion", "preview_media", "preview_audio", "check_project", "measure_loudness", "export_status", "get_transcript", "review_voiceover", "seek", "list_backups"]);
 /** Tools that remove things (all are still undoable, but say so). */
 const DESTRUCTIVE = new Set(["edit_track", "edit_markers", "delete_proxies", "delete_clips", "delete_track", "delete_markers", "remove_media", "cut_ranges", "cut_music", "lift_range", "remove_silences", "remove_filler_words", "close_gaps"]);
 /** Tools that reach outside the project: files on disk, downloads. */
@@ -318,6 +318,7 @@ export const EXAMPLES: Record<string, Record<string, unknown>> = {
   suggest_edit_points: { asset_id: "a_vod", ranges: [{ start: 30, end: 45 }, { start: 60, end: 70 }] },
   add_highlight_markers: { clip_id: "c_vod", ranges: [{ start: 120, end: 150 }] },
   save_project_copy: { name: "Ember Roast 16x9", open: true },
+  restore_backup: { project: "Spring sale short", backup: "2026-12-24T18:30:05.123Z" },
   extend_edit: { edits: [{ clip_id: "c_123", edge: "end" }], to: 4.5 },
   trim_edits: { edits: [{ clip_id: "c_123", edge: "end" }], by: -1, unit: "frames" },
   edit_from_source: { asset_id: "a_123", source_in: 2, source_out: 8, timeline_in: 10, timeline_out: 13, mode: "overwrite", fit: "fill" },

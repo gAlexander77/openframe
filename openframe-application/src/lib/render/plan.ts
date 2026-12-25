@@ -177,7 +177,8 @@ const ADJUST_KEYS: (keyof Adjust)[] = [
   "highlights", "shadows", "whites", "blacks", "hue", "fade", "sharpen", "vignette", "grain",
 ];
 
-function resolveAdjust(clip: Clip & { adjust: Adjust; filter?: { type: string; intensity: number } }, r: number) {
+/** A clip's sliders and its look at frame r, as the shader takes them. */
+export function resolveAdjust(clip: Clip & { adjust: Adjust; filter?: { type: string; intensity: number } }, r: number) {
   const adjust = {} as Adjust;
   for (const k of ADJUST_KEYS) adjust[k] = paramAt(clip, `adjust.${k}`, r);
   let tone: Tone | undefined;

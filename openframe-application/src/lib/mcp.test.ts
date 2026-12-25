@@ -85,6 +85,12 @@ function host() {
     },
     newProject: async (name?: string) => ({ name: name ?? "Untitled" }),
     saveCopy: async (name: string, open: boolean) => ({ saved: name, open: open ? name : "Race demo" }),
+    restored: [] as unknown[],
+    listBackups: async (id: string) => ({ now: { duration: 23.3, clips: 5 }, versions: id === "p3" ? [] : [{ at: 2000, bytes: 9, duration: 30, clips: 7, restore: true }, { at: 1005, bytes: 9 }] }),
+    async restoreBackup(id: string, at: number) {
+      h.restored.push([id, at]);
+      return { copy: id === "p2" };
+    },
   };
   return h;
 }
@@ -127,6 +133,26 @@ describe("MCP projects", () => {
     expect(text(miss)).toContain('Recent: "Race Demo", "Trip", "Race demo"');
   });
 
+  it("lists a project's earlier versions and restores the one named", async () => {
+    const h = host();
+    const run = (name: string, args = {}) => call(h, "tools/call", { name, arguments: args });
+    const { project, backups } = JSON.parse(text(await run("list_backups")));
+    expect(project).toEqual({ id: "p1", name: "Race demo", duration: 23.3, clips: 5 });
+    expect(backups).toEqual([
+      { backup: "1970-01-01T00:00:02.000Z", duration: 30, clips: 7, differs: "2 clips more, 6.7 s longer", kept_before_a_restore: true },
+      // Its summary was damaged: it can still be restored.
+      { backup: "1970-01-01T00:00:01.005Z" },
+    ]);
+    expect(JSON.parse(text(await run("restore_backup", { backup: backups[1].backup })))).toMatchObject({ restored: backups[1].backup, duration: 0 });
+    expect(JSON.parse(text(await run("restore_backup", { backup: backups[0].backup, project: "p2" })))).toMatchObject({ copy: true });
+    expect(h.restored).toEqual([["p1", 1005], ["p2", 2000]]);
+    expect(text(await run("restore_backup", { backup: "yesterday" }))).toContain("The newest is 1970-01-01T00:00:02.000Z");
+    expect(text(await run("restore_backup", { backup: "1970-01-01T00:00:02.000Z", project: "Trip" }))).toContain("None has been kept of it yet");
+    h.saved[0].open = false;
+    expect(text(await run("list_backups"))).toContain("No project is open");
+    expect(h.restored).toHaveLength(2);
+  });
+
   it("starts a new project with an optional name", async () => {
     expect(JSON.parse(text(await call(host(), "tools/call", { name: "new_project", arguments: { name: "Agent scratch" } })))).toEqual({ name: "Agent scratch" });
   });
@@ -146,7 +172,11 @@ describe("MCP", () => {
     expect(received).toEqual([["import_timeline", { file: "D:/edits/cut.otio" }], ["export_timeline", { format: "fcpxml", folder: "D:/edits" }]]);
     const bad = await call(h, "tools/call", { name: "export_timeline", arguments: { format: "avi" } });
     expect(text(bad)).toMatch(/otio, fcpxml, edl/);
-    expect(received).toHaveLength(2);
+    // A specialist, run through call_tool: the same host, the same checks.
+    await call(h, "tools/call", { name: "call_tool", arguments: { name: "export_lut", arguments: { clip_id: "c1", at: 2, folder: "D:/luts" } } });
+    expect(received[2]).toEqual(["export_lut", { clip_id: "c1", at: 2, folder: "D:/luts" }]);
+    expect(text(await call(h, "tools/call", { name: "export_lut", arguments: { at: 2 } }))).toContain("clip_id is required");
+    expect(received).toHaveLength(3);
   });
   it("initializes with tools and resources", async () => {
     const r = await call(host(), "initialize", { protocolVersion: "2025-06-18" });
@@ -664,6 +694,17 @@ describe("what the Codex film test found (2026-10-19)", () => {
     expect(await err(web, "export_video", { folder: "D:/Deliveries" })).toMatch(/folder is desktop only/);
     expect(await err(web, "export_versions", { ratios: ["9:16"], folder: "D:/Deliveries" })).toMatch(/folder is desktop only/);
     expect(listTools().find((t) => t.name === "collect_project")!.inputSchema.properties).toHaveProperty("folder");
+  });
+
+  it("imports a folder instead of files, never both and never neither (ADR-172)", async () => {
+    const asked: unknown[] = [];
+    const h = { ...host(), importFolder: async (path: string, large: boolean) => (asked.push([path, large]), { imported: 3 }) };
+    expect(await run(h, "import_media", { folder: "D:/Shoot" })).toEqual({ imported: 3 });
+    await run(h, "import_media", { folder: "D:/Shoot", large: true });
+    expect(asked).toEqual([["D:/Shoot", false], ["D:/Shoot", true]]);
+    expect(await err(h, "import_media", {})).toMatch(/give files.*or folder/);
+    expect(await err(h, "import_media", { folder: "D:/Shoot", files: [{ src: "D:/a.mp4" }] })).toMatch(/give files.*or folder/);
+    expect(asked).toHaveLength(2);
   });
 
   it("replaces a file only when asked, and only in the folder named (ADR-125)", async () => {

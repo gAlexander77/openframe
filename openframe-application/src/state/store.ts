@@ -330,6 +330,19 @@ export const store = {
     setProject(project, { nest });
   },
 
+  /** Another state of this project in place of the open one (an earlier
+   * version of it, ADR-172), as one step undo takes back. Nothing is made to
+   * follow, as an edit is: the state was whole when it was saved. False
+   * while a long piece of work owns the timeline. */
+  replace(label: string, doc: Project): boolean {
+    if (run?.owner) return false;
+    dropGesture();
+    run = null;
+    record(documentOf(state), label);
+    restore({ ...doc, updatedAt: Date.now() });
+    return true;
+  },
+
   /** Drags: every pointer move recomputes from the gesture's starting
    * project, so nothing accumulates rounding, and the whole drag is one undo
    * step when it ends. */

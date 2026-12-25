@@ -34,6 +34,12 @@ const codecName = (c: string | undefined) => (c ? (CODEC_NAMES[c] ?? c.toUpperCa
  * the LUT it was, or why it failed (import_media answers every one). */
 export type ImportOutcome = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } | { file: ImportedFile; lut: LutFile } | { file: ImportedFile; font: string } | { file: ImportedFile; error: string };
 
+/** Files imported as one thing: no toast for each, `step` as each is done. */
+export interface Batch {
+  label: string;
+  step(done: number): void;
+}
+
 /** Probe and add files as assets. Returns the ones that worked; each
  * failure gets a toast that names the file and the reason. */
 export async function importFiles(files: ImportedFile[], signal = projectWork.capture(), at?: number | "playhead"): Promise<Asset[]> {
@@ -46,17 +52,30 @@ export async function importFiles(files: ImportedFile[], signal = projectWork.ca
  * file that fails says why (also in a toast). Empty when the project
  * closed meanwhile. `at` (a drop on the timeline) also places them, end to
  * end from that frame, in the same step; "playhead" leaves the playhead
- * after the last, as addToTimeline does.
+ * after the last, as addToTimeline does. A `batch` (a folder) names the
+ * step and speaks for its files itself.
  */
-export async function importEach(files: ImportedFile[], signal = projectWork.capture(), at?: number | "playhead"): Promise<ImportOutcome[]> {
-  const out = await probeEach(files, signal);
+export async function importEach(files: ImportedFile[], signal = projectWork.capture(), at?: number | "playhead", batch?: Batch): Promise<ImportOutcome[]> {
+  const out = await probeEach(files, signal, undefined, batch);
+  if (signal.aborted) return [];
+  // A font is the viewer's, not the project's: titles name it by family.
+  // Read before the first edit: from there on nothing can cancel halfway.
+  const faces = out.flatMap((o) => ("fontFile" in o ? [o.file] : []));
+  const fonts = faces.length ? await importFontSources(faces) : [];
+  if (signal.aborted) return [];
+  // A .cube is a LUT for the project, not media for the library.
+  const cubes = out.flatMap((o) => ("lutFile" in o ? [o.file] : []));
+  // A batch's LUTs and media undo as one step, which importLuts opens.
+  const luts = cubes.length ? await importLuts(cubes, undefined, signal, !!batch) : [];
   if (signal.aborted) return [];
   const added = out.flatMap((o) => ("asset" in o ? [o.asset] : []));
   if (added.length) {
     let frame = at === "playhead" ? store.get().playhead : at;
     const placed: Id[] = [];
-    (frame === undefined ? store.edit : edit)(added.length === 1 ? `Import ${added[0].name}` : `Import ${added.length} files`, (p) => {
+    (frame === undefined ? store.edit : edit)(batch?.label ?? (added.length === 1 ? `Import ${added[0].name}` : `Import ${added.length} files`), (p) => {
       p = { ...p, assets: [...p.assets, ...added] };
+      const folders = new Set([...(p.mediaFolders ?? []), ...added.flatMap((a) => a.folder ?? [])]);
+      if (folders.size > (p.mediaFolders?.length ?? 0)) p = { ...p, mediaFolders: [...folders] };
       if (frame === undefined) return p;
       for (const a of added) {
         const r = placeAsset(p, a, frame, undefined, store.get().magnet);
@@ -77,13 +96,8 @@ export async function importEach(files: ImportedFile[], signal = projectWork.cap
       if (!signal.aborted) proxyAction(Promise.resolve().then(() => createProxies(heavy.map((a) => a.id))));
     } });
   }
-  // A .cube is a LUT for the project, not media for the library.
-  const cubes = out.flatMap((o) => ("lutFile" in o ? [o.file] : []));
-  const luts = cubes.length ? await importLuts(cubes, undefined, signal) : [];
+  if (batch) store.endRun();
   if (luts.length) toast(luts.length === 1 ? `LUT ${luts[0].name} is ready in Adjust > LUT` : `${luts.length} LUTs are ready in Adjust > LUT`);
-  // A font is the viewer's, not the project's: titles name it by family.
-  const faces = out.flatMap((o) => ("fontFile" in o ? [o.file] : []));
-  const fonts = faces.length ? await importFontSources(faces) : [];
   const families = fonts.flatMap((f) => ("family" in f ? [f.family] : []));
   if (families.length) toast(families.length === 1 ? `Font ${families[0]} is ready in the font list` : `${families.length} fonts are ready in the font list`);
   return signal.aborted
@@ -119,15 +133,16 @@ type Probed = { file: ImportedFile; asset: Asset; audioRole?: AudioRoleGuess } |
  * path, a URL, the web's storage key), or, when that has no extension, its
  * first bytes. A failure is toasted and answered with its reason.
  */
-async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asset["role"]): Promise<Probed[]> {
+async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asset["role"], batch?: Batch): Promise<Probed[]> {
   const out: Probed[] = [];
   for (const file of files) {
     if (signal.aborted) return [];
+    batch?.step(out.length);
     const given = { ...file, name: mediaName(file) };
     // Answers name the file as it was given, whatever copy is made of it.
     let f = given;
     const fail = (error: string) => {
-      toast(`${given.name}: ${error}`, "error");
+      if (!batch) toast(`${given.name}: ${error}`, "error");
       out.push({ file: given, error });
       void platform.discard?.(f.src).catch(() => undefined);
     };
@@ -195,6 +210,7 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asse
         audioCodec: info.audioCodec,
         rotation: info.rotation,
         ...(role ? { role } : {}),
+        ...(f.folder ? { folder: f.folder } : {}),
       };
       let audioRole: AudioRoleGuess | undefined;
       if (asset.kind === "audio" && !assetRole(asset)) {
@@ -206,7 +222,7 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asse
           signal.throwIfAborted();
           audioRole = { reason: "Audio analysis unavailable; role left unset", seconds: 0, gaps: 0, dip: 0, pulse: 0, tones: 0 };
         }
-        updateToast(toast(`Imported ${asset.name}${audioRole.role ? ` as ${audioRole.role === "dialog" ? "speech" : "music"}` : ""}`), { tip: audioRole.reason });
+        if (!batch) updateToast(toast(`Imported ${asset.name}${audioRole.role ? ` as ${audioRole.role === "dialog" ? "speech" : "music"}` : ""}`), { tip: audioRole.reason });
       }
       out.push({ file: given, asset, ...(audioRole ? { audioRole } : {}) });
     } catch (e) {

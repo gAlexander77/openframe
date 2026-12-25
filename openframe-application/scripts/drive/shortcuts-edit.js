@@ -44,7 +44,7 @@ async (page) => {
 
   await page.keyboard.press("Control+/");
   await dialog.waitFor();
-  await dialog.getByRole("button", { name: "Reset all shortcuts" }).click();
+  await dialog.getByRole("button", { name: "Undo all my changes" }).click();
   await page.keyboard.press("Escape");
   await page.locator(".tl-ruler").click({ position: { x: 600, y: 10 } });
   await page.keyboard.press("B");

@@ -16,6 +16,7 @@ import { dismiss, updateToast, toast } from "./toast";
 import { holdForExports } from "./exportQueue";
 import { projectWork } from "./projectWork";
 import { copyProject } from "../lib/project/copy";
+import { backupDue, backupsToDrop, type Backup } from "../lib/backups";
 import { markDeleted, markRestored, splitTrash } from "../lib/projectTrash";
 import { fromOtio } from "../lib/interchange/fromOtio";
 import { fromFcpxml } from "../lib/interchange/fcpxml";
@@ -87,6 +88,89 @@ let savedRevision = -1;
 let fresh: Project | null = null;
 const untouched = () => !!fresh && store.document() === fresh;
 
+// ---- earlier versions (ADR-172) ----------------------------------------------------
+
+/** What is on disk for the open project; null until its first save. */
+let onDisk: ProjectSummary | null = null;
+/** When its newest version was last edited; null until that was looked up. */
+let newestBackup: number | null = null;
+
+/** Keep the project file as it is on disk as an earlier version, and let go
+ * of the versions that have had their time. */
+async function keepVersion(s: ProjectSummary & Pick<Backup, "restore">) {
+  // An opened project has no picture of its own until it is saved again.
+  const thumbnail = s.thumbnail ?? (await platform.listProjects()).find((c) => c.id === s.id)?.thumbnail;
+  await platform.backups.keep({ ...s, thumbnail });
+  newestBackup = s.updatedAt;
+  const drop = backupsToDrop(await platform.backups.list(s.id), Date.now());
+  if (drop.length) await platform.backups.drop(s.id, drop);
+}
+
+/** Before a save: keep what it replaces, when that is due. The save goes
+ * ahead whatever becomes of this. */
+async function keepPrevious() {
+  const s = onDisk;
+  if (!s) return;
+  try {
+    newestBackup ??= (await platform.backups.list(s.id))[0]?.at ?? 0;
+    if (backupDue(s.updatedAt, newestBackup, Date.now())) await keepVersion(s);
+  } catch (e) {
+    console.warn("The earlier version could not be kept:", e);
+  }
+}
+
+const isOpen = (id: string) => session.screen === "editor" && store.document().id === id;
+
+/** A project as it is now, and its earlier versions, newest first. */
+export async function listBackups(id: string): Promise<{ now: ProjectSummary; versions: Backup[] }> {
+  const card = (await platform.listProjects()).find((c) => c.id === id);
+  // Read from the project itself, open or saved: a card may be older than
+  // the count of clips. One whose file is damaged still has its card.
+  const now = isOpen(id) ? summaryOf(store.document()) : { ...card, ...(await platform.loadProject(id).then((p) => projectSummary(p as Project)).catch(() => null)) };
+  if (now.id !== id) throw new Error("That project is not there any more.");
+  const versions = await platform.backups.list(id);
+  return { now: now as ProjectSummary, versions: versions.filter((b) => b.at !== now.updatedAt) };
+}
+
+/**
+ * Put an earlier version of a project in place of what it is now, opening it
+ * when it is not open. What it is now is kept as a version first, or nothing
+ * changes; undo takes the restore back too. When the project's own file
+ * cannot be read there is nothing to keep, so the file is left alone and the
+ * version opens as a copy. Throws, with nothing changed, when it cannot.
+ */
+export async function restoreBackup(id: string, at: number): Promise<{ copy: boolean }> {
+  const version = await platform.backups.load(id, at).then(normalizeProject).catch(() => null);
+  // `{}` reads as an empty project with an id of its own.
+  if (version?.id !== id) throw new Error("This version's file is damaged and can't be read. Nothing was changed: pick another version.");
+  if (!isOpen(id)) {
+    const readable = await platform.loadProject(id).then(normalizeProject).catch(() => null);
+    if (!readable) {
+      const copy = copyProject(version, `${version.name.slice(0, 109)} (restored)`);
+      await platform.saveProject(copy, projectSummary(copy));
+      if (!await openProject(copy.id)) throw new Error("The version was saved as a copy, but it could not be opened. It is on Home.");
+      toast("The project's own file is damaged, so the version opened as a copy", "info", 6000);
+      return { copy: true };
+    }
+    if (!await openProject(id)) throw new Error("The project could not be opened. Nothing was changed.");
+  }
+  if (!await saveNow() || !onDisk) throw new Error("The project as it is now could not be saved first, so nothing was changed.");
+  try {
+    await keepVersion({ ...onDisk, restore: true });
+  } catch (e) {
+    throw new Error(`The project as it is now could not be kept first, so nothing was changed: ${e instanceof Error ? e.message : e}`);
+  }
+  if (!isOpen(id)) throw new Error("Another project was opened meanwhile. Nothing was changed.");
+  // Its name is the one it has today: that is how it is found on Home.
+  if (!store.replace("Restore earlier version", { ...version, name: store.document().name })) {
+    throw new Error("A style or a short is being made on this timeline. Stop it, or let it finish, then restore.");
+  }
+  version.assets.forEach(prepare);
+  await saveNow();
+  toast("Restored. What it replaced is in Earlier versions, and undo brings it back.", "info", 6000);
+  return { copy: false };
+}
+
 /** Save the open project now. Saves never overlap; a request during a save
  * runs once more when it finishes. A false result keeps navigation from
  * discarding the project after a storage failure. */
@@ -105,7 +189,10 @@ export async function saveNow(): Promise<boolean> {
       const { revision } = store.get();
       set({ saveState: "Saving…" });
       try {
-        await platform.saveProject(p, summaryOf(p));
+        await keepPrevious();
+        const summary = summaryOf(p);
+        await platform.saveProject(p, summary);
+        onDisk = summary;
         // Editing stays available during disk I/O. Leaving the project must
         // persist what changed meanwhile; otherwise the re-armed autosave
         // timer does, without a save per keystroke while the edits go on.
@@ -219,10 +306,12 @@ function leave() {
   fresh = null;
 }
 
-function enter(p: Project) {
+function enter(p: Project, saved = true) {
   leave();
   clearTimeout(timer);
   store.load(p);
+  onDisk = saved ? projectSummary(p) : null;
+  newestBackup = null;
   lastRevision = savedRevision = store.get().revision;
   p.assets.forEach(prepare);
   set({ screen: "editor", saveState: "" });
@@ -245,7 +334,7 @@ export function newProject(init: ProjectInit = {}) {
     if (!await saveNow()) return false;
     const now = new Date();
     const name = init.name ?? `Project ${now.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-    enter(createProject({ ...init, name }));
+    enter(createProject({ ...init, name }), false);
     // A new project starts with bringing media in, whatever tab the last one was left on.
     store.set({ leftTab: "media" });
     fresh = store.document();

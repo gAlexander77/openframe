@@ -6,6 +6,13 @@ is the source of truth: it shows your own changes, and any row can be
 changed there (press the new keys; a key another action uses is named and
 moves only on Replace). Changes are kept per viewer and survive restarts.
 
+**Keys of** at the top of the panel switches to the keys of CapCut, Premiere
+Pro, Final Cut Pro, DaVinci Resolve or VEGAS Pro. The panel says how many
+shortcuts then differ from OpenFrame's, and **Show only these** lists them.
+Your own changes stay on top of any of them; **Undo all my changes** removes
+yours and keeps the editor you chose. Where the keys come from, and which are
+less sure: [[Keymaps of other editors]]. The tables below are OpenFrame's.
+
 The defaults are CapCut desktop's wherever CapCut has the action, and
 Premiere Pro's where it does not. On macOS, Ctrl is Cmd and Alt is Option.
 Written from `src/lib/keymap.ts` and `src/components/ShortcutsDialog.tsx`

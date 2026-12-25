@@ -5,6 +5,6 @@ import { projectSummary } from "./summary";
 describe("projectSummary", () => {
   it("lists a project from the project alone", () => {
     const p = { ...createProject({ name: "Cut short" }), updatedAt: 5 };
-    expect(projectSummary(p)).toEqual({ id: p.id, name: "Cut short", updatedAt: 5, width: p.width, height: p.height, duration: 0 });
+    expect(projectSummary(p)).toEqual({ id: p.id, name: "Cut short", updatedAt: 5, width: p.width, height: p.height, duration: 0, clips: 0 });
   });
 });

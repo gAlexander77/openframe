@@ -25,6 +25,11 @@
 .folder-controls .field { width: 160px; min-width: 0; flex: 1 1 140px; }
 .media-organization .field { min-width: 0; max-width: 220px; flex: 1 1 100px; }
 .media-organization label { display: flex; align-items: center; gap: 5px; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+/* Earlier versions: Recently deleted's rows (home.css), with one button. */
+.backups-dialog { width: min(600px, calc(100vw - 40px)); }
+.backups-dialog .trash-row { grid-template-columns: 64px minmax(0, 1fr) auto; }
+/* In sight from any row: the list may be scrolled far below it. */
+.backups-dialog .dialog-error { position: sticky; top: 0; z-index: 1; padding: 10px 0; background: var(--bg-1); }
 /* Preferences: label and hint | seconds | unit. */
 .prefs-head { margin: 0 0 6px; font-size: var(--fs-sm); color: var(--text-2); font-weight: 600; }
 .prefs-row { display: grid; grid-template-columns: 1fr 80px auto; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }

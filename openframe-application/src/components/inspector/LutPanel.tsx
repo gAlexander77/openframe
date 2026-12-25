@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
-import { Upload, Loader2, Palette, Trash2 } from "../../icons";
+import { Download, Upload, Loader2, Palette, Trash2 } from "../../icons";
 import type { Clip } from "../../lib/project/types";
 import { platform } from "../../platform";
+import { exportLut } from "../../state/interchange";
 import { importLuts } from "../../state/luts";
+import { toast } from "../../state/toast";
 import { projectWork } from "../../state/projectWork";
 import { useEditor } from "../../state/store";
 import { Row, Section, SliderRow } from "./controls";
@@ -29,6 +31,17 @@ export function LutPanel({ clip }: { clip: Clip }) {
     const signal = projectWork.signal();
     try {
       await importLuts(await platform.adoptFiles(files), clip.id, signal);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await exportLut({ clip_id: clip.id });
+      if (r) toast([`Saved ${r.file}.`, r.left_out.length ? `Not in it, as a LUT cannot hold it: ${r.left_out.join(", ")}.` : "", "note" in r ? r.note : ""].filter(Boolean).join(" "), "info", r.left_out.length || "note" in r ? 8000 : undefined);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
     } finally {
       setBusy(false);
     }
@@ -84,6 +97,9 @@ export function LutPanel({ clip }: { clip: Clip }) {
             </span>
           </div>
         )}
+        <button className="btn lut-export" onClick={() => void save()} disabled={busy} data-tip="The clip's look, sliders, LUT, curves, wheels and HSL as one LUT, for other projects and editors. Vignette, grain, sharpen, masks and effects cannot be in a LUT.">
+          <Download size={14} /> Export color as .cube
+        </button>
         {current && !file && <p className="insp-hint warn">This clip's LUT is missing from the project.</p>}
         <p className="insp-hint">
           A LUT expects a particular input. Conversion LUTs (log to Rec.709) go on the camera's log footage; creative looks go on footage that already looks normal.

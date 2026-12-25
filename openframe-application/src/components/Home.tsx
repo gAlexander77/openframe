@@ -1,3 +1,4 @@
+import { BackupsDialog } from "./BackupsDialog";
 import { ExportProjectsDialog } from "./ClipDialogs";
 import { useEffect, useRef, useState } from "react";
 import { Clapperboard, Copy, LayoutGrid, List, Pencil, Plus, RotateCcw, Search, Trash2 } from "../icons";
@@ -67,6 +68,7 @@ export function Home() {
   /** A trashed project armed for Delete forever: that one cannot be undone. */
   const [confirm, setConfirm] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [versions, setVersions] = useState<ProjectSummary | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   useDismiss(!!menu, menuRef, () => setMenu(null));
@@ -132,6 +134,7 @@ export function Home() {
           { label: "Open", onSelect: () => void openProject(p.id) },
           { label: "Rename…", onSelect: () => setRenaming(p.id) },
           { label: "Duplicate", onSelect: () => duplicate(p) },
+          { label: "Earlier versions…", onSelect: () => setVersions(p) },
           "-",
           { label: "Delete", hint: "To Recently deleted", onSelect: () => remove(p) },
         ],
@@ -173,6 +176,7 @@ export function Home() {
   return (
     <div className="home" aria-busy={transitioning}>
       {exporting && <ExportProjectsDialog ids={selected} onClose={() => setExporting(false)} />}
+      {versions && <BackupsDialog id={versions.id} name={versions.name} onClose={() => setVersions(null)} />}
       <section className="home-hero">
         <button className="create-card" disabled={transitioning} onClick={() => void newProject()}>
           <span className="create-icon">

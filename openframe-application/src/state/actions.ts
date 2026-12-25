@@ -9,6 +9,7 @@ import { edgeFrame, moveEdits, nearestEdit } from "../lib/editPoints";
 import { nearestMainCut } from "../lib/defaultTransitions";
 import { clampZoom } from "../lib/timeline";
 import { GESTURE_CHORDS, ACTION_LABELS, buildIndex, chordOf, chordText, focusKeeps, withChanges, type ActionId, type Focused, type KeymapChanges } from "../lib/keymap";
+import { presetOf } from "../lib/keymapPresets";
 import { breakCompound, breakProblem, compoundProblem, createCompound, newClipIds } from "../lib/project/compound";
 import { bringSources } from "../lib/project/copy";
 import { createMarker, createTrack, uid } from "../lib/project/defaults";
@@ -52,15 +53,30 @@ let keymapChanges: KeymapChanges = (() => {
     return {};
   }
 })();
-export let keymap = withChanges(keymapChanges);
+// Another editor's keys under the viewer's own (ADR-172).
+const PRESET_KEY = "ve.keymapPreset";
+let preset = (() => {
+  try {
+    return presetOf(localStorage.getItem(PRESET_KEY));
+  } catch {
+    return presetOf(null);
+  }
+})();
+/** The keys before the viewer's own changes. */
+export let baseKeymap = withChanges(preset.keys);
+export let keymap = withChanges(keymapChanges, baseKeymap);
 let index = buildIndex(keymap);
 export const currentKeymapChanges = () => keymapChanges;
-export function setKeymapChanges(next: KeymapChanges) {
+export const currentKeymapPreset = () => preset.id;
+export function setKeymapChanges(next: KeymapChanges, presetId = preset.id) {
   keymapChanges = next;
-  keymap = withChanges(next);
+  preset = presetOf(presetId);
+  baseKeymap = withChanges(preset.keys);
+  keymap = withChanges(next, baseKeymap);
   index = buildIndex(keymap);
   try {
     localStorage.setItem(KEYMAP_KEY, JSON.stringify(next));
+    localStorage.setItem(PRESET_KEY, preset.id);
   } catch {
     /* storage blocked: the shortcuts last this session */
   }

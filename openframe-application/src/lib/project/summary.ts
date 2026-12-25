@@ -12,5 +12,6 @@ export function projectSummary(p: Project) {
     width: p.width,
     height: p.height,
     duration: framesToSeconds(projectDuration(p), p.fps),
+    clips: p.tracks.reduce((n, t) => n + t.clips.length, 0),
   };
 }

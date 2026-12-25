@@ -1,7 +1,9 @@
 //! Projects on disk (ADR-011): `<app data>/projects/<id>.json`, the previous
 //! save as `<id>.json.bak`, and `<id>.summary.json` for the home screen, so
 //! listing projects never parses whole timelines. Every write goes to a
-//! temporary file first and is moved into place.
+//! temporary file first and is moved into place. Earlier versions (ADR-172)
+//! are `backups/<id>/<at>.json`, each with its summary; which ones to keep
+//! is the webview's to say (src/lib/backups.ts).
 
 use crate::files;
 use std::{
@@ -93,7 +95,108 @@ pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
             _ => {}
         }
     }
+    match fs::remove_dir_all(backups(dir, id)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("backups of {id}: {e}")),
+        _ => Ok(()),
+    }
+}
+
+/// The folder of a project's earlier versions. Callers check the id.
+fn backups(dir: &Path, id: &str) -> PathBuf {
+    dir.join("backups").join(id)
+}
+
+/// Keep the project file as it is on disk now, as the version last edited at
+/// `at`. The summary goes first: a version is there once its project is.
+pub fn keep_backup(dir: &Path, id: &str, at: u64, summary: &str) -> Result<(), String> {
+    let project = load(dir, id)?;
+    let d = backups(dir, id);
+    let shown = |p: &Path, e: io::Error| format!("{}: {e}", p.display());
+    fs::create_dir_all(&d).map_err(|e| shown(&d, e))?;
+    for (name, text) in [
+        (format!("{at}.summary.json"), summary),
+        (format!("{at}.json"), project.as_str()),
+    ] {
+        let p = d.join(name);
+        write_atomic(&p, text.as_bytes(), false).map_err(|e| shown(&p, e))?;
+    }
     Ok(())
+}
+
+/// Every version, newest first: when, the size of its file, and its summary
+/// (null when that does not parse: the version itself may still be whole).
+pub fn list_backups(dir: &Path, id: &str) -> Result<Vec<(u64, u64, serde_json::Value)>, String> {
+    check_id(id)?;
+    let d = backups(dir, id);
+    let entries = match fs::read_dir(&d) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        r => r.map_err(|e| format!("{}: {e}", d.display()))?,
+    };
+    let mut out: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let at: u64 = e
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")?
+                .parse()
+                .ok()?;
+            let about = fs::read(d.join(format!("{at}.summary.json"))).ok();
+            let about = about.and_then(|b| serde_json::from_slice(&b).ok());
+            Some((at, e.metadata().ok()?.len(), about.unwrap_or_default()))
+        })
+        .collect();
+    out.sort_by_key(|b| std::cmp::Reverse(b.0));
+    Ok(out)
+}
+
+pub fn load_backup(dir: &Path, id: &str, at: u64) -> Result<String, String> {
+    check_id(id)?;
+    let p = backups(dir, id).join(format!("{at}.json"));
+    fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+pub fn drop_backups(dir: &Path, id: &str, at: &[u64]) -> Result<(), String> {
+    check_id(id)?;
+    let d = backups(dir, id);
+    for name in at
+        .iter()
+        .flat_map(|t| [format!("{t}.json"), format!("{t}.summary.json")])
+    {
+        match fs::remove_file(d.join(&name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("{name}: {e}")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn backup_keep(
+    app: tauri::AppHandle,
+    id: String,
+    at: u64,
+    summary: String,
+) -> Result<(), String> {
+    keep_backup(&dir(&app)?, &id, at, &summary)
+}
+
+#[tauri::command]
+pub async fn backup_list(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Vec<(u64, u64, serde_json::Value)>, String> {
+    list_backups(&dir(&app)?, &id)
+}
+
+#[tauri::command]
+pub async fn backup_load(app: tauri::AppHandle, id: String, at: u64) -> Result<String, String> {
+    load_backup(&dir(&app)?, &id, at)
+}
+
+#[tauri::command]
+pub async fn backup_drop(app: tauri::AppHandle, id: String, at: Vec<u64>) -> Result<(), String> {
+    drop_backups(&dir(&app)?, &id, &at)
 }
 
 #[tauri::command]
@@ -161,6 +264,42 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "no temp files left behind");
+    }
+
+    #[test]
+    fn earlier_versions_are_kept_listed_and_go_with_the_project() {
+        let d = temp_dir("backups");
+        assert!(list_backups(&d, "p1").unwrap().is_empty());
+        assert!(
+            keep_backup(&d, "p1", 1, "{}").is_err(),
+            "nothing saved to keep"
+        );
+        let summary = r#"{"id":"p1","updatedAt":1}"#;
+        save(&d, "p1", "first", summary).unwrap();
+        keep_backup(&d, "p1", 1000, r#"{"clips":1}"#).unwrap();
+        save(&d, "p1", "second", summary).unwrap();
+        keep_backup(&d, "p1", 2000, r#"{"clips":2}"#).unwrap();
+        let all = list_backups(&d, "p1").unwrap();
+        assert_eq!(all[0], (2000, 6, serde_json::json!({"clips": 2})));
+        assert_eq!(all[1].0, 1000, "newest first");
+        assert_eq!(load_backup(&d, "p1", 1000).unwrap(), "first");
+        assert_eq!(load(&d, "p1").unwrap(), "second");
+        assert_eq!(list(&d).unwrap().len(), 1, "Home lists no versions");
+
+        // A damaged summary leaves its version in the list.
+        fs::write(d.join("backups/p1/1000.summary.json"), "{\"cl").unwrap();
+        assert!(list_backups(&d, "p1").unwrap()[1].2.is_null());
+
+        drop_backups(&d, "p1", &[1000, 1000]).unwrap(); // twice is fine
+        assert_eq!(list_backups(&d, "p1").unwrap().len(), 1);
+        for bad in ["", "..", "../p1", r"a\b"] {
+            assert!(keep_backup(&d, bad, 1, "{}").is_err());
+            assert!(list_backups(&d, bad).is_err());
+            assert!(load_backup(&d, bad, 1).is_err());
+            assert!(drop_backups(&d, bad, &[1]).is_err());
+        }
+        delete(&d, "p1").unwrap();
+        assert!(!d.join("backups/p1").exists());
     }
 
     #[test]

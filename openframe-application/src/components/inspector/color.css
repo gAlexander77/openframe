@@ -144,3 +144,4 @@
 .lut-import small { font-size: var(--fs-xs); color: var(--text-3); }
 .lut-info { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-2); }
 .lut-info svg { color: var(--accent); }
+.lut-export { width: 100%; margin-top: 8px; }

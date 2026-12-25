@@ -30,6 +30,7 @@ import { platform } from "../platform";
 import { byKeyboard, canPaste, edit, provide, settleOptions } from "../state/actions";
 import { audioCrossfadeSeconds, crossfadeInto, addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, madeText, splitEditCut, applyTransition, layerSeconds, placeTextPreset, transitionSeconds } from "../state/apply";
 import { registerDropZone, useDragging, type DragPayload, type DragState } from "../state/drag";
+import { dropped, takeFolders } from "../state/folders";
 import { addToTimeline, importFiles, pickAndImport } from "../state/media";
 import { syncAudio } from "../state/ai";
 import { replaceClip } from "../lib/project/replace";
@@ -705,7 +706,8 @@ export function Timeline() {
     // (library-only import) from importing it a second time.
     e.stopPropagation();
     setOsDrop(false);
-    const files = [...e.dataTransfer.files];
+    const { files, folders } = dropped(e.dataTransfer);
+    void takeFolders(folders);
     if (!files.length) return;
     const frame = Math.max(0, Math.round(frameAtX(e.clientX)));
     const signal = projectWork.signal();

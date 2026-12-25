@@ -11,6 +11,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CustomSource, UrlSource, type StreamTargetChunk } from "mediabunny";
 import type { AgentCliResult } from "../lib/agentSetup";
+import { backupOf } from "../lib/backups";
+import { FOLDER_FILES, type Folder } from "../lib/folderImport";
 import type { AgentEndpoint, DescriberStatus, ExportTarget, PrepareProgress, ImportedFile, MasterSpec, MasterWriter, Platform, ProjectSummary, RenderJob } from "./types";
 
 const MEDIA_EXTENSIONS = {
@@ -42,6 +44,8 @@ function register(path: string): Promise<Registered> {
 }
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+/** One spelling for a path: Windows takes either slash and any case. */
+const pathKey = (path: string) => (/^([a-z]:|\\\\)/i.test(path) ? path.replace(/\//g, "\\").toLowerCase() : path);
 
 /** Bytes [start, end) of a registered file. Exact ranges, not open-ended
  * ones: Tauri buffers each response whole, so `bytes=N-` would cost a full
@@ -264,14 +268,27 @@ export const desktop: Platform = {
 
   // Tauri reports OS drops with real paths (dragDropEnabled, which also
   // turns HTML5 file drops off on Windows; in-app drags are pointer events).
-  // A path that cannot be registered (a folder) still goes through, so the
-  // import names it in its error toast.
+  // A path that is neither a file nor a folder still goes through as a file,
+  // so the import names it in its error toast.
   onFileDrop(cb) {
     const unlisten = getCurrentWebview().onDragDropEvent(async ({ payload }) => {
       if (payload.type !== "drop" || !payload.paths.length) return;
-      cb(await Promise.all(payload.paths.map((p) => adopt(p).catch(() => ({ name: baseName(p), src: p, size: 0 })))));
+      const files: ImportedFile[] = [], folders: Folder[] = [];
+      for (const p of payload.paths) {
+        const file = await adopt(p).catch(() => null);
+        const folder = file ? null : await desktop.openFolder(p).catch(() => null);
+        if (folder) folders.push(folder);
+        else files.push(file ?? { name: baseName(p), src: p, size: 0 });
+      }
+      cb(files, folders);
     });
     return () => void unlisten.then((stop) => stop());
+  },
+
+  openFolder: (path) => invoke<Folder | null>("folder_scan", { path: path ?? null, max: FOLDER_FILES }),
+  async findImported({ src }, srcs) {
+    const key = pathKey(src!);
+    return srcs.find((s) => pathKey(s) === key);
   },
 
   // OS drops arrive as paths (onFileDrop). This is the fallback for a
@@ -380,6 +397,12 @@ export const desktop: Platform = {
   saveProject: (project, summary) =>
     invoke("project_save", { id: project.id, project: JSON.stringify(project), summary: JSON.stringify(summary) }),
   deleteProject: (id) => invoke("project_delete", { id }),
+  backups: {
+    keep: (summary) => invoke("backup_keep", { id: summary.id, at: summary.updatedAt, summary: JSON.stringify(summary) }),
+    list: async (id) => (await invoke<[number, number, unknown][]>("backup_list", { id })).map(([at, bytes, about]) => backupOf(at, bytes, about)),
+    load: async (id, at) => JSON.parse(await invoke<string>("backup_load", { id, at })),
+    drop: (id, at) => invoke("backup_drop", { id, at }),
+  },
 
   // Rust shows the save dialog and owns the path; the page only streams
   // bytes into the job and can ask to reveal the finished file (ADR-012).

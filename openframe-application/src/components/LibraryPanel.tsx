@@ -12,6 +12,7 @@ import {
   Clapperboard,
   Ellipsis,
   Film,
+  FolderOpen,
   Heart,
   Image,
   LayoutGrid,
@@ -50,6 +51,7 @@ import { addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addText
 import { beginDrag, type DragPayload } from "../state/drag";
 import { prefsStore, usePrefs } from "../state/prefs";
 import { edit } from "../state/actions";
+import { pickFolder } from "../state/folders";
 import { addToTimeline, pickAndImport } from "../state/media";
 import { manageMedia, useManagingMedia, useMediaState } from "../state/missing";
 import { toast } from "../state/toast";
@@ -280,6 +282,9 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
         <button className="btn import-btn" onClick={() => void pickAndImport()}>
           <Upload size={14} /> Import
         </button>
+        <button className="icon-btn" aria-label="Import folder" data-tip="Import a folder, with the folders inside it" onClick={() => void pickFolder()}>
+          <FolderOpen size={14} />
+        </button>
         {kind === "all" && <RecordButton />}
         {total > 0 && <label className="lib-search">
           <Search size={14} />
@@ -320,7 +325,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
         <button className={`drop-box${kind === "audio" ? " compact" : ""}`} onClick={() => void pickAndImport()}>
           <Upload size={22} />
           <strong>Import</strong>
-          <span>{kind === "audio" ? "No audio imported yet. Click to browse." : "Drag videos, audio or photos here, or click to browse"}</span>
+          <span>{kind === "audio" ? "No audio imported yet. Click to browse." : "Drag videos, audio, photos or a folder here, or click to browse"}</span>
         </button>
       ) : list.length === 0 ? (
         <EmptyState icon={<Search size={24} />} title="No media matches" hint="Clear the search or filters to see more media." />

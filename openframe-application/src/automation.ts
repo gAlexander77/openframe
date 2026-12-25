@@ -40,6 +40,8 @@ import { clipTranscript } from "./state/transcript";
 import { analyzeBeats, analyzeFillers, analyzeMusic, analyzeScenes, analyzeSilences, assetShots, duckUnderSpeech, keepFilterLoudness, markBeats, normalizeLoudness, reduceNoise, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, syncAudio, reframeClip, textBehindSubject } from "./state/ai";
 import { importLuts } from "./state/luts";
 import { importEach, importFiles } from "./state/media";
+import { importFolder } from "./state/folders";
+import { FOLDER_ASK, folderQuestion, folderRefusal, planFolder } from "./lib/folderImport";
 import { mediaName, sourceName } from "./lib/mediaKind";
 import { projectWork } from "./state/projectWork";
 import { fontNotes } from "./state/fonts";
@@ -47,8 +49,8 @@ import { execAddSticker } from "./state/stickers";
 import { store } from "./state/store";
 import { agentNotice, asAgent, dismiss, toast, updateToast } from "./state/toast";
 import { platform } from "./platform";
-import { currentScreen, listSaved, newProject, openProject, openProjectFile, collectProject, saveProjectCopy, importTimeline } from "./state/project";
-import { saveTimeline, type TimelineFormat } from "./state/interchange";
+import { currentScreen, listBackups, listSaved, restoreBackup, newProject, openProject, openProjectFile, collectProject, saveProjectCopy, importTimeline } from "./state/project";
+import { exportLut, saveTimeline, type TimelineFormat } from "./state/interchange";
 import { APP_NAME } from "./lib/brand";
 import { catalogNames, EFFECTS } from "./lib/catalog";
 import { toOtio } from "./lib/interchange/otio";
@@ -94,6 +96,7 @@ const automation = {
       const problems = validate(args, fileCommand.input);
       if (problems.length) throw new Error(problems.join("; "));
       if (name === "export_timeline") { needProject(); const a = args as { format: TimelineFormat; folder?: string }; return saveTimeline(a.format, a.folder, true); }
+      if (name === "export_lut") { needProject(); return exportLut(args as Parameters<typeof exportLut>[0], true).then((r) => r ?? { saved: false }); }
       if (name === "import_timeline") return importTimeline((args as { file?: string }).file).then(r => r ? { ...r, project: describe() } : { opened: false });
       if (name === "collect_project") { needProject(); return collectProject(true, (args as { folder?: string }).folder); }
       return openProjectFile((args as { path?: string }).path).then(opened => ({ opened, project: opened ? describe() : null }));
@@ -360,6 +363,32 @@ const mcpHost: McpHost = {
       : { src: o.file.src, name: o.file.name, error: o.error },
     );
   },
+  importFolder: async (path, large) => {
+    needProject();
+    const scope = projectWork.capture();
+    const folder = (await platform.openFolder(path))!;
+    const { take } = planFolder(folder);
+    if (take.length > FOLDER_ASK && !large && !folderRefusal(folder, take)) throw new Error(`${folderQuestion(folder.name, take)} Nothing was imported: call again with large true when all of them are wanted, or name a folder inside it.`);
+    const r = await importFolder(folder, scope);
+    if (!r) throw new Error("Nothing was imported: it was canceled, or the project closed.");
+    // By media folder, so its name is not said again for every file; past
+    // 200 the list would be longer than describe_project's own.
+    const folders: Record<string, unknown[]> = {};
+    const got = r.outcomes.flatMap((o) => ("asset" in o ? [o.asset] : []));
+    for (const { id, name, kind, duration, folder: at } of got.slice(0, FOLDER_ASK)) (folders[at!] ??= []).push({ id, name, kind, duration });
+    const few = <T,>(list: T[]) => ({ count: list.length, first: list.slice(0, 20) });
+    const failed = r.outcomes.flatMap((o) => ("error" in o ? [{ src: o.file.src, error: o.error }] : []));
+    return {
+      imported: got.length,
+      folders,
+      ...(got.length > FOLDER_ASK ? { more: `${got.length - FOLDER_ASK} more: describe_project lists every asset` } : {}),
+      luts: r.outcomes.flatMap((o) => ("lut" in o ? [{ lut_id: o.lut.id, name: o.lut.name }] : [])),
+      fonts: r.outcomes.flatMap((o) => ("font" in o ? [o.font] : [])),
+      already_there: r.here,
+      failed: few(failed),
+      skipped: few(r.skipped),
+    };
+  },
   undo: () => {
     store.undo();
     return automation.describe();
@@ -504,4 +533,6 @@ const mcpHost: McpHost = {
     if (!(await saveProjectCopy(name, open))) throw new Error("The copy could not be saved; the app shows why.");
     return { saved: name, open: open ? name : store.document().name };
   },
+  listBackups,
+  restoreBackup,
 };

@@ -5,7 +5,9 @@
 import type { Source, StreamTargetChunk } from "mediabunny";
 import type { AboutLink } from "../lib/about";
 import type { AgentCli, AgentCliResult } from "../lib/agentSetup";
+import type { Backup } from "../lib/backups";
 import type { MasterCodec } from "../lib/export";
+import type { Folder, FolderFile } from "../lib/folderImport";
 import type { Asset, PlaybackProxy, PlaybackProxySize, Project } from "../lib/project/types";
 
 export interface ImportedFile {
@@ -14,6 +16,8 @@ export interface ImportedFile {
    * absolute path on desktop, an OPFS key on the web. */
   src: string;
   size: number;
+  /** The media folder it goes to (Import folder). */
+  folder?: string;
 }
 
 export interface ProjectSummary {
@@ -24,6 +28,8 @@ export interface ProjectSummary {
   height: number;
   /** Seconds. */
   duration: number;
+  /** Clips on its tracks; absent when last saved before they were counted. */
+  clips?: number;
   /** Small JPEG data URL of a frame, when one was saved. */
   thumbnail?: string;
   /** When it went to Home's Recently deleted (ms since 1970); absent
@@ -111,9 +117,15 @@ export interface Platform {
   /** Desktop: run `before` when the window is asked to close, and close it
    * once that answers true. */
   onClose?(before: () => Promise<boolean>): void;
-  /** Files dropped from the OS as real paths (desktop, where HTML5 file
-   * drops are off). Returns the unsubscribe. */
-  onFileDrop?(cb: (files: ImportedFile[]) => void): () => void;
+  /** Files and folders dropped from the OS as real paths (desktop, where
+   * HTML5 file drops are off). Returns the unsubscribe. */
+  onFileDrop?(cb: (files: ImportedFile[], folders: Folder[]) => void): () => void;
+  /** Ask for a folder (or take the one at `path`, desktop only) and list
+   * the files in it and in the folders inside it, FOLDER_FILES at most.
+   * Null when canceled. */
+  openFolder(path?: string): Promise<Folder | null>;
+  /** The one of `srcs` that is this very file, imported before. */
+  findImported(file: FolderFile, srcs: string[]): Promise<string | undefined>;
   sourceFor(src: string): Promise<Source>;
   blobFor(src: string): Promise<Blob>;
   /** An edit-friendly copy of media the webview cannot decode (desktop,
@@ -166,7 +178,19 @@ export interface Platform {
   listProjects(): Promise<ProjectSummary[]>;
   loadProject(id: string): Promise<unknown>;
   saveProject(project: Project, summary: ProjectSummary): Promise<void>;
+  /** The project, with every version kept of it. */
   deleteProject(id: string): Promise<void>;
+  /** Earlier versions of a saved project (ADR-172). Which to keep and which
+   * to drop is lib/backups.ts's; this copies, lists, reads and deletes. */
+  backups: {
+    /** Keep the project file as it is on disk now, under its summary's
+     * updatedAt. */
+    keep(summary: ProjectSummary & Pick<Backup, "restore">): Promise<void>;
+    /** Newest first. */
+    list(id: string): Promise<Backup[]>;
+    load(id: string, at: number): Promise<unknown>;
+    drop(id: string, at: number[]): Promise<void>;
+  };
 
   /** Desktop: whether FFmpeg is here to write masters (ProRes, DNxHR). */
   canMaster?(): Promise<boolean>;

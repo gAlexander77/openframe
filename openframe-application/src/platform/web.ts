@@ -6,6 +6,8 @@
 
 import { BlobSource, UrlSource, type StreamTargetChunk } from "mediabunny";
 import { ABOUT_LINKS } from "../lib/about";
+import { backupOf, type Backup } from "../lib/backups";
+import { FOLDER_FILES } from "../lib/folderImport";
 import { projectSummary } from "../lib/project/summary";
 import type { Project } from "../lib/project/types";
 import { capBytes, TooBigToCopy, tooBigToCopy, URL_COPY_LIMIT } from "../lib/urlImport";
@@ -21,6 +23,11 @@ async function dir(name: "media" | "projects"): Promise<FileSystemDirectoryHandl
   return root.getDirectoryHandle(name, { create: true });
 }
 
+/** Where a project's earlier versions are (ADR-172). */
+async function backupDir(id: string, create = false): Promise<FileSystemDirectoryHandle> {
+  return (await (await dir("projects")).getDirectoryHandle("backups", { create: true })).getDirectoryHandle(id, { create });
+}
+
 async function fileFor(src: string): Promise<File> {
   const hit = live.get(src);
   if (hit) return hit;
@@ -29,8 +36,20 @@ async function fileFor(src: string): Promise<File> {
   return file;
 }
 
+const safeName = (name: string) => name.replace(/[^\w.\- ]+/g, "_");
 /** A media file's name in OPFS: unique, and safe as a file name. */
-const keyFor = (name: string) => `${crypto.randomUUID().slice(0, 8)}-${name.replace(/[^\w.\- ]+/g, "_")}`;
+const keyFor = (name: string) => `${crypto.randomUUID().slice(0, 8)}-${safeName(name)}`;
+
+/** ponytail: read whole up to 3 MB; past that the first, middle and last
+ * megabyte decide, for two files that already share a name and a size. */
+async function sameBytes(a: Blob, b: Blob): Promise<boolean> {
+  const n = 1 << 20, end = Math.max(0, a.size - n);
+  for (const at of new Set([0, Math.floor(end / 2), end])) {
+    const [x, y] = await Promise.all([a, b].map(async (f) => new Uint8Array(await f.slice(at, at + n).arrayBuffer())));
+    if (x.length !== y.length || x.some((v, i) => v !== y[i])) return false;
+  }
+  return true;
+}
 
 async function copyToOpfs(key: string, file: File) {
   try {
@@ -44,12 +63,14 @@ async function copyToOpfs(key: string, file: File) {
   }
 }
 
-function pickFiles(accept: string): Promise<File[]> {
+function pickFiles(accept: string, folder = false): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
     input.multiple = true;
     input.accept = accept;
+    // Every desktop browser has this one; showDirectoryPicker is Chromium's.
+    input.webkitdirectory = folder;
     input.onchange = () => resolve([...(input.files ?? [])]);
     input.oncancel = () => resolve([]);
     input.click();
@@ -132,6 +153,25 @@ export const web: Platform = {
       out.push({ name: file.name, src: key, size: file.size });
     }
     return out;
+  },
+
+  async openFolder(path) {
+    if (path !== undefined) throw new Error("Importing a folder by its path is desktop only: a page cannot read a folder it was not given. Import the files by their addresses, or ask the person to use File > Import folder.");
+    const files = await pickFiles("", true);
+    if (!files.length) return null;
+    return {
+      name: files[0].webkitRelativePath.split("/")[0],
+      files: files.slice(0, FOLDER_FILES).map((file) => ({ path: file.webkitRelativePath.split("/").slice(1).join("/") || file.name, size: file.size, file })),
+      cut: files.length > FOLDER_FILES,
+    };
+  },
+
+  async findImported({ file }, srcs) {
+    for (const src of srcs) {
+      if (!file || src.slice(9) !== safeName(file.name)) continue; // keyFor's 8 digits and a dash
+      const kept = await fileFor(src).catch(() => null);
+      if (kept?.size === file.size && (await sameBytes(kept, file))) return src;
+    }
   },
 
   async adoptUrl(url, name, onProgress) {
@@ -267,6 +307,41 @@ export const web: Platform = {
   async deleteProject(id) {
     const d = await dir("projects");
     for (const n of [`${id}.json`, `${id}.summary.json`]) await d.removeEntry(n).catch(() => undefined);
+    await (await d.getDirectoryHandle("backups", { create: true })).removeEntry(id, { recursive: true }).catch(() => undefined);
+  },
+
+  backups: {
+    async keep(summary) {
+      const saved = await (await (await dir("projects")).getFileHandle(`${summary.id}.json`)).getFile();
+      const d = await backupDir(summary.id, true);
+      // A writable lands in its file when it closes, so none is half there.
+      const write = async (name: string, data: Blob | string) => {
+        const w = await (await d.getFileHandle(name, { create: true })).createWritable();
+        await w.write(data);
+        await w.close();
+      };
+      await write(`${summary.updatedAt}.summary.json`, JSON.stringify(summary));
+      await write(`${summary.updatedAt}.json`, saved);
+    },
+    async list(id) {
+      const out: Backup[] = [];
+      const d = await backupDir(id).catch(() => null); // none kept yet
+      if (!d) return out;
+      for await (const [name, handle] of d as unknown as AsyncIterable<[string, FileSystemFileHandle]>) {
+        const at = /^(\d+)\.json$/.exec(name)?.[1];
+        if (!at) continue;
+        const about = await d.getFileHandle(`${at}.summary.json`).then(async (h) => JSON.parse(await (await h.getFile()).text())).catch(() => null);
+        out.push(backupOf(Number(at), (await handle.getFile()).size, about));
+      }
+      return out.sort((a, b) => b.at - a.at);
+    },
+    async load(id, at) {
+      return JSON.parse(await (await (await (await backupDir(id)).getFileHandle(`${at}.json`)).getFile()).text());
+    },
+    async drop(id, at) {
+      const d = await backupDir(id);
+      for (const t of at) for (const n of [`${t}.json`, `${t}.summary.json`]) await d.removeEntry(n).catch(() => undefined);
+    },
   },
 
   get exportLocation() {

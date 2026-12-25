@@ -16,7 +16,9 @@ import { TitleBar } from "./components/TitleBar";
 import { Upload } from "./icons";
 import { platform } from "./platform";
 import { onHomeKeyDown, onKeyDown, provide } from "./state/actions";
+import { dropped, takeFolders } from "./state/folders";
 import { adoptAndImport, importFiles } from "./state/media";
+import { projectWork } from "./state/projectWork";
 import { useSession } from "./state/project";
 import { assistantShare, canDock, dockColumns, DOCK, sideMax } from "./lib/dock";
 import { DEFAULT_LAYOUT, toPixels, type Layout } from "./lib/layout";
@@ -51,8 +53,10 @@ export default function App() {
   // each at the playhead, like the media panel's +.
   useEffect(
     () =>
-      platform.onFileDrop?.(async (files) => {
-        await importFiles(files, undefined, "playhead");
+      platform.onFileDrop?.(async (files, folders) => {
+        const scope = projectWork.capture();
+        if (files.length) await importFiles(files, scope, "playhead");
+        await takeFolders(folders, scope);
       }),
     [],
   );
@@ -108,8 +112,9 @@ export default function App() {
         if (!isFiles(e)) return;
         e.preventDefault();
         setDropping(false);
-        const files = [...e.dataTransfer.files];
+        const { files, folders } = dropped(e.dataTransfer);
         if (files.length) void adoptAndImport(files);
+        void takeFolders(folders);
       }}
     >
       <TitleBar saveState={saveState} home={screen === "home"} onShortcuts={() => setShortcuts(true)} />
@@ -173,7 +178,7 @@ export default function App() {
           <div className="drop-overlay-card">
             <Upload size={28} />
             <strong>Drop to import</strong>
-            <span>Videos, audio and photos go to your media library</span>
+            <span>Videos, audio, photos and folders go to your media library</span>
           </div>
         </div>
       )}

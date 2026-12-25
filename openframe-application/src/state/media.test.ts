@@ -6,6 +6,7 @@ import { planFrame } from "../lib/render/plan";
 import type { ImportedFile } from "../platform";
 import { platform } from "../platform";
 import { store } from "./store";
+import { importFontSources } from "./fonts";
 import { importFiles, importEach } from "./media";
 import { probe } from "../engine/media";
 import { decodeMono } from "../engine/analyze";
@@ -19,7 +20,8 @@ vi.mock("../engine/thumbs", () => ({ prepare: vi.fn() }));
 vi.mock("./actions", () => ({ edit: vi.fn(), provide: vi.fn() }));
 vi.mock("./proxies", () => ({ createProxies: vi.fn(), proxyAction: vi.fn() }));
 vi.mock("./luts", () => ({ importLuts: vi.fn(), isLutName: (name: string) => /\.cube$/i.test(name) }));
-vi.mock("./toast", () => ({ toast: () => "toast", updateToast: vi.fn(), dismiss: vi.fn() }));
+vi.mock("./fonts", () => ({ importFontSources: vi.fn(), isFontName: (name: string) => /\.ttf$/i.test(name) }));
+vi.mock("./toast",() => ({ toast: () => "toast", updateToast: vi.fn(), dismiss: vi.fn() }));
 
 beforeEach(() => {
   store.load(createProject());
@@ -65,6 +67,21 @@ it("classifies unknown imports from bounded PCM and answers the role evidence", 
   expect(outcomes.every(o => "asset" in o && o.audioRole?.reason === guess.reason)).toBe(true);
   expect(decodeMono).toHaveBeenCalledWith(expect.objectContaining({ kind: "audio" }), 0, 60, 8000, undefined, expect.any(AbortSignal));
   expect(classifyAudioRole).toHaveBeenCalledWith(pcm, 8000);
+});
+
+it("adds nothing when a folder is canceled while its font is read", async () => {
+  // Its caller then deletes the copies it made: media added by that moment
+  // would be in the project with no file behind it.
+  vi.mocked(probe).mockResolvedValue({ kind: "image", duration: 0, width: 1920, height: 1080, hasVideo: true, hasAudio: false, decodable: true });
+  const cancel = new AbortController();
+  vi.mocked(importFontSources).mockImplementationOnce(async () => {
+    cancel.abort();
+    return [{ family: "Title" }];
+  });
+  const files = ["photo.png", "title.ttf"].map((name) => ({ name, src: name, size: 1, folder: "Trip" }));
+  expect(await importEach(files, cancel.signal, undefined, { label: "Import folder Trip", step: () => undefined })).toEqual([]);
+  expect(store.document().assets).toEqual([]);
+  expect(store.history().undo).toEqual([]);
 });
 
 it("keeps a decodable import when role analysis is unavailable", async () => {

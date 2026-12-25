@@ -1,9 +1,10 @@
 import { EmptyState } from "./EmptyState";
 import { useEffect, useId, useRef, useState } from "react";
 import { Keyboard, Pencil, RotateCcw, X } from "../icons";
-import { ACTION_LABELS, bindChord, chordOf, chordText, DEFAULT_KEYMAP, usersOf, type ActionId } from "../lib/keymap";
+import { ACTION_LABELS, bindChord, chordOf, chordText, DEFAULT_KEYMAP, differing, usersOf, type ActionId, type KeymapChanges } from "../lib/keymap";
+import { KEYMAP_PRESETS } from "../lib/keymapPresets";
 import { isMac } from "../platform/env";
-import { currentKeymapChanges, keymap, setKeymapChanges } from "../state/actions";
+import { baseKeymap, currentKeymapChanges, currentKeymapPreset, keymap, setKeymapChanges } from "../state/actions";
 import "./shortcuts.css";
 
 const MODIFIERS = new Set(["Control", "Shift", "Alt", "Meta", "OS", "AltGraph"]);
@@ -24,6 +25,8 @@ function Chord({ chord }: { chord: string }) {
  * The searchable shortcut list, editable as in Premiere's Keyboard
  * Shortcuts: Edit on a row, press the new keys; a chord another action uses
  * asks before moving it. Changes are per viewer (src/state/actions.ts).
+ * Above it, the keys of another editor to start from (ADR-172): a row that
+ * differs shows OpenFrame's key too, and the viewer's own changes stay.
  */
 export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
   const { open, onClose } = props;
@@ -31,6 +34,7 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
   // Editing a row: listening for keys, or asking about a taken chord.
   const [editing, setEditing] = useState<{ action: ActionId; chord?: string } | null>(null);
   const [, setVersion] = useState(0);
+  const [onlyDiffering, setOnlyDiffering] = useState(false);
   const titleId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -39,7 +43,10 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
   editingRef.current = editing;
 
   const save = (action: ActionId, chord: string | null) => {
-    setKeymapChanges(bindChord(currentKeymapChanges(), action, chord));
+    apply(bindChord(currentKeymapChanges(), action, chord, baseKeymap));
+  };
+  const apply = (changes: KeymapChanges, preset?: string) => {
+    setKeymapChanges(changes, preset);
     setEditing(null);
     setVersion((v) => v + 1);
   };
@@ -74,6 +81,7 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
     const previousFocus = document.activeElement;
     setQuery("");
     setEditing(null);
+    setOnlyDiffering(false);
     searchRef.current?.focus();
     return () => {
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
@@ -114,6 +122,9 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
   if (!open) return null;
 
   const changed = currentKeymapChanges();
+  const own = Object.keys(changed).length;
+  const preset = currentKeymapPreset();
+  const differs = new Set(differing(keymap, DEFAULT_KEYMAP));
   const groupedActions = new Set<ActionId>(Object.values(groups).flat());
   const otherActions = (Object.keys(DEFAULT_KEYMAP) as ActionId[])
     .filter((action) => !groupedActions.has(action));
@@ -129,8 +140,9 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
       label: ACTION_LABELS[action],
       chords: keymap[action],
     })).filter((row) =>
-      row.label.toLowerCase().includes(search) ||
-      row.chords.some((c) => chordText(c, isMac).toLowerCase().includes(search)),
+      (!onlyDiffering || !differs.size || differs.has(row.action)) &&
+      (row.label.toLowerCase().includes(search) ||
+      row.chords.some((c) => chordText(c, isMac).toLowerCase().includes(search))),
     ),
   })).filter((section) => section.rows.length > 0);
 
@@ -144,7 +156,7 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
         event.stopPropagation();
         if (event.key !== "Tab") return;
         // Keep Tab inside the dialog.
-        const stops = [...(panelRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input") ?? [])];
+        const stops = [...(panelRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input, select") ?? [])];
         const at = stops.indexOf(document.activeElement as HTMLElement);
         if (event.shiftKey && at <= 0) {
           event.preventDefault();
@@ -178,7 +190,22 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
+          <label className="shortcuts-preset">
+            Keys of
+            <select className="field" value={preset} onChange={(event) => apply(changed, event.target.value)}>
+              {KEYMAP_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </label>
         </div>
+        {differs.size > 0 && (
+          <div className="shortcuts-differs">
+            <span role="status">
+              {differs.size === 1 ? "1 shortcut differs" : `${differs.size} shortcuts differ`} from OpenFrame's.
+              {own > 0 && preset !== "openframe" && ` Your ${own === 1 ? "own change stays" : `${own} own changes stay`} on top.`}
+            </span>
+            <label><input type="checkbox" checked={onlyDiffering} onChange={(event) => setOnlyDiffering(event.target.checked)} /> Show only these</label>
+          </div>
+        )}
         <div className="shortcuts-body">
           {visibleSections.length === 0 ? (
             <EmptyState icon={<Keyboard size={24} />} title="No shortcut matches" hint="Try another action name or clear the search." />
@@ -190,7 +217,10 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
                   const ed = editing?.action === action ? editing : null;
                   return (
                     <li className={`shortcuts-row${ed ? " editing" : ""}`} key={action}>
-                      <span className="shortcuts-label">{label}</span>
+                      <span className="shortcuts-label">
+                        {label}
+                        {differs.has(action) && <small>OpenFrame: {DEFAULT_KEYMAP[action].map((c) => chordText(c, isMac)).join(" or ") || "none"}</small>}
+                      </span>
                       {ed && !ed.chord && (
                         <span className="shortcuts-listen" role="status">
                           Press the new shortcut (Esc cancels)
@@ -211,10 +241,9 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
                             <Pencil size={12} />
                           </button>
                           {changed[action] && (
-                            <button type="button" className="icon-btn small" aria-label={`Reset shortcut for ${label}`} data-tip="Reset to default" onClick={() => {
+                            <button type="button" className="icon-btn small" aria-label={`Reset shortcut for ${label}`} data-tip="Undo my change" onClick={() => {
                               const { [action]: _, ...rest } = changed;
-                              setKeymapChanges(rest);
-                              setVersion((v) => v + 1);
+                              apply(rest);
                             }}>
                               <RotateCcw size={12} />
                             </button>
@@ -232,14 +261,10 @@ export function ShortcutsDialog(props: { open: boolean; onClose: () => void }) {
           <button
             type="button"
             className="btn ghost"
-            disabled={!Object.keys(changed).length}
-            onClick={() => {
-              setKeymapChanges({});
-              setEditing(null);
-              setVersion((v) => v + 1);
-            }}
+            disabled={!own}
+            onClick={() => apply({})}
           >
-            Reset all shortcuts
+            Undo all my changes
           </button>
         </div>
       </div>

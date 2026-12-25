@@ -229,7 +229,21 @@ answered `[]`. It answers one entry per file in the order given: the asset
 (`id`, `name`, `kind`, `duration`, `width`, `height`), a `.cube` as
 `{"lut_id", "name", "kind": "lut"}` for `set_color`'s `lut`, or `{"src", "name",
 "error"}` saying why that file failed. When every file fails, the call is
-an error naming each reason.
+an error naming each reason. `{"folder": "D:/shoot"}` instead of `files`
+imports the media in a folder (desktop), subfolders as media folders, and
+answers what was imported by folder, `already_there`, `failed` and
+`skipped`. Over 200 files it imports nothing and says how many there are:
+call again with `large: true`.
+
+`list_backups` lists the open project's earlier versions, or another's
+(`project`, an id or name), with each one's length, clips and how it differs
+from now. `restore_backup` (`{"backup": "<its time>"}`) puts one back in one
+undo step, after keeping the present state as a version.
+
+`export_lut` (`{"clip_id", "at"?, "name"?, "folder"?}`, through `call_tool`)
+writes a clip's color as a 33 point .cube and answers `left_out`: what the
+clip has that a LUT cannot hold
+([[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its color]]).
 
 Tools: every editing command (`add_media_clip`, `add_text`, `split`,
 `trim_clip`, `set_transition`, `set_picture`, `cut_ranges`, ...) with JSON

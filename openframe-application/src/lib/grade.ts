@@ -21,7 +21,8 @@ export const WHEEL_CHANNELS = ["r", "g", "b", "y"] as const;
 
 type Rgb = [number, number, number];
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
-const smooth = (e0: number, e1: number, x: number) => {
+/** GLSL's smoothstep. */
+export const smooth = (e0: number, e1: number, x: number) => {
   const t = clamp01((x - e0) / (e1 - e0));
   return t * t * (3 - 2 * t);
 };
@@ -201,16 +202,21 @@ export function resolveGrade(p: Project, clip: Graded, r: number): GradeParams |
 }
 
 /** CPU reference of the shader's grade stage: LUT, curves, wheels, HSL. */
-export function gradeRgb(rgb: Rgb, g: GradeParams, lut?: Lut, curveTable?: Uint8Array): Rgb {
-  let c = rgb.map(clamp01) as Rgb;
+export const gradeRgb = (rgb: Rgb, g: GradeParams, lut?: Lut, curveTable?: Uint8Array): Rgb => gradeStages(rgb, g, lut, curveTable).map(clamp01) as Rgb;
+
+/** The same before the clamp, as the fade that follows it in the shader
+ * gets it: a highlight past white still fades from where it is. */
+export function gradeStages(rgb: Rgb, g: GradeParams, lut?: Lut, curveTable?: Uint8Array): Rgb {
+  let c = rgb;
   if (g.lut && lut) {
+    c = c.map(clamp01) as Rgb;
     const o = applyLut(lut, c);
     c = c.map((v, i) => v + (o[i] - v) * g.lut!.intensity) as Rgb;
   }
   if (curveTable) c = applyCurves(curveTable, c.map(clamp01) as Rgb);
   if (g.wheels) c = applyWheels(c.map(clamp01) as Rgb, g.wheels);
   if (g.hsl) c = applyHsl(c.map(clamp01) as Rgb, g.hsl);
-  return c.map(clamp01) as Rgb;
+  return c;
 }
 
 // ---- stored shape -------------------------------------------------------------------

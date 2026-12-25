@@ -9,6 +9,7 @@ import { chordFor, run, tipFor } from "../state/actions";
 import { toggleAssistant, useAssistantValue } from "../state/assistant";
 import { saveTimeline, type TimelineFormat } from "../state/interchange";
 import { closeProject, collectProject, importTimeline, openProjectFile } from "../state/project";
+import { pickFolder } from "../state/folders";
 import { store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { openMarkers } from "../state/markers";
@@ -19,6 +20,7 @@ import { applyLayoutPreset, currentLayout } from "../state/layout";
 import { MenuBar, type MenuItem } from "./Menu";
 import { VIEWER_GUIDES } from "./ViewerGuides";
 import { SaveCopyDialog } from "./SaveCopyDialog";
+import { BackupsDialog } from "./BackupsDialog";
 import { AboutDialog } from "./AboutDialog";
 import { ExportQueueButton } from "./ExportQueue";
 import { Dialog } from "./Dialog";
@@ -32,6 +34,7 @@ export function TitleBar(props: { saveState: string; home: boolean; onShortcuts:
   const [editing, setEditing] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [copyDialog, setCopyDialog] = useState(false);
+  const [versions, setVersions] = useState(false);
   const [about, setAbout] = useState(false);
   const [timelineReport, setTimelineReport] = useState<{ title: string; lines: string[] } | null>(null);
   const assistantOpen = useAssistantValue((s) => s.open);
@@ -78,8 +81,10 @@ export function TitleBar(props: { saveState: string; home: boolean; onShortcuts:
         { label: "Collect files…", onSelect: () => files(collectProject()) },
         { action: "saveProject" },
         { label: "Save a copy…", onSelect: () => setCopyDialog(true) },
+        { label: "Earlier versions…", onSelect: () => setVersions(true) },
         "-",
         { action: "importMedia" },
+        { label: "Import folder…", onSelect: () => void pickFolder() },
         { label: "Check project…", onSelect: () => openCheck(true) },
         { action: "export" },
         { action: "saveFrame" },
@@ -271,6 +276,7 @@ export function TitleBar(props: { saveState: string; home: boolean; onShortcuts:
       </div>
     </header>
     {copyDialog && !props.home && <SaveCopyDialog onClose={() => setCopyDialog(false)} />}
+    {versions && !props.home && <BackupsDialog id={store.document().id} name={name} onClose={() => setVersions(false)} />}
     {about && <AboutDialog onClose={() => setAbout(false)} />}
     {timelineReport && <Dialog title={timelineReport.title} onClose={() => setTimelineReport(null)}>
       <ul className="timeline-report">{timelineReport.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>

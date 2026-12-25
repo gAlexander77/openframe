@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { bindChord, buildIndex, chordOf, chordText, DEFAULT_KEYMAP, focusKeeps, usersOf, withChanges, type Focused } from "./keymap";
+import { bindChord, buildIndex, chordOf, chordText, DEFAULT_KEYMAP, differing, focusKeeps, usersOf, withChanges, type ActionId, type Focused } from "./keymap";
+import { KEYMAP_PRESETS, presetOf } from "./keymapPresets";
+
+/** The actions a preset leaves without a key: that editor uses the key for
+ * something else. Each has a button or a menu item. */
+const NO_KEY: Record<string, ActionId[]> = {
+  premiere: ["togglePreviewAxis"],
+  finalcut: ["liftRange", "extractRange"],
+  resolve: ["selectNextEdit", "selectPrevEdit"],
+  vegas: ["duplicate", "toolSlide", "togglePreviewAxis"],
+};
 
 const ev = (key: string, code: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) => ({
   key,
@@ -50,16 +60,57 @@ describe("custom shortcuts", () => {
     expect(map.freeze).toEqual(["Mod+B"]);
     expect(map.split).toEqual(["Mod+K"]);
     expect(usersOf(map, "Mod+B")).toEqual(["freeze"]);
-    // Back to the default: freeze's change goes; split keeps its loss.
+    // Back to the default: freeze's change goes, and split has its key again.
     const back = bindChord(changes, "freeze", "Alt+F");
-    expect(back.freeze).toBeUndefined();
-    expect(back.split).toEqual(["Mod+K"]);
+    expect(back).toEqual({});
+    expect(withChanges(back).split).toEqual(["Mod+B", "Mod+K"]);
     expect(withChanges(bindChord({}, "split", null)).split).toEqual([]);
+  });
+  it("takes a chord back from the viewer's own earlier choice", () => {
+    const twice = bindChord(bindChord({}, "freeze", "Mod+B"), "split", "Mod+B");
+    const map = withChanges(twice);
+    expect([map.freeze, map.split]).toEqual([[], ["Mod+B"]]);
   });
   it("ignores unreadable saved changes", () => {
     expect(withChanges({ split: "Mod+B", nope: ["X"], freeze: ["F"] }).split).toEqual(DEFAULT_KEYMAP.split);
     expect(withChanges({ freeze: ["F"] }).freeze).toEqual(["F"]);
     expect(withChanges(null)).toEqual(DEFAULT_KEYMAP);
+  });
+});
+
+describe("presets of other editors (ADR-172)", () => {
+  const mods = ["Mod", "Alt", "Shift"];
+  for (const p of KEYMAP_PRESETS) {
+    it(`${p.label}: no chord twice, all as a key press writes them, none lost unsaid`, () => {
+      const map = withChanges(p.keys);
+      const chords = Object.values(map).flat();
+      expect(chords.filter((c, i) => chords.indexOf(c) !== i)).toEqual([]);
+      for (const c of chords) {
+        const parts = c.split("+");
+        const key = parts.pop()!;
+        // A chord in another order, or a lowercase letter, would never match.
+        expect(parts, c).toEqual(mods.filter((m) => parts.includes(m)));
+        expect(key, c).toMatch(/^([A-Z0-9=\-/[\].,;'`\\]|F\d+|Num\d|Space|Enter|Escape|Delete|Backspace|Insert|Home|End|Arrow(Left|Right|Up|Down))$/);
+      }
+      expect((Object.keys(map) as ActionId[]).filter((id) => !map[id].length)).toEqual(NO_KEY[p.id] ?? []);
+    });
+  }
+  it("keeps the viewer's own keys on top, whatever preset is under them", () => {
+    const premiere = withChanges(presetOf("premiere").keys);
+    expect([premiere.toolSelect, premiere.toolBlade, premiere.toggleClipEnabled]).toEqual([["V"], ["C"], ["Shift+E"]]);
+    const own = bindChord({}, "freeze", "V", premiere);
+    const map = withChanges(own, premiere);
+    expect([map.freeze, map.toolSelect]).toEqual([["V"], []]);
+    // The same change over OpenFrame's keys takes V from what has it there.
+    expect(withChanges(own).toolSelect).toEqual(["A"]);
+    expect(withChanges(own).toggleClipEnabled).toEqual([]);
+    expect(differing(premiere, DEFAULT_KEYMAP)).toContain("toolSelect");
+    expect(presetOf("gone").id).toBe("openframe");
+  });
+  it("tells the keypad's digits from the row's", () => {
+    expect(chordOf(ev("1", "Numpad1"), false)).toBe("Num1");
+    expect(chordOf(ev("1", "Digit1"), false)).toBe("1");
+    expect(chordOf(ev("End", "Numpad1"), false)).toBe("End");
   });
 });
 

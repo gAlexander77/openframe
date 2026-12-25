@@ -202,10 +202,121 @@ pub async fn project_open_file(
     .await
     .map_err(|e| e.to_string())?
 }
+#[derive(serde::Serialize)]
+pub struct FolderFile {
+    /// Below the folder, with "/".
+    path: String,
+    size: u64,
+    src: String,
+}
+#[derive(serde::Serialize)]
+pub struct Folder {
+    name: String,
+    files: Vec<FolderFile>,
+    /// There were more than `max` files; the rest are not listed.
+    cut: bool,
+}
+/// Every file in a folder and the folders inside it. Links and junctions are
+/// not followed: one can lead out of the folder, or around in a circle. A
+/// folder that may not be read is passed over.
+fn scan(root: &Path, max: usize) -> Result<Folder, String> {
+    if !root.is_absolute() {
+        return Err("Choose an absolute path to a folder".into());
+    }
+    let shown = |e: std::io::Error| format!("{}: {e}", root.display());
+    let mut folder = Folder {
+        name: root
+            .file_name()
+            .unwrap_or(root.as_os_str())
+            .to_string_lossy()
+            .into_owned(),
+        files: Vec::new(),
+        cut: false,
+    };
+    let mut open = vec![fs::read_dir(root).map_err(shown)?];
+    while let Some(entries) = open.pop() {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                open.extend(fs::read_dir(&path));
+            } else if kind.is_file() {
+                if folder.files.len() == max {
+                    folder.cut = true;
+                    return Ok(folder);
+                }
+                let below = path.strip_prefix(root).unwrap_or(&path);
+                folder.files.push(FolderFile {
+                    path: below.to_string_lossy().replace('\\', "/"),
+                    size: entry.metadata().map_or(0, |m| m.len()),
+                    src: path.to_string_lossy().into_owned(),
+                });
+            }
+        }
+    }
+    Ok(folder)
+}
+/// The files in the folder picked (or named by a drop or an agent), for
+/// Import folder. None when the dialog was canceled.
+#[tauri::command]
+pub async fn folder_scan(
+    app: tauri::AppHandle,
+    path: Option<String>,
+    max: usize,
+) -> Result<Option<Folder>, String> {
+    let path = match path {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let picker = app.dialog().file().set_title("Import folder");
+            let Some(picked) = picker.blocking_pick_folder() else {
+                return Ok(None);
+            };
+            picked.into_path().map_err(|e| e.to_string())?
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || scan(&path, max).map(Some))
+        .await
+        .map_err(|e| e.to_string())?
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+    #[test]
+    fn scans_a_folder_without_following_links() {
+        let root = std::env::temp_dir().join(format!("openframe-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let trip = root.join("Trip");
+        fs::create_dir_all(trip.join("Day 1/raw")).unwrap();
+        fs::write(root.join("outside.mp4"), b"no").unwrap();
+        fs::write(trip.join("a.mp4"), b"12345").unwrap();
+        fs::write(trip.join("Day 1/raw/b.wav"), b"123").unwrap();
+        // A junction needs no rights on Windows, as a link does.
+        #[cfg(windows)]
+        let linked = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(trip.join("loop"))
+            .arg(&root)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&root, trip.join("loop")).is_ok();
+        assert!(linked, "the test needs its link");
+        let mut found = scan(&trip, 100).unwrap();
+        found.files.sort_by(|a, b| a.path.cmp(&b.path));
+        let listed: Vec<_> = found.files.iter().map(|f| (&*f.path, f.size)).collect();
+        assert_eq!(listed, [("Day 1/raw/b.wav", 3), ("a.mp4", 5)]);
+        assert_eq!(found.name, "Trip");
+        assert!(!found.cut);
+        assert_eq!(fs::read(&found.files[1].src).unwrap(), b"12345");
+        let one = scan(&trip, 1).unwrap();
+        assert!(one.cut && one.files.len() == 1);
+        assert!(scan(&trip.join("a.mp4"), 9).is_err(), "a file is no folder");
+        assert!(scan(Path::new("Trip"), 9).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn copies_deduplicates_and_resolves() {
         let root = std::env::temp_dir().join(format!(
