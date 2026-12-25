@@ -5,6 +5,7 @@
 // own, written back after each edit. Pure ops, like ops.ts.
 
 import { frameAt, type Rational } from "../time";
+import { trackAbove } from "../trackMatte";
 import { createCompoundClip, uid } from "./defaults";
 import { addClip, clipEnd, deleteClips, findClip, findCompound, isTimed, pruneEmptyTracks, rangeFree, setFps, sourceTimeAt, splitParts, timelineEnd, updateTrack } from "./ops";
 import type { Clip, Compound, CompoundClip, Id, Marker, Project, Track } from "./types";
@@ -63,6 +64,24 @@ const sounds = (c: Clip) => isTimed(c) && !c.muted && !c.disabled && !c.freeze;
 /** Is a track heard: not muted, not all the way down, and soloed when any is? */
 const heard = (p: Project, t: Track) => !t.muted && t.volume > 0 && (!!t.solo || !p.tracks.some((x) => x.solo));
 
+/** A clip and its track matte (ADR-056) of which only one would go inside,
+ * where the other cannot be found. The clips above a clip may become its
+ * matte as one: the compound clip then sits where they were. */
+function splitMatte(p: Project, sel: Set<Id>, dest: Track): [Clip, Clip] | undefined {
+  for (const [ti, t] of p.tracks.entries()) {
+    for (const c of t.clips) {
+      const m = "trackMatte" in c ? c.trackMatte : undefined;
+      if (!m) continue;
+      const above = trackAbove(p.tracks, ti);
+      const named = m.clipId !== undefined ? findClip(p, m.clipId)?.clip : undefined;
+      const mattes = m.clipId !== undefined ? (named ? [named] : []) : (above?.clips.filter((x) => x.start < clipEnd(c) && clipEnd(x) > c.start) ?? []);
+      const other = mattes.find((x) => sel.has(x.id) !== sel.has(c.id) && (m.clipId !== undefined || sel.has(c.id) || above !== dest));
+      if (other) return [c, other];
+    }
+  }
+  return undefined;
+}
+
 /** Why these clips cannot become a compound clip, or null when they can. */
 export function compoundProblem(p: Project, ids: Id[]): string | null {
   const locs = ids.map((id) => findClip(p, id)).filter((l) => !!l);
@@ -76,6 +95,8 @@ export function compoundProblem(p: Project, ids: Id[]): string | null {
   const sel = new Set(ids);
   const blocker = dest.clips.find((c) => !sel.has(c.id) && c.start < end && clipEnd(c) > start);
   if (blocker) return `${label(blocker)} is in the way on ${dest.name}: a compound clip takes the whole span of the clips in it. Select it too, or move it.`;
+  const cut = splitMatte(p, sel, dest);
+  if (cut) return `${label(cut[0])} shows through ${label(cut[1])}, its matte: a compound clip needs both or neither.`;
   // The compound clip is heard as its one track is, whatever tracks its
   // sounds came from.
   const lost = !heard(p, { ...dest, solo: true }) && locs.find((l) => sounds(l.clip) && heard(p, l.track));

@@ -4155,15 +4155,12 @@ export const ID_ARGUMENT = /(^|_)ids?$|^angles?$|^sound_from$|^before$|^after$/;
 
 /** Refuse an edit that changed what is on a locked track: "locked tracks
  * never change" was each command's own to remember, and some twenty did not
- * (ADR-152). A new frame rate rescales every clip, locked or not. */
+ * (ADR-152). */
 function keepsLocks(p: Project, next: Project, name: string) {
   // A batch's steps were each checked; update_track is what unlocks.
-  if (name === "update_track" || name === "batch" || p.fps.num * next.fps.den !== next.fps.num * p.fps.den) return;
-  for (const t of p.tracks) {
-    if (!t.locked || !t.clips.length) continue;
-    const now = next.tracks.find((x) => x.id === t.id)?.clips;
-    if (now !== t.clips && (now?.length !== t.clips.length || now.some((c, i) => c !== t.clips[i] && JSON.stringify(c) !== JSON.stringify(t.clips[i])))) throw new LockedTrackError(t, name);
-  }
+  if (name === "update_track" || name === "batch") return;
+  const t = ops.lockedChange(p, next);
+  if (t) throw new LockedTrackError(t, name);
 }
 
 /** Run one command with validation. Throws CommandError with every problem. */

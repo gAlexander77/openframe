@@ -12,9 +12,12 @@ track and `update_track`. Exempt: `update_track`, `batch` (its steps are
 checked one by one, so it may unlock first) and a new frame rate. Pinned
 overlays still follow their picture (ADR-120): that runs after the check.
 Refusing beats skipping the locked clips, which reported success for work
-not done. The app shows one notice for them (`state/lockNotice.ts`). The
-inspector's controls that edit through `ops` run no command and are not
-checked: a known gap, as before.
+not done. The app shows one notice for them (`state/lockNotice.ts`). Since
+2026-12-25 the store asks the same question (`ops.lockedChange`) of every
+edit and drag the interface makes, so the inspector's controls, which edit
+through `ops` and run no command, are refused with the same words. An agent's
+commands reach the document by `editDocument` and stay with the first check: a
+batch may unlock, edit and lock again.
 
 **set_param.** Fields that move other clips are refused with their command's
 name. Ranges come from the catalog and the title schema; for the rest the

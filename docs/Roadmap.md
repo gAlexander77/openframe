@@ -34,11 +34,9 @@ None.
   with the bundled fonts, and `--render` one.
 - **Left from the 2026-12-22 round**: captions and hooks that steer around
   a face on a close-up (the head is guessed, not detected); an end card in
-  `make_short`; shorter `check_project` answers; inspector controls that run no
-  command skip the lock check; a social card's box does not grow with
-  edited words, except a comment's and a message's; J and L cut sound is
-  not retimed under a speed curve or a reverse; making a compound of a clip
-  whose background was removed, without its matte, loses the matte.
+  `make_short`; shorter `check_project` answers; a social card's box does not
+  grow with edited words, except a comment's and a message's; J and L cut
+  sound is not retimed under a speed curve or a reverse.
 - **Left from the 2026-12-24 round**, each with its measure in its ADR:
   - ProRes and DNxHR export at a quarter of H.264's speed: packing 10-bit
     pixels on the GPU is the next thing to try; the queue is not kept between

@@ -1,11 +1,14 @@
 // The playhead after an edit that shortens the timeline, and undo with a
 // drag still open: both need the store's own state, not only the document.
 
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { createProject, createTextClip } from "../lib/project/defaults";
 import { updateClip } from "../lib/project/ops";
 import type { Project } from "../lib/project/types";
 import { store } from "./store";
+import { toast } from "./toast";
+
+vi.mock("./toast", () => ({ toast: vi.fn() }));
 
 let id: string;
 const length = (duration: number) => (p: Project) => updateClip(p, id, (c) => ({ ...c, duration }));
@@ -31,6 +34,24 @@ it("an edit, an undo or a redo that shortens the timeline takes the playhead to 
   store.seek(70);
   store.undo();
   expect(store.get().playhead).toBe(50);
+});
+
+it("no control changes a locked track's clips: the edit is refused and says why, once a drag", () => {
+  store.edit("Lock", (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, locked: true })) }));
+  vi.mocked(toast).mockClear();
+  store.edit("Trim", length(50));
+  store.beginGesture();
+  store.previewGesture(length(40));
+  store.previewGesture(length(30));
+  store.endGesture("Trim");
+  expect(duration()).toBe(100);
+  expect(store.history().undo).toEqual(["Lock"]);
+  expect(vi.mocked(toast).mock.calls.map(([m]) => m)).toEqual(Array(2).fill(expect.stringContaining("is locked. Unlock it")));
+  // What is not on the track still changes, and so does unlocking it.
+  store.edit("Rename", (p) => ({ ...p, name: "Cut 2" }));
+  store.edit("Unlock", (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, locked: false })) }));
+  store.edit("Trim", length(50));
+  expect([store.get().project.name, duration()]).toEqual(["Cut 2", 50]);
 });
 
 it("a drag moves the playhead only when it ends", () => {

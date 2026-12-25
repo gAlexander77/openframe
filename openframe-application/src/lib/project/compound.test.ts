@@ -93,6 +93,26 @@ describe("create compound clip", () => {
   });
 });
 
+describe("a compound clip and track mattes", () => {
+  const cut = (trackMatte: { clipId?: string; mode: "alpha" }) => updateClip(fixture(), "B", (c) => ({ ...c, trackMatte }) as Clip);
+
+  it("takes a clip and its matte together, or neither", () => {
+    for (const p of [cut({ clipId: "T", mode: "alpha" }), cut({ mode: "alpha" })]) {
+      expect(compoundProblem(p, ["B"])).toMatch(/shows through "Hi", its matte/);
+      expect(compoundProblem(p, ["B", "T"])).toBeNull();
+      expect(compoundProblem(p, ["C"])).toBeNull();
+    }
+    expect(compoundProblem(cut({ clipId: "T", mode: "alpha" }), ["T"])).toMatch(/its matte/);
+  });
+
+  it("lets what is above a clip become its matte as one", () => {
+    const { project: p, clipId } = createCompound(cut({ mode: "alpha" }), ["T"]);
+    expect(findClip(p, clipId!)!.trackIndex).toBe(0);
+    // The stencil, not a layer.
+    expect(planFrame(p, 80).map((x) => x.kind === "layer" && x.layer.clipId)).toEqual(["B"]);
+  });
+});
+
 describe("planning a compound clip", () => {
   it("draws the nested timeline at the inner frame, ids prefixed by the path", () => {
     const { project: p, clipId } = createCompound(fixture(), ["B", "T"]);

@@ -15,7 +15,7 @@ import { createProject } from "../lib/project/defaults";
 import { followClips } from "../lib/markers";
 import { followAnchors } from "../lib/anchors";
 import { DEFAULT_MEDIA_BROWSER, type MediaBrowser } from "../lib/mediaLibrary";
-import { clipEnd, findClip, findCompound, projectDuration } from "../lib/project/ops";
+import { clipEnd, findClip, findCompound, lockedChange, lockedWords, projectDuration } from "../lib/project/ops";
 import type { KeyRef } from "../lib/keyframeEdit";
 import type { Guides } from "../lib/align";
 import type { CropRatio } from "../lib/crop";
@@ -208,6 +208,8 @@ let gestureDoc: Project | null = null;
 /** An undo let go of the drag still under the pointer: its steps do nothing
  * until it ends or another begins. */
 let gestureOff = false;
+/** The open drag has said that the track it would change is locked. */
+let gestureLocked = false;
 /** An open run (beginRun): its edits undo as one step, this entry, which
  * holds the document from before the first (null until that edit). */
 let run: { entry: HistoryEntry | null; owner?: symbol } | null = null;
@@ -302,11 +304,18 @@ export const store = {
   document: () => documentOf(state),
 
   /** Apply an edit with undo. `fn` returns the same object for a no-op,
-   * which records nothing. Inside a compound clip, an edit that would make
-   * an open compound play itself is refused. */
+   * which records nothing. One that would change a locked track's clips is
+   * refused, whichever control made it (ADR-152). Inside a compound clip, an
+   * edit that would make an open compound play itself is refused too. */
   edit(label: string, fn: (p: Project) => Project, extra: Partial<EditorState> = {}) {
     // What is pinned to a clip's picture follows it (ADR-120).
-    let next = followAnchors(state.project, fn(state.project));
+    const made = fn(state.project);
+    const locked = lockedChange(state.project, made);
+    if (locked) {
+      toast(lockedWords(locked), "error");
+      return;
+    }
+    let next = followAnchors(state.project, made);
     if (next === state.project) return;
     if (state.nest.length && nestsItself(next, state.nest)) {
       toast("A compound clip can't contain itself.", "error");
@@ -347,7 +356,7 @@ export const store = {
    * project, so nothing accumulates rounding, and the whole drag is one undo
    * step when it ends. */
   beginGesture() {
-    gestureOff = false;
+    gestureOff = gestureLocked = false;
     gestureBase = state.project;
     gestureDoc = documentOf(state);
   },
@@ -355,8 +364,13 @@ export const store = {
    * with no press (a script setting its value, assistive technology) is
    * one edit of its own when `label` names it, and nothing otherwise. */
   previewGesture(fn: (p: Project) => Project, label?: string) {
-    if (gestureBase) setProject(followAnchors(gestureBase, fn(gestureBase)));
-    else if (label && !gestureOff) store.edit(label, fn);
+    if (gestureBase) {
+      const made = fn(gestureBase);
+      const locked = lockedChange(gestureBase, made);
+      if (!locked) setProject(followAnchors(gestureBase, made));
+      else if (!gestureLocked) toast(lockedWords(locked), "error");
+      gestureLocked ||= !!locked;
+    } else if (label && !gestureOff) store.edit(label, fn);
   },
   endGesture(label: string) {
     const base = gestureBase;

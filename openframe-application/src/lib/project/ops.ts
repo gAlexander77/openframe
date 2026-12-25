@@ -57,6 +57,19 @@ export const findTrack = (p: Project, id: Id) => p.tracks.find((t) => t.id === i
 
 export const mainTrack = (p: Project) => p.tracks.find((t) => t.main)!;
 
+/** The first locked track whose clips an edit changed: locked tracks never
+ * change (ADR-152). A new frame rate rescales every clip, locked or not. */
+export function lockedChange(p: Project, next: Project): Track | undefined {
+  if (p.fps.num * next.fps.den !== next.fps.num * p.fps.den) return undefined;
+  return p.tracks.find((t) => {
+    if (!t.locked || !t.clips.length) return false;
+    const now = next.tracks.find((x) => x.id === t.id)?.clips;
+    return now !== t.clips && (now?.length !== t.clips.length || now.some((c, i) => c !== t.clips[i] && JSON.stringify(c) !== JSON.stringify(t.clips[i])));
+  });
+}
+
+export const lockedWords = (t: Track) => `${t.name} is locked. Unlock it to change its clips.`;
+
 /** Last frame any clip on these tracks occupies, exclusive. */
 export function timelineEnd(tracks: Track[]): number {
   let end = 0;
