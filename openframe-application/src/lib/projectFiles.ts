@@ -1,4 +1,11 @@
 import type { Project } from "./project/types";
+import { fontsOf } from "./textRuns";
+/** Every family a project's text is set in, hidden titles and compound clips
+ * included. */
+export function familiesOf(p: Project): string[] {
+  const clips = [...p.tracks, ...(p.compounds ?? []).flatMap((c) => c.tracks)].flatMap((t) => t.clips);
+  return [...new Set(clips.flatMap((c) => (c.type === "text" ? fontsOf(c.style) : [])))];
+}
 /** Visit only persisted media locations, including proxies, LUTs and nested cutouts. */
 export function rewriteProjectPaths(project: Project, rewrite: (src: string) => string): Project {
   const visit = (value: unknown): unknown => {

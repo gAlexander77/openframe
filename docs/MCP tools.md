@@ -2906,7 +2906,7 @@ Example:
 
 Not in the tool list: run it with call_tool.
 
-Copy the project JSON and its local media (proxies, LUTs and cutouts too) into a new folder named after the project (numbered when the name is taken), so it opens on another computer; nothing existing is overwritten. folder (an absolute path, created if missing) is where that new folder goes; without it the native dialog asks. Desktop only (the web downloads the JSON from File > Collect files). Answers the collected project.json's path.
+Copy the project JSON and its local media (proxies, LUTs, cutouts and imported fonts too) into a new folder named after the project (numbered when the name is taken), so it opens on another computer; nothing existing is overwritten. folder (an absolute path, created if missing) is where that new folder goes; without it the native dialog asks. Desktop only (the web downloads the JSON from File > Collect files). Answers the collected project.json's path.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|

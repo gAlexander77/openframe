@@ -8,11 +8,12 @@
 import { useSyncExternalStore } from "react";
 import { player } from "../engine/player";
 import { fontsArrived } from "../engine/text";
-import { SYSTEM_FONTS } from "../lib/catalog";
+import { BUNDLED_FONTS, SYSTEM_FONTS } from "../lib/catalog";
 import { seenTexts } from "../lib/designCheck";
 import { missingFontNote } from "../lib/fontNote";
 import { sourceName } from "../lib/mediaKind";
 import type { Project } from "../lib/project/types";
+import { familiesOf } from "../lib/projectFiles";
 import { fontsOf } from "../lib/textRuns";
 import { platform } from "../platform";
 import { toast } from "./toast";
@@ -56,14 +57,20 @@ async function register(family: string, data: ArrayBuffer) {
   if (!imported.includes(family)) imported = [...imported, family].sort((a, b) => a.localeCompare(b));
 }
 
+/** The files of the imported fonts. */
+async function* savedFonts() {
+  const dir = await fontsDir();
+  for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+    if (handle.kind === "file" && FONT_FILE.test(name)) yield await (handle as FileSystemFileHandle).getFile();
+  }
+}
+
 /** Register every imported font; the headless renderer waits for this. */
 export async function loadSavedFonts() {
   try {
-    const dir = await fontsDir();
-    for await (const [name, handle] of (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-      if (handle.kind !== "file" || !FONT_FILE.test(name)) continue;
+    for await (const file of savedFonts()) {
       try {
-        await register(familyOf(name), await (await (handle as FileSystemFileHandle).getFile()).arrayBuffer());
+        await register(familyOf(file.name), await file.arrayBuffer());
       } catch {
         /* a damaged file: skip it, keep the rest */
       }
@@ -117,6 +124,22 @@ export async function importFontSources(files: { name: string; src: string }[]):
     }
   }
   return out;
+}
+
+/** What a project's text needs on another computer: the imported fonts, as
+ * files to go with it, and the names of those only installed here. */
+export async function fontsToTake(p: Project): Promise<{ files: File[]; installed: string[] }> {
+  const used = familiesOf(p), files: File[] = [];
+  if (used.some((f) => imported.includes(f))) for await (const file of savedFonts()) if (used.includes(familyOf(file.name))) files.push(file);
+  return { files, installed: used.filter((f) => !imported.includes(f) && !BUNDLED_FONTS.includes(f) && !SYSTEM_FONTS.includes(f)) };
+}
+
+/** Import the fonts a collected project file came with (its `fonts`), those
+ * this computer does not have. */
+export async function bringFonts(file: unknown) {
+  const { fonts } = file as { fonts?: { name: string; src: string }[] };
+  if (!Array.isArray(fonts)) return;
+  for (const f of fonts) if (typeof f?.name === "string" && typeof f.src === "string" && !(await fontDraws(familyOf(f.name)))) await importFontSources([f]);
 }
 
 /** Whether text set in this family draws in it on this computer, or in the

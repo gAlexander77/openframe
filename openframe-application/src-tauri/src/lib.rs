@@ -91,6 +91,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             media::media_register,
             project_files::project_collect,
+            project_files::font_file,
             project_files::project_open_file,
             project_files::folder_scan,
             project::project_list,

@@ -64,24 +64,25 @@ pub fn parse_args(args: &[String]) -> Result<Option<RenderArgs>, String> {
     }))
 }
 
-/// Make every asset `src` that is a relative path absolute, relative to
-/// the project file's folder, so a project and its media can travel as a
-/// folder (what an agent naturally writes).
+/// Make every media path that is relative absolute, from the project file's
+/// folder, so a project and its media can travel as a folder (what an agent
+/// naturally writes, and what Collect files makes).
 pub fn resolve_assets(json: &str, base: &Path) -> Result<String, String> {
     let mut v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("project is not valid JSON: {e}"))?;
-    if let Some(assets) = v.get_mut("assets").and_then(|a| a.as_array_mut()) {
-        for a in assets {
-            let Some(src) = a.get("src").and_then(|s| s.as_str()) else {
-                continue;
-            };
-            let p = Path::new(src);
-            if src.contains("://") || p.is_absolute() {
-                continue;
-            }
-            a["src"] = serde_json::Value::String(base.join(p).display().to_string());
-        }
-    }
+    crate::project_files::rewrite(&mut v, &mut |src| {
+        // A scheme (https:, data:) or a drive letter.
+        let named = src.split_once(':').is_some_and(|(s, _)| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        });
+        Ok(if named || Path::new(src).is_absolute() {
+            src.into()
+        } else {
+            base.join(src).display().to_string()
+        })
+    })?;
     Ok(v.to_string())
 }
 
@@ -191,7 +192,7 @@ mod tests {
             "/media/a.mp4"
         };
         let json = format!(
-            r#"{{"assets":[{{"src":"clips/intro.mp4"}},{{"src":{}}},{{"src":"https://x/y.mp4"}}]}}"#,
+            r#"{{"assets":[{{"src":"clips/intro.mp4"}},{{"src":{}}},{{"src":"https://x/y.mp4"}}],"luts":[{{"src":"look.cube"}}],"fonts":[{{"name":"A.ttf","src":"media/0002.ttf"}}]}}"#,
             serde_json::json!(abs)
         );
         let out: serde_json::Value =
@@ -202,5 +203,9 @@ mod tests {
         );
         assert_eq!(out["assets"][1]["src"], abs);
         assert_eq!(out["assets"][2]["src"], "https://x/y.mp4");
+        for (list, file) in [("luts", "look.cube"), ("fonts", "media/0002.ttf")] {
+            let full = base.join(file).display().to_string();
+            assert_eq!(out[list][0]["src"], full);
+        }
     }
 }

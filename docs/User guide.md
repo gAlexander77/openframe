@@ -1275,12 +1275,14 @@ track color** removes the tint.
 On desktop, choose **File > Collect files**, then a destination folder.
 OpenFrame creates a new subfolder containing `project.json` and `media`.
 Wait for copying to finish, then move that entire subfolder together. Media,
-proxies, LUTs and background-removal cutouts are included. A missing source
-must be relinked before collecting. The original project and files stay put.
+proxies, LUTs, background-removal cutouts and the fonts you imported are
+included. If a title uses a font that is only installed on this computer, a
+notice names it: install it on the other computer too. A missing source must
+be relinked before collecting. The original project and files stay put.
 
 Choose **File > Open project file** and select the JSON. It opens as a new
 saved project; its relative media paths are resolved beside the JSON on
-desktop. If media is missing, open **Media > Manage media** and relink it.
+desktop, and fonts that came with it are imported. If media is missing, open **Media > Manage media** and relink it.
 
 On the web, **Collect files** downloads only the JSON. Media remains in this
 browser profile. Opening that JSON elsewhere does not transfer its media;

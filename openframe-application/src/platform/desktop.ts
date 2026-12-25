@@ -237,9 +237,15 @@ export const desktop: Platform = {
     const result = await invoke<{ project: Project; path: string } | null>("project_open_file", { path: path ?? null });
     return result ? rewriteProjectPaths(result.project, src => resolveProjectPath(src, result.path)) : null;
   },
-  collectProject: (project, onProgress, folder) => {
+  async collectProject(project, onProgress, folder, files = []) {
     const progress = new Channel<number>(); progress.onmessage = onProgress;
-    return invoke("project_collect", { project: JSON.stringify(project), progress, folder: folder ?? null });
+    // Fonts live in the webview's storage: as files, they are copied with the media.
+    const fonts = [];
+    for (const [i, f] of files.entries()) {
+      const src = await invoke<string>("font_file", await f.arrayBuffer(), { headers: { "x-name": `${i}.${f.name.split(".").pop()}` } });
+      fonts.push({ name: f.name, src });
+    }
+    return invoke("project_collect", { project: JSON.stringify(fonts.length ? { ...project, fonts } : project), progress, folder: folder ?? null });
   },
 
   openLink: (page) => invoke<void>("about_open", { page }),

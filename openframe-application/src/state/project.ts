@@ -12,6 +12,7 @@ import type { Project } from "../lib/project/types";
 import { platform, type ProjectSummary } from "../platform";
 import { provide } from "./actions";
 import { store } from "./store";
+import { bringFonts, fontsToTake } from "./fonts";
 import { dismiss, updateToast, toast } from "./toast";
 import { holdForExports } from "./exportQueue";
 import { projectWork } from "./projectWork";
@@ -439,6 +440,7 @@ export function openProjectFile(path?: string) {
   return navigate(async () => {
     const raw = await platform.openProjectFile(path);
     if (raw === null) return false;
+    await bringFonts(raw);
     const p = { ...normalizeProject(raw), id: uid("p") };
     if (!await saveNow()) return false;
     await platform.saveProject(p, projectSummary(p));
@@ -483,8 +485,10 @@ export async function collectProject(desktopOnly = false, folder?: string) {
   if (desktopOnly && platform.kind !== "desktop") throw new Error(`collect_project${folder !== undefined ? " (and its folder)" : ""} is desktop only: a page cannot write into a folder of your choosing. File > Collect files downloads project JSON on the web; media stays in the browser.`);
   const id = toast("Collecting project files", "progress");
   try {
-    const result = await platform.collectProject(store.document(), progress => updateToast(id, { progress }), folder);
+    const p = store.document(), { files, installed } = await fontsToTake(p);
+    const result = await platform.collectProject(p, progress => updateToast(id, { progress }), folder, files);
     if (result) toast(result);
+    if (result && installed.length) toast(`${installed.join(", ")}: installed on this computer and not copied. Install ${installed.length > 1 ? "them" : "it"} on the other one, or import the font file here first.`);
     return result;
   } finally { dismiss(id); }
 }

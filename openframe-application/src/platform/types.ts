@@ -183,8 +183,9 @@ export interface Platform {
   /** Copy the project and its media into a new folder inside `folder`
    * (desktop: an absolute path an agent named, created if missing), or
    * inside one the user picks when it is absent. Answers the project
-   * file's path, or null when the user cancels. */
-  collectProject(project: Project, onProgress: (value: number) => void, folder?: string): Promise<string | null>;
+   * file's path, or null when the user cancels. `fonts` go with it (desktop),
+   * named in the file's own `fonts`. */
+  collectProject(project: Project, onProgress: (value: number) => void, folder?: string, fonts?: File[]): Promise<string | null>;
   listProjects(): Promise<ProjectSummary[]>;
   loadProject(id: string): Promise<unknown>;
   saveProject(project: Project, summary: ProjectSummary): Promise<void>;

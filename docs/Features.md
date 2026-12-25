@@ -2100,15 +2100,18 @@ Select a picture with position keyframes to see its motion path. Drag a dot to m
 
 **File > Collect files** on desktop creates a new folder inside the chosen
 folder, with `project.json` and a `media` folder. Originals, proxies, LUTs,
-and cutout files are copied once per distinct path; the JSON uses relative
-paths. Existing files are not overwritten. Progress reports completed files;
+cutout files and the imported fonts its titles use are copied once per
+distinct path; the JSON uses relative paths. Fonts only installed on the
+computer are named in a notice instead, to install on the other one. Existing files are not overwritten. Progress reports completed files;
 missing or nonlocal sources fail the collection. On the web, this downloads
 JSON only and explains that media stays in the browser.
 
 **File > Open project file** imports JSON through normalization with a fresh
 project id, preserving existing saved projects. Desktop resolves relative
-media beside the JSON. Missing media uses Manage media's existing relink
+media beside the JSON, and imports the fonts that came along where they are
+missing. Missing media uses Manage media's existing relink
 workflow. On the web, browser media keys work in the same profile; files
 from another computer need relinking. Commands: `collect_project` (desktop
 only), `open_project_file` (optional absolute desktop path, otherwise picker).
-See ADR-090. Native dialogs and copying still need a desktop validation pass.
+`--render` reads a collected project too, LUTs and fonts included. See ADR-090.
+`scripts/drive/collect-fonts.js` checks the round trip in the desktop app.

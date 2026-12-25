@@ -520,7 +520,9 @@ one of the clip-label palette names; a clip label overrides it. Track pan,
 solo and height survive normalization. Display preferences are not project
 fields. `Asset.animated` marks an ImageDecoder-backed image; `duration`
 then contains one loop in seconds. The image clip can last longer and loop.
-Collected JSON uses relative `src` and `proxy` paths beside the project file,
+Collected JSON may also hold `fonts` (`[{ name, src }]`), the imported fonts it
+was collected with; they are imported on opening and are not part of the
+project. It uses relative `src` and `proxy` paths beside the project file,
 including LUTs and nested cutout media; opening it creates a fresh id.
 `ImageClip.imageIn` optionally stores the animation phase in source seconds; trims and splits preserve it.
 

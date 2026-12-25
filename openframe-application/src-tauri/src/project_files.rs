@@ -10,7 +10,9 @@ use std::{
 };
 use tauri_plugin_dialog::DialogExt;
 
-fn rewrite(
+/// Change every media path in a project: its files', proxies', LUTs', cutouts'
+/// and, in a collected one, its fonts'.
+pub fn rewrite(
     value: &mut Value,
     f: &mut impl FnMut(&str) -> Result<String, String>,
 ) -> Result<(), String> {
@@ -174,6 +176,23 @@ pub async fn project_collect(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+/// An imported font as a file `collect` can copy: the webview keeps them in
+/// storage of its own. Body = the font; the `x-name` header is a plain name.
+#[tauri::command]
+pub async fn font_file(request: tauri::ipc::Request<'_>) -> Result<PathBuf, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected a raw body".into());
+    };
+    let name = request
+        .headers()
+        .get("x-name")
+        .and_then(|n| n.to_str().ok());
+    let dir = std::env::temp_dir().join(format!("openframe-fonts-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(crate::export::safe_name(name.ok_or("missing x-name")?));
+    fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
 }
 #[tauri::command]
 pub async fn project_open_file(

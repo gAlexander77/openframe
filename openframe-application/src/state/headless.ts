@@ -7,6 +7,7 @@ import { exportProject } from "../engine/export";
 import { canBeTransparent, defaultExportSettings, isMaster, NOT_TRANSPARENT, planExport, withFormat, type ExportSettings, type QualityLevel, type ResolutionId } from "../lib/export";
 import { normalizeProject } from "../lib/project/defaults";
 import { platform } from "../platform";
+import { bringFonts } from "./fonts";
 import { store } from "./store";
 
 const FORMATS = ["mp4", "mov", "webm", "mkv"];
@@ -19,7 +20,9 @@ export async function runHeadlessIfAsked(): Promise<boolean> {
   if (!h || !job) return false;
   const line = (o: Record<string, unknown>) => JSON.stringify(o);
   try {
-    const project = normalizeProject(JSON.parse(job.project));
+    const file = JSON.parse(job.project);
+    await bringFonts(file);
+    const project = normalizeProject(file);
     store.load(project);
     let settings: ExportSettings = defaultExportSettings(project);
     const format = job.format ?? job.out.split(".").pop()?.toLowerCase() ?? "";
