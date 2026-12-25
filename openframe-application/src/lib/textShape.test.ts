@@ -6,7 +6,7 @@ import { createProject, normalizeProject } from "./project/defaults";
 import type { Project, TextClip } from "./project/types";
 import { setTextMeasure } from "./render/size";
 import { versionProject } from "./versions";
-import { arcOf, bentWidth, breakable, cleanBend, columnRuns, neighbor, outline } from "./textShape";
+import { arcOf, bentWidth, breakable, cleanBend, columnForm, columnRuns, neighbor, outline } from "./textShape";
 
 const runs = (line: string, upright = false) => columnRuns(line, upright).map((r) => `${r.up ? "|" : "_"}${line.slice(r.start, r.end)}`);
 
@@ -41,6 +41,9 @@ describe("vertical text", () => {
   });
 
   it("finds the writing a mark belongs to", () => {
+    // Where the font cannot be asked: Unicode's own forms, each pair in order.
+    expect([..."「あ」（1）、。…—"].map((c) => columnForm(c).text).join("")).toBe("﹁あ﹂︵1︶︑︒︙︱");
+    expect([columnForm("ー").as, columnForm("ッ").as, columnForm("ツ").as, columnForm("").text]).toEqual(["lie", "small", undefined, ""]);
     expect(neighbor("好，世", 1)).toBe("好");
     expect(neighbor("「ラ", 0)).toBe("ラ");
     expect(neighbor("ラーメン", 1)).toBe("ラ");

@@ -7,6 +7,8 @@
 // --base points the drive at another dev server (a worktree's own port).
 // --cdp http://127.0.0.1:9222 runs it in the desktop app already open there
 // ("Driving the app"), for the drives that need its dialogs, files or window.
+// --browser firefox (or webkit) runs it there instead of in Edge, once
+// node scratch/node_modules/playwright-core/cli.js install firefox webkit
 // Prints a summary, writes the full result to scratch/drive-<name>.json,
 // and exits 1 when the drive did not pass.
 
@@ -22,11 +24,12 @@ if (!file) {
 const sizeArg = rest[rest.indexOf("--size") + 1];
 const [width, height] = rest.includes("--size") ? sizeArg.split("x").map(Number) : [1600, 950];
 const cdp = rest.includes("--cdp") ? rest[rest.indexOf("--cdp") + 1] : null;
+const other = rest.includes("--browser") ? rest[rest.indexOf("--browser") + 1] : null;
 const base = rest.includes("--base") ? rest[rest.indexOf("--base") + 1].replace(/\/$/, "") : "http://localhost:1420";
 
-let chromium;
+let engines;
 try {
-  ({ chromium } = createRequire(resolve("scratch/package.json"))("playwright-core"));
+  engines = createRequire(resolve("scratch/package.json"))("playwright-core");
 } catch {
   console.error("playwright-core is missing: run  npm i --prefix scratch playwright-core");
   process.exit(2);
@@ -43,7 +46,7 @@ const drive = (0, eval)(readFileSync(file, "utf8").replaceAll("http://localhost:
 // takes the integrated one, and the real-time playback checks (speed,
 // frame-blend, bg-removal) drop frames there that the app does not drop
 // on the discrete GPU.
-const browser = cdp ? await chromium.connectOverCDP(cdp) : await chromium.launch({
+const browser = cdp ? await engines.chromium.connectOverCDP(cdp) : other ? await engines[other].launch() : await engines.chromium.launch({
   channel: "msedge",
   headless: true,
   args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--force_high_performance_gpu"],
@@ -58,6 +61,8 @@ try {
   // Drives find the app's own module URLs in resource timing; its default
   // 250 entries filled before /src/engine/audio.ts once the app grew (trap 31).
   await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));
+  // Playwright's Firefox tells a file input "cancel" before it sets the files.
+  if (other === "firefox") await page.addInitScript(() => Object.defineProperty(HTMLInputElement.prototype, "oncancel", { set() {} }));
   await page.context().route("**/api/tags", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { models: [{ name: "llama3.1:8b" }] } }));
   page.on("pageerror", (e) => console.error("pageerror:", e.message));
   // Drives written for an attached page (the desktop WebView) start with a

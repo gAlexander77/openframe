@@ -333,9 +333,11 @@ export class Compositor {
    * context otherwise compiles layer, blend, transition and present inside
    * its first render: ~300 ms of main thread on ANGLE/D3D11 (measured with
    * the library previews). With KHR_parallel_shader_compile the driver
-   * compiles them off this thread and this only polls between frames;
-   * without it, each still gets its own macrotask. `flow`: optical flow's
-   * programs too, half a second of compiling.
+   * compiles them off this thread and this only polls between frames.
+   * Without it (Firefox) they are started one at a time, a frame apart:
+   * asking after one waits for every one started, and sixty at once held the
+   * page for 10 to 19 s. `flow`: optical flow's programs too, half a second
+   * of compiling.
    */
   async warm(flow = false): Promise<void> {
     if (this.disposed) return;
@@ -363,18 +365,37 @@ export class Compositor {
       ...Object.entries(EFFECT_SHADERS).map(([k, fs]): [string, string, string] => [`fx:${k}`, FULLSCREEN_VS, fs]),
       ...(flow ? Object.entries(FLOW_PROGRAMS) : []).map(([k, [vs, fs]]): [string, string, string] => [`flow:${k}`, vs, fs]),
     ];
-    const pending = all.filter(([k]) => !this.programs.has(k)).map(([key, vs, fs]) => ({ key, ...this.startProgram(vs, fs) }));
     const frame = () => new Promise((r) => setTimeout(r, 16));
+    if (!ext) {
+      for (const [key, vs, fs] of all) {
+        if (this.disposed) return;
+        if (this.programs.has(key)) continue;
+        const p = this.startProgram(vs, fs);
+        // A fence passes when the compile before it is done, and can be asked
+        // about without waiting.
+        const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        do await frame(); while (done && !this.disposed && !gl.isContextLost() && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED);
+        gl.deleteSync(done);
+        // Drawing may have needed it meanwhile, or the viewer closed.
+        if (!this.disposed && !this.programs.has(key)) this.finishProgram(key, p);
+        else {
+          for (const sh of p.shaders) gl.deleteShader(sh);
+          gl.deleteProgram(p.prog);
+        }
+      }
+      return;
+    }
+    const pending = all.filter(([k]) => !this.programs.has(k)).map(([key, vs, fs]) => ({ key, ...this.startProgram(vs, fs) }));
     const unused = new Set(pending);
     try {
-      if (ext) while (!this.disposed && pending.some((p) => !gl.getProgramParameter(p.prog, ext.COMPLETION_STATUS_KHR))) await frame();
+      while (!this.disposed && pending.some((p) => !gl.getProgramParameter(p.prog, ext.COMPLETION_STATUS_KHR))) await frame();
       for (const p of pending) {
         if (this.disposed) break;
         if (!this.programs.has(p.key)) {
           this.finishProgram(p.key, p);
           unused.delete(p);
         }
-        if (!ext) await frame();
       }
     } finally {
       // Drawing can compile a pass before background warmup finishes;

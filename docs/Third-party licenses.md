@@ -111,8 +111,8 @@ Vaidhyanathan, CC0, Wikimedia Commons.
 | @huggingface/transformers | 4.3.1 | Apache-2.0 |
 | @img/colour | 1.1.0 | MIT |
 | @img/sharp-win32-x64 | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later |
-| @mediabunny/aac-encoder | 1.61.4 | MPL-2.0 |
-| @mediabunny/mp3-encoder | 1.61.4 | MPL-2.0 (added 2026-10-18 for MP3 export; bundles a WebAssembly build of the LAME MP3 Encoder, LGPL, credited with a link in Help > About as LAME's license page asks) |
+| @mediabunny/aac-encoder | 1.61.6 | MPL-2.0 |
+| @mediabunny/mp3-encoder | 1.61.6 | MPL-2.0 (added 2026-10-18 for MP3 export; bundles a WebAssembly build of the LAME MP3 Encoder, LGPL, credited with a link in Help > About as LAME's license page asks) |
 | @protobufjs/aspromise | 1.1.2 | BSD-3-Clause |
 | @protobufjs/base64 | 1.1.2 | BSD-3-Clause |
 | @protobufjs/codegen | 2.0.5 | BSD-3-Clause |
@@ -145,7 +145,7 @@ Vaidhyanathan, CC0, Wikimedia Commons.
 | long | 5.3.2 | Apache-2.0 |
 | lucide-react | 1.56.0 | ISC |
 | matcher | 4.0.0 | MIT |
-| mediabunny | 1.61.4 | MPL-2.0 |
+| mediabunny | 1.61.6 | MPL-2.0 |
 | object-keys | 1.1.1 | MIT |
 | onnxruntime-common | 1.30.0 | MIT |
 | onnxruntime-common | 1.31.0-dev.20260911-2a43ec07e | MIT |

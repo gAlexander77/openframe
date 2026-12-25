@@ -342,7 +342,7 @@ From MDN browser-compat-data, as of October 2026:
 
 | Codec | WebView2 / Chrome (Windows) | Safari / WKWebView (macOS 26) | WebKitGTK (Linux) | Firefox |
 |---|---|---|---|---|
-| H.264 decode | HW (D3D11) + FFmpeg SW | VideoToolbox | GStreamer (needs plugins) | yes (platform / OpenH264) |
+| H.264 decode | HW (D3D11) + FFmpeg SW | VideoToolbox | GStreamer (needs plugins) | yes (platform / OpenH264); encode, see below |
 | H.264 encode | HW (Media Foundation) + **OpenH264 SW** in Chrome (whether WebView2 ships it is unverified) | VideoToolbox, but Main/High hangs in `quality` mode on Safari 27 ([#541](https://github.com/Vanilagy/mediabunny/issues/541)) | x264enc / openh264enc / vah264enc if installed | yes (backend unverified) |
 | HEVC decode | **HW only.** Chrome uses D3D11VA. **Edge/WebView2 uses the MFT and needs the "HEVC Video Extensions" Store package** (otherwise `0xC00DB3B3`) | yes (VideoToolbox) | GStreamer (needs plugins) | Windows MFT only (WebCodecs exposure unverified) |
 | HEVC encode | Chrome 130+, Windows **hardware only** (pre-131 capped at 1080p30); AMD may emit a delta first ([#365](https://github.com/Vanilagy/mediabunny/issues/365)) | yes | x265enc / vah265enc if installed | no |
@@ -688,6 +688,18 @@ function audibleMediaTime(): number {
 
 > [!warning] Measured 2026-10-13: the delay depends on the encoder
 > Against a PCM export of the same timeline, decoded with ffmpeg: Edge 155's **Media Foundation AAC encoder adds 0 samples** (a 1024 shift would make sound 21.3 ms early), while `@mediabunny/aac-encoder` (libavcodec WASM) adds **exactly 1024**. So measure it per device: encode a click, decode it back, shift by the distance it moved ([[ADR-016 AAC encoder delay is measured, not assumed]]). The negative-timestamp route works in mediabunny 1.61.4: `new AudioBufferSource(cfg, { startTimestamp: -delay / 48000 })` makes the MP4 muxer write an edit list. Opus in WebM/MKV measured 0 (its pre-skip is in the header).
+
+> [!warning] Measured 2026-12-25: Firefox's H.264 needs the library's help
+> With mediabunny 1.61.4, an MP4 exported in Firefox 159 on Windows was wrong
+> twice. Its header had the first byte of both parameter sets doubled
+> (`67 67 64 00 1f`), which strict players refuse
+> ([bug 2049470](https://bugzilla.mozilla.org/show_bug.cgi?id=2049470)), and
+> every picture came one frame late (379 of 380 off), as Firefox shifts its
+> timestamps when it reorders frames. FFmpeg plays such a file without a word.
+> 1.61.6 repairs both: 0 of 380 frames off, sound at 0 samples, the header
+> valid. 1.61.5 also carries fixes we need nothing of. Later versions rewrite
+> how decode times are made; taking one means running `export.js`,
+> `export-intact.js` and `mp3-timing.js` in both browsers first.
 
 ### 4.6.1 A cold decoder's first packet (decode side)
 

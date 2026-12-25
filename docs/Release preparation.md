@@ -106,8 +106,8 @@ inspect bundled/transitive components and their full license texts.
 | `@tauri-apps/plugin-dialog` | 2.8.2 | MIT OR Apache-2.0 |
 | `react` | 19.3.0 | MIT |
 | `react-dom` | 19.3.0 | MIT |
-| `mediabunny` | 1.61.4 | MPL-2.0 |
-| `@mediabunny/aac-encoder` | 1.61.4 | MPL-2.0 |
+| `mediabunny` | 1.61.6 | MPL-2.0 |
+| `@mediabunny/aac-encoder` | 1.61.6 | MPL-2.0 |
 | `@huggingface/transformers` | 4.3.1 | Apache-2.0 |
 | `lucide-react` | 1.56.0 | ISC |
 

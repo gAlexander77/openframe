@@ -526,7 +526,8 @@ function cutHead(c: VideoClip | AudioClip, d: number, fps: Project["fps"]): Vide
  * `drop_at`, cutting off what would fall before 0 and moving its beat
  * markers along; then end it with the picture (`end` video), on the last
  * Beat or Bar marker before the picture ends, or at `end_at`, fading out
- * over `fade_out` seconds. trim_picture cuts the picture at the music's
+ * over `fade_out` seconds. With `drop_at` before there is any picture, its
+ * end is left alone: the shots are cut to the music next. trim_picture cuts the picture at the music's
  * new end, so both stop together.
  */
 export function fitMusic(p: Project, o: FitMusic): Project {
@@ -559,8 +560,10 @@ export function fitMusic(p: Project, o: FitMusic): Project {
     }
   }
   const picture = pictureEnd(p, c.id);
+  const slid = !picture && o.drop_at !== undefined && o.end === undefined && o.end_at === undefined;
   let end: number;
-  if (o.end_at !== undefined) end = secondsToFrames(o.end_at, fps);
+  if (slid) end = ops.clipEnd(c);
+  else if (o.end_at !== undefined) end = secondsToFrames(o.end_at, fps);
   else if (o.end === "beat" || o.end === "bar") {
     const label = o.end === "beat" ? "Beat" : "Bar";
     const last = p.markers.filter((m) => m.label === label && m.frame > c.start && m.frame <= picture).pop();
@@ -575,7 +578,7 @@ export function fitMusic(p: Project, o: FitMusic): Project {
   else if (end > ops.clipEnd(c)) p = ops.trimClip(p, c.id, "end", end);
   p = ops.updateClip(p, c.id, (x) => {
     const s = x as VideoClip | AudioClip;
-    const fadeOut = Math.min(s.duration, secondsToFrames(o.fade_out ?? 1, fps));
+    const fadeOut = Math.min(s.duration, o.fade_out === undefined && slid ? s.fadeOut : secondsToFrames(o.fade_out ?? 1, fps));
     const fadeIn = o.fade_in === undefined ? s.fadeIn : Math.min(s.duration, secondsToFrames(o.fade_in, fps));
     return { ...s, fadeOut, fadeIn } as Clip;
   });

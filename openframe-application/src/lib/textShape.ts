@@ -145,6 +145,17 @@ export function neighbor(line: string, start: number): string {
   return line.slice(0, start).match(SCRIPT)?.at(-1) ?? line.slice(start).match(SCRIPT)?.[0] ?? "";
 }
 
+const FLAT = "「」『』（）()｛｝{}〔〕【】《》〈〉［］[]、。，：；！？…‥—–";
+const TALL = "﹁﹂﹃﹄︵︶︵︶︷︸︷︸︹︺︻︼︽︾︿﹀﹇﹈﹇﹈︑︒︐︓︔︕︖︙︰︱︲";
+/** A mark's form for columns where the browser cannot ask the font for it
+ * (Firefox): Unicode's own, or `lie` for one that is turned with the line,
+ * or `small` for kana that sit in the top right of their cell, not low. */
+export function columnForm(ch: string): { text: string; as?: "lie" | "small" } {
+  if (/^[ー〜～]$/.test(ch)) return { text: ch, as: "lie" };
+  if (/^[ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ]$/.test(ch)) return { text: ch, as: "small" };
+  return { text: ch ? (TALL[FLAT.indexOf(ch)] ?? ch) : ch };
+}
+
 /** Points around a box with rounded corners, close enough together to be
  * bent along an arc: a title's box, pill and marker follow its curve. */
 export function outline(x: number, y: number, w: number, h: number, radius: number): [number, number][] {

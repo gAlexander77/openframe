@@ -1,7 +1,7 @@
 import { ByteLru } from "../lib/memory";
 import { MiB, trackCache } from "./memory";
 import { baselineShifts, lineScale, measureRuns, runBoxes, runSegments } from "../lib/textRuns";
-import { arcOf, bentWidth, breakable, columnRuns, graphemes, neighbor, outline } from "../lib/textShape";
+import { arcOf, bentWidth, breakable, columnForm, columnRuns, graphemes, neighbor, outline } from "../lib/textShape";
 // Text clips rasterized with Canvas2D at render resolution, then drawn by
 // the compositor as a "native" source (already canvas-scale pixels). The
 // raster is cached by content: transform animation moves the quad, so only
@@ -92,6 +92,25 @@ function hidden(css = ""): HTMLElement {
   return el;
 }
 let ruler: HTMLElement | undefined, easel: HTMLElement | undefined;
+
+/** Whether a canvas here takes a font's forms for columns from its element:
+ * a bracket is as tall as it is wide in one of the two. Firefox does not. */
+let forms: boolean | undefined;
+function columnForms(): boolean {
+  if (forms !== undefined) return forms;
+  const el = document.createElement("canvas"), g = el.getContext("2d")!;
+  (easel ??= hidden()).append(el);
+  const ink = (setting: string) => {
+    el.style.fontFeatureSettings = setting;
+    g.font = "1px serif";
+    g.font = "100px sans-serif";
+    const m = g.measureText("あ「");
+    return m.actualBoundingBoxRight + m.actualBoundingBoxAscent;
+  };
+  forms = Math.abs(ink('"vert"') - ink("normal")) > 1;
+  el.remove();
+  return forms;
+}
 
 const columns = new Map<string, { letters: ColumnLetter[]; length: number }>();
 /**
@@ -522,8 +541,13 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
         // setting the same one again does nothing: another one first.
         ctx.font = "1px serif";
         ctx.font = type;
+        const form = c.up && !columnForms() ? columnForm(text) : undefined;
+        if (form) text = form.text;
         const m = ctx.measureText(text), ascent = m.fontBoundingBoxAscent, descent = m.fontBoundingBoxDescent;
-        if (c.up) {
+        if (form?.as === "lie") {
+          x = g.left + c.x + (c.w - m.width + ls) / 2;
+          y = p.y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+        } else if (c.up) {
           ctx.translate(g.left + c.x + c.w / 2, p.y);
           ctx.rotate(-Math.PI / 2);
           x = (ls - m.width) / 2;
@@ -535,7 +559,8 @@ export function rasterizeText(clip: TextClip, width: number, height: number, wor
           y = near(em) ? em * 0.88 - c.w / 2 : near(ascent + descent) ? (ascent - descent) / 2 : (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
           // A mark is drawn after a letter of its writing, which the spacing
           // keeps far outside the raster.
-          const other = neighbor(g.line, c.start), far = 20000;
+          if (form?.as === "small") { x += em * 0.1; y -= em * 0.1; }
+          const other = form ? "" : neighbor(g.line, c.start), far = 20000;
           if (other) {
             ctx.letterSpacing = `${far}px`;
             const before = ctx.measureText(other).width;

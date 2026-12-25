@@ -960,6 +960,8 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
       // Half-beats count: velocity edits cut on the "and" too. So do quarters
       // 8 frames apart or more, where a frame's tolerance still tells a miss.
       const sorted = [...new Set(beats)].sort((x, y) => x - y);
+      // The beat after the last one too: a song ended on a bar line has no marker there.
+      if (sorted.length > 1) sorted.push(2 * sorted.at(-1)! - sorted.at(-2)!);
       const grid = sorted.flatMap((b, i) => {
         const gap = (sorted[i + 1] ?? b) - b;
         return (gap >= 32 ? [0, 0.25, 0.5, 0.75] : [0, 0.5]).map((k) => b + gap * k);

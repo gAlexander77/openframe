@@ -437,7 +437,7 @@ export function resolveSections(req: { bpm: number; sections: SectionRequest[]; 
   const note = !targets.length
     ? "No times asked for: the sections play at the tempo asked for."
     : lastLen < bar / 2
-      ? `The sections run past the end: the last one would last ${Math.max(0, lastLen).toFixed(2)} s. Give fewer bars or a later end.`
+      ? `The sections run past the end: the last one would last ${Math.max(0, lastLen).toFixed(2)} s. Leave bars out of the sections before a fixed time (they are then chosen to land on it), give fewer, or give a later end.`
       : ok
       ? `Every time lands on a bar line${Math.abs(nudge) > 0.0005 ? ` at ${+best.bpm.toFixed(2)} BPM (${nudge > 0 ? "+" : ""}${(nudge * 100).toFixed(1)}%)` : ""}${Math.abs(slack) > 1e-3 ? `; the ending ${slack > 0 ? "rings" : "is cut"} ${Math.abs(slack).toFixed(2)} s ${slack > 0 ? "longer" : "shorter"} to end exactly at ${+duration.toFixed(3)} s` : ""}.`
       : `Some times miss by more than a 16th note within ${(req.nudge * 100).toFixed(0)}% of ${req.bpm} BPM: give fewer fixed bars, a wider max_nudge, or another tempo.`;

@@ -87,6 +87,7 @@ function placeMusic(p: Project, o: MusicOptions, mix: Asset, stems: Partial<Reco
 export async function generateMusic(args: Record<string, unknown>, onProgress?: (p: number) => void): Promise<MusicAnswer> {
   const o = readMusicArgs(args);
   const plan: MusicPlan = planMusic(o.request);
+  if (cueSheet(plan, 0).sections.some((s) => s.start >= plan.duration)) throw new Error(`No music was made: a section would start after its end. ${plan.fit.note}`);
   const cancel = new AbortController();
   const signal = AbortSignal.any([cancel.signal, projectWork.capture()]);
   const tid = toast("Composing and rendering music\u2026", "progress", undefined, { label: "Cancel", run: () => cancel.abort() });

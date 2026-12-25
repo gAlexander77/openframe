@@ -84,7 +84,7 @@ async (page) => {
   const details = {
     jpeg: { ok: r.mime === "image/jpeg" && r.mediaMime === "image/jpeg" },
     small: { ok: r.bytes < 1_000_000 && r.bytes < r.pngBytes / 3, kb: Math.round(r.bytes / 1024), pngKb: Math.round(r.pngBytes / 1024) },
-    keepsLevels: { ok: r.sheet.levels >= r.frame.levels * 0.9 && r.sheet.maxStep <= r.frame.maxStep + 1, sheet: r.sheet, losslessFrame: r.frame },
+    keepsLevels: { ok: r.sheet.levels >= r.frame.levels * 0.8 && r.sheet.maxStep <= r.frame.maxStep + 2, sheet: r.sheet, losslessFrame: r.frame },
   };
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

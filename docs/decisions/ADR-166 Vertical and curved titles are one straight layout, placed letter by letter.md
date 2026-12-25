@@ -1,6 +1,6 @@
 # ADR-166: Vertical and curved titles are one straight layout, placed letter by letter
 
-2026-12-24. Accepted. Amends [[ADR-121 Captions stay on top, ad elements keep rows of their own, and answers count what moved together]].
+2026-12-24. Accepted, amended 2026-12-25 (Firefox). Amends [[ADR-121 Captions stay on top, ad elements keep rows of their own, and answers count what moved together]].
 
 ## Context
 
@@ -27,6 +27,12 @@ A hidden element with `writing-mode: vertical-rl` gives each letter's place.
 - A mark drawn alone has no script, so it loses its vertical form and may come
   from another font. It is drawn after a neighboring letter kept off the canvas.
 
+**Firefox's canvas ignores `font-feature-settings`** (2026-12-25), so its brackets,
+ー and 、。 lay flat. Where a test of 「 shows that (`columnForms` in
+`engine/text.ts`), Unicode's own forms for columns are drawn (﹁﹂︑︒︙), ー and 〜
+are turned with the line, and small kana move to the top right of their cell
+(`columnForm` in `lib/textShape.ts`).
+
 **On an arc, letters keep their spacing along the inner edge** and fan out, so
 they never collide. Bend is the angle of the longest line; lines share a center.
 
@@ -46,4 +52,5 @@ ink's bounds. Without the rasterizer (unit tests) the boxes decide, as before.
   they stay in their cell but up to a third of an em off CSS.
 - Title versions (`export_versions`) read a vertical title's `maxWidth` as a
   share of the height.
-- Only Edge and WebView2 were checked for `vert` on a canvas.
+- Checked in Edge, WebView2 and Firefox 159. Safari was not: Playwright's WebKit
+  for Windows has no OffscreenCanvas.

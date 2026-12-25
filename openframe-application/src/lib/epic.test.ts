@@ -257,6 +257,17 @@ describe("fit_music", () => {
     const [bare, music] = scored();
     expect(() => runCommand(bare, "fit_music", { clip_id: music, drop_at: 2 })).toThrow(/no Drop marker/);
   });
+
+  it("slides the drop before there is any picture, leaving the music's end alone", () => {
+    let p = runCommand(project(), "add_media_clip", { asset_id: "song", start: 0 });
+    const id = p.tracks.find((t) => t.kind === "audio")!.clips[0].id;
+    const whole = findClip(p, id)!.clip as AudioClip;
+    p = runCommand(runCommand(p, "add_markers", { times: [8], label: "Drop" }), "fit_music", { clip_id: id, drop_at: 6 });
+    const c = findClip(p, id)!.clip as AudioClip;
+    expect([c.start, c.duration, c.fadeOut]).toEqual([0, whole.duration - 60, whole.fadeOut]);
+    expect(p.markers.find((m) => m.label === "Drop")!.frame).toBe(180);
+    expect(() => runCommand(p, "fit_music", { clip_id: id })).toThrow(/no picture/);
+  });
 });
 
 

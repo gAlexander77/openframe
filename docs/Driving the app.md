@@ -31,7 +31,8 @@ serves both ([[ADR-081 The app and the website each have a folder, the docs stay
 - **The web build** (`npm run dev`, :1420): engine and UI logic with no IPC.
   Run a drive headless with `node scripts/drive/run.mjs scripts/drive/<name>.js
   [--size 1600x950] [--base http://localhost:1430]` (once: `npm i --prefix
-  scratch playwright-core`; `--base` aims it at a worktree's own server); it
+  scratch playwright-core`; `--base` aims it at a worktree's own server,
+  `--browser firefox` runs it there instead of in Edge); it
   prints PASS/FAIL, the failed checks, and writes the full result to
   `scratch/`. The Playwright MCP tool's `browser_run_code_unsafe` runs the
   same files. The runner opens the app before calling the drive, so drives

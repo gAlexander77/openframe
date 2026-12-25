@@ -29,7 +29,9 @@ image and play a loop on hover ([[CapCut desktop]] §1.4, §8.5).
   is dropped, hover jobs jump the queue. Results are cached as small JPEG
   blob URLs per card and scene. Two hidden stalls had to go: a fresh
   context compiled its shaders inside the first render (~300 ms), now
-  compiled ahead with `KHR_parallel_shader_compile` (`Compositor.warm`);
+  compiled ahead with `KHR_parallel_shader_compile` (`Compositor.warm`; without
+  it, in Firefox, one at a time behind a fence since 2026-12-25: all sixty at
+  once froze the page for 10 to 19 s when a project opened);
   and canvases that are read back or uploaded across contexts are
   CPU-backed (`willReadFrequently`), which removed a ~70 ms readback.
   Measured on the production build: no task over 50 ms opening any

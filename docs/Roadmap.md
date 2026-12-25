@@ -51,16 +51,12 @@ None.
     until `first_downbeat` says otherwise (ADR-165);
   - a tracked mask moves but does not grow or turn with its subject (ADR-167);
   - Stabilize corrects no rolling shutter or lens (ADR-170).
-- **Not yet tried outside Chromium**: vertical and curved titles, folder import
-  and the visualizers in WebKit and Firefox; ProRes, DNxHR and alpha files
+- **Not yet tried**: anything in Safari (Playwright's WebKit for Windows lacks
+  OffscreenCanvas, so it takes a Mac); ProRes, DNxHR and alpha files
   opened in Premiere, Resolve and Final Cut; the key presets beside the real
   editors; anything of this round on a Mac.
-- **A drive for the `epic_edit` playbook**, as the documentary, the short
-  and the ad (`app-promo-flow.js`, ADR-150) have: a playbook run in order
-  finds what its tools alone hide.
-- **From the app promo of 2026-11-30** (ADR-150): a version's fix for
-  crossed titles should name `overrides`, not `set_param`; an engine or
-  onboard bed among the ambience sounds.
+- **From the app promo of 2026-11-30** (ADR-150): an engine or onboard bed
+  among the ambience sounds.
 - **Next from the 2026-11-19 survey of the MCP tools**: a dissolve between
   angles and a switch by who is speaking.
 

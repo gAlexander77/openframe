@@ -47,6 +47,17 @@ describe("sections and tempo", () => {
     expect(r.fit.note).toMatch(/miss/);
   });
 
+  it("lands a climax early in a short piece when the sections before it give no bars", () => {
+    const form = (bars?: number) => [{ name: "intro", bars }, { name: "build", bars }, { name: "drop", at: 8 }, { name: "outro", end_at: 20 }];
+    for (const bpm of [90, 120, 140]) {
+      const r = resolveSections({ bpm, nudge: 0.06, sections: form() });
+      expect(Math.abs(r.fit.targets[0].error)).toBeLessThan(0.5);
+      expect(r.bars.every((b) => b >= 1)).toBe(true);
+    }
+    // Eight bars take 16 s: the drop would come after the end, and the note says what to do.
+    expect(resolveSections({ bpm: 90, nudge: 0.06, sections: form(4) }).fit).toMatchObject({ ok: false, note: expect.stringMatching(/run past the end.*Leave bars out/) });
+  });
+
   it("meets the end exactly however the bars fall", () => {
     const p = planMusic({ style: "launch", seed: 1, length: 37.3 });
     expect(p.duration).toBe(37.3);
