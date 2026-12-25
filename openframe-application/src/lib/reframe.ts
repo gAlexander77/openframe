@@ -10,7 +10,7 @@
 // point of the picture) overrides it per clip. Each version also says
 // where its framing cuts the subject, for the check sheet.
 
-import { followPath, subjectBox, windowScores, shareInside, type Rect01, type SaliencyMap } from "./analysis/subject";
+import { centerPull, followPath, subjectBox, windowScores, shareInside, type Rect01, type SaliencyMap } from "./analysis/subject";
 import { thin } from "./analysis/track";
 import { inSource, onCanvas } from "./follow";
 import { ease, paramAt } from "./keyframes";
@@ -312,7 +312,10 @@ export function reframeShot(master: Project, q: Project, before: VisualClip, aft
       const a = lo(s) + size(s) / 2, b = hi(s) - size(s) / 2;
       return a <= b ? Math.max(a, Math.min(b, c)) : Math.max(b, Math.min(a, c));
     };
-    if (look && (aim === "subject" || aim === "center")) auto[axis] = followPath(placed.map((s) => windowScores(s.map!, axis, size(s), s.shown)));
+    if (look && (aim === "subject" || aim === "center")) {
+      const pull = axis === "x" ? centerPull(placed.map((s) => ({ map: s.map!, within: s.shown }))) : 0;
+      auto[axis] = followPath(placed.map((s) => windowScores(s.map!, axis, size(s), s.shown, pull)));
+    }
     placed.forEach((s, k) => {
       const t = aimed[k];
       const want = focus && focusAt(focus, axis, s.rel, glide);

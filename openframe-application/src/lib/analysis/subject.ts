@@ -1,6 +1,7 @@
 // What a picture is about, for keeping it in frame when a version crops it
-// to another shape (export_versions, ADR-097). Two classic saliency cues on
-// a small frame, each cheap, deterministic and offline:
+// to another shape (export_versions, ADR-097; auto_reframe, ADR-164). Two
+// classic saliency cues on a small frame, each cheap, deterministic and
+// offline:
 //
 // - Minimum barrier distance (Zhang et al., ICCV 2015): a pixel stands out
 //   by how high a "barrier" of color any path from it to the frame's border
@@ -11,7 +12,8 @@
 //   small unusual thing (a boat on water) that a large, distinct region
 //   (the island behind it) would outweigh by area alone.
 //
-// Each is normalized and they are summed. A window the version's size is
+// Each is normalized and they are summed. Skin's hue adds to both, and
+// through a shot (shotMaps) so does what moves apart from the camera. A window the version's size is
 // then placed over the map: the most salience it keeps, the middle of the
 // window counting more than its edges, so the subject sits inside rather
 // than on the border. Through a shot the windows are chosen together, a
@@ -44,7 +46,7 @@ const SRGB = Float32Array.from({ length: 256 }, (_, i) => {
 const f3 = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
 
 /** CIE L*a*b* of RGBA pixels, one plane each. */
-function toLab(rgba: ArrayLike<number>, n: number): [Float32Array, Float32Array, Float32Array] {
+function toLab(rgba: ArrayLike<number>, n: number): Lab {
   const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const r = SRGB[rgba[i * 4]], g = SRGB[rgba[i * 4 + 1]], b = SRGB[rgba[i * 4 + 2]];
@@ -169,22 +171,131 @@ function normalize(v: Float32Array): Float32Array {
   return v;
 }
 
-/** The saliency of a small RGBA frame (about 128 wide): the barrier
- * distance of its L*, a* and b* planes plus its spectral residual, each
- * normalized, the sum normalized to 0..1. */
-export function saliencyMap(rgba: ArrayLike<number>, w: number, h: number): SaliencyMap {
+type Lab = [Float32Array, Float32Array, Float32Array];
+
+/** How near each pixel's hue is to skin's, 0..1, averaged over the pixels
+ * around it. Light and dark skin differ in lightness far more than in
+ * chroma (YCbCr), so one spot serves both; sand, wood and warm light pass
+ * too, which is why it only adds to what already stands out. */
+export function skinMap(rgba: ArrayLike<number>, w: number, h: number): Float32Array {
+  const n = w * h, v = new Float32Array(n), row = new Float32Array(n), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    if (0.299 * r + 0.587 * g + 0.114 * b < 25) continue; // black has no hue
+    const cb = 128 - 0.169 * r - 0.331 * g + 0.5 * b, cr = 128 + 0.5 * r - 0.419 * g - 0.081 * b;
+    v[i] = Math.exp(-(((cb - 108) / 12) ** 2 + ((cr - 150) / 9) ** 2) / 2);
+  }
+  const box = (from: Float32Array, to: Float32Array, x: number, y: number, dx: number, dy: number) => {
+    let s = 0, k = 0;
+    for (let j = -2; j <= 2; j++) {
+      const X = x + j * dx, Y = y + j * dy;
+      if (X >= 0 && X < w && Y >= 0 && Y < h) (s += from[Y * w + X]), k++;
+    }
+    to[y * w + x] = s / k;
+  };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) box(v, row, x, y, 1, 0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) box(row, out, x, y, 0, 1);
+  return out;
+}
+
+/** The shift, in pixels, that lays `b` over `a` best (the camera's move
+ * between them): an eighth of the picture each way on quarter-size
+ * pictures, then refined. Differences are capped, so a subject that moves
+ * does not outvote the background. */
+function cameraShift(a: Float32Array, b: Float32Array, w: number, h: number): [number, number] {
+  const Q = 4, qw = Math.floor(w / Q), qh = Math.floor(h / Q);
+  const quarter = (p: Float32Array) => {
+    const o = new Float32Array(qw * qh);
+    for (let y = 0; y < qh * Q; y++) for (let x = 0; x < qw * Q; x++) o[Math.floor(y / Q) * qw + Math.floor(x / Q)] += p[y * w + x] / (Q * Q);
+    return o;
+  };
+  const search = (a: Float32Array, b: Float32Array, w: number, h: number, at: [number, number], rx: number, ry: number, step: number, still: number): [number, number] => {
+    let best = Infinity, out = at;
+    for (let dy = at[1] - ry; dy <= at[1] + ry; dy++)
+      for (let dx = at[0] - rx; dx <= at[0] + rx; dx++) {
+        let s = 0, n = 0;
+        for (let y = Math.max(0, -dy); y < Math.min(h, h - dy); y += step) for (let x = Math.max(0, -dx); x < Math.min(w, w - dx); x += step) (s += Math.min(20, Math.abs(a[y * w + x] - b[(y + dy) * w + x + dx]))), n++;
+        const cost = s / Math.max(1, n) + still * (Math.abs(dx) + Math.abs(dy));
+        if (cost < best) (best = cost), (out = [dx, dy]);
+      }
+    return out;
+  };
+  const [cx, cy] = search(quarter(a), quarter(b), qw, qh, [0, 0], Math.min(10, qw >> 1), Math.min(4, qh >> 1), 1, 0.02);
+  return search(a, b, w, h, [cx * Q, cy * Q], 3, 3, 2, 0.005);
+}
+
+/** What changed at each pixel of `a` against `b` once the camera's own
+ * move is taken out: the Lab distance to the nearest of the nine pixels
+ * around the matching one. */
+function changed(a: Lab, b: Lab, w: number, h: number): Float32Array {
+  const [dx, dy] = cameraShift(a[0], b[0], w, h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let m = Infinity;
+      const i = y * w + x;
+      for (let Y = y + dy - 1; Y <= y + dy + 1; Y++)
+        for (let X = x + dx - 1; X <= x + dx + 1; X++) {
+          if (X < 0 || X >= w || Y < 0 || Y >= h) continue;
+          const j = Y * w + X;
+          m = Math.min(m, Math.abs(a[0][i] - b[0][j]) + Math.abs(a[1][i] - b[1][j]) + Math.abs(a[2][i] - b[2][j]));
+        }
+      out[i] = m === Infinity ? 0 : m;
+    }
+  return out;
+}
+
+/** The barrier distance of a frame's L*, a* and b* planes plus its spectral
+ * residual, each normalized; what is skin-colored and what moves add to
+ * it. Weighed on 141 labeled clips (docs/research/Finding the subject
+ * 2026-12-24.md). */
+function fused(lab: Lab, skin: Float32Array, moves: Float32Array | null, w: number, h: number): SaliencyMap {
   const n = w * h;
-  const [L, A, B] = toLab(rgba, n);
   const mbd = new Float32Array(n);
-  for (const plane of [L, A, B]) {
+  for (const plane of lab) {
     const d = barrierDistance(plane, w, h);
     for (let i = 0; i < n; i++) mbd[i] += d[i];
   }
-  const sr = normalize(spectralResidual(L, w, h));
+  const sr = normalize(spectralResidual(lab[0], w, h));
   normalize(mbd);
+  let most = MOVES_FULL;
+  if (moves) for (const x of moves) if (x > most) most = x;
   const v = new Float32Array(n);
-  for (let i = 0; i < n; i++) v[i] = mbd[i] + sr[i];
+  for (let i = 0; i < n; i++) v[i] = (mbd[i] + sr[i] + 0.25 * skin[i] + (moves ? (0.5 * moves[i]) / most : 0)) * (1 + 0.5 * skin[i]);
   return { w, h, v: normalize(v) };
+}
+/** A change of color (Lab distance) that counts as movement in full. */
+const MOVES_FULL = 40;
+
+/** The saliency of one small RGBA frame (about 128 wide), 0..1. */
+export function saliencyMap(rgba: ArrayLike<number>, w: number, h: number): SaliencyMap {
+  return fused(toLab(rgba, w * h), skinMap(rgba, w, h), null, w, h);
+}
+
+/** What a shot's frame shows: its saliency, and the two cues that tell a
+ * person or a thing that moves from what merely stands out. */
+export interface ShotMap extends SaliencyMap {
+  skin: Float32Array;
+  /** Lab distance from the frames before and after, the camera's own move
+   * taken out. */
+  moves: Float32Array;
+}
+
+/** The maps of one shot's frames, in order. A thing counts as moving on a
+ * frame that differs there from both neighbors, so the place it left or is
+ * about to reach does not. */
+export function* shotMaps(frames: ArrayLike<number>[], w: number, h: number): Generator<ShotMap> {
+  const n = w * h;
+  let before: Float32Array | null = null, lab = frames.length ? toLab(frames[0], n) : null;
+  for (let k = 0; k < frames.length; k++) {
+    const next = k + 1 < frames.length ? toLab(frames[k + 1], n) : null;
+    const after = next && changed(lab!, next, w, h);
+    const moves = new Float32Array(n);
+    for (let i = 0; i < n; i++) moves[i] = before && after ? Math.min(before[i], after[i]) : ((before ?? after)?.[i] ?? 0);
+    const skin = skinMap(frames[k], w, h);
+    yield { ...fused(lab!, skin, moves, w, h), skin, moves };
+    before = next && changed(next, lab!, w, h);
+    lab = next;
+  }
 }
 
 // ---- windows -------------------------------------------------------------------
@@ -204,10 +315,25 @@ function profile(map: SaliencyMap, axis: "x" | "y", within: Rect01): Float64Arra
   return out;
 }
 
-/** A window counts its middle most and its edges least (0.2 at the very
- * edge, 0.8 a tenth in from it), so the subject is placed toward the
- * middle rather than on the border. */
-const edgeWeight = (u: number) => 0.2 + 0.8 * Math.sin(Math.PI * Math.min(1, Math.max(0, u)));
+/** A window counts its middle most and its edges least, so the subject is
+ * placed toward the middle rather than on the border; not much less, or the
+ * window centers on one bright detail and cuts the rest off. */
+const edgeWeight = (u: number) => 0.5 + 0.5 * Math.sin(Math.PI * Math.min(1, Math.max(0, u)));
+
+/** How strongly a shot's windows are drawn to the middle of the picture
+ * across, in salience lost per picture width, from each look's map and the
+ * part of the picture it may show. Nothing while one thing stands out of a
+ * calm picture. Where much of it does (a mean salience past 0.14), what
+ * stands out most is often not the subject, and people compose near the
+ * middle: leaving it takes clearly more (ADR-164). */
+export function centerPull(looks: { map: SaliencyMap; within: Rect01 }[]): number {
+  const means = looks.map(({ map: { w, h, v }, within }) => {
+    let sum = 0, n = 0;
+    for (let y = Math.max(0, Math.floor(within.top * h)); y < Math.min(h, Math.ceil(within.bottom * h)); y++) for (let x = Math.max(0, Math.floor(within.left * w)); x < Math.min(w, Math.ceil(within.right * w)); x++) (sum += v[y * w + x]), n++;
+    return sum / n;
+  }).sort((a, b) => a - b);
+  return 3 * Math.min(1, Math.max(0, (means[means.length >> 1] - 0.14) / 0.16));
+}
 
 /** The candidates a window's center can take on an axis: `steps` + 1 even
  * positions over the whole picture. */
@@ -216,10 +342,11 @@ export const CANDIDATES = 100;
 /**
  * How good each center is for a window `size` wide (a fraction of the
  * picture, on `axis`) over `map`, kept inside `within`: the edge-weighted
- * salience it holds, normalized so the best is 1; -Infinity where the
- * window would leave `within`. Index i is the center i / CANDIDATES.
+ * salience it holds, normalized so the best is 1, less `pull`
+ * (centerPull) for its distance from the middle; -Infinity where the window would leave `within`.
+ * Index i is the center i / CANDIDATES.
  */
-export function windowScores(map: SaliencyMap, axis: "x" | "y", size: number, within: Rect01): Float64Array {
+export function windowScores(map: SaliencyMap, axis: "x" | "y", size: number, within: Rect01, pull = 0): Float64Array {
   if (!subjectBox(map, within)) {
     const centered = new Float64Array(CANDIDATES + 1).fill(-Infinity);
     const middle = axis === "x" ? (within.left + within.right) / 2 : (within.top + within.bottom) / 2;
@@ -243,7 +370,7 @@ export function windowScores(map: SaliencyMap, axis: "x" | "y", size: number, wi
     scores[i] = s;
     best = Math.max(best, s);
   }
-  if (best > 0) for (let i = 0; i <= CANDIDATES; i++) if (Number.isFinite(scores[i])) scores[i] /= best;
+  if (best > 0) for (let i = 0; i <= CANDIDATES; i++) if (Number.isFinite(scores[i])) scores[i] = scores[i] / best - pull * Math.abs(i / CANDIDATES - (lo + hi) / 2);
   // No valid candidate on the grid (a room narrower than a step): its middle.
   if (scores.every((s) => !Number.isFinite(s))) scores[Math.round(((lo + hi) / 2) * CANDIDATES)] = 1;
   return scores;
@@ -324,6 +451,12 @@ export function subjectBox(map: SaliencyMap, within: Rect01 = { left: 0, top: 0,
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) total += weight(v[y * w + x]);
   if (!best || best.mass < total * 0.18 || (best.right - best.left) * (best.bottom - best.top) > (within.right - within.left) * (within.bottom - within.top) * 0.65) return null;
   return best;
+}
+
+/** How much of all that stands out in `within` is inside a window. */
+export function salienceInside(map: SaliencyMap, win: Rect01, within: Rect01): number {
+  const sum = (r: Rect01) => profile(map, "x", r).reduce((a, b) => a + b, 0);
+  return sum(win) / Math.max(1e-9, sum(within));
 }
 
 /** The share of a box inside a window, each a rect of the picture. */

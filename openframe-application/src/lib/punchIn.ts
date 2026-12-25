@@ -64,6 +64,17 @@ function unpunched(c: VideoClip): VideoClip {
   return Math.abs(scaleOf(c) - punch.to) > 1e-6 ? (rest as VideoClip) : scaled(rest as VideoClip, 1 / punch.scale, punch.fx, punch.fy);
 }
 
+/** Reframe a clip under its punch-in: `frame` gets it as it was before the
+ * punch-in, which is then put back on what it answers. */
+export function underPunch<C extends Clip>(c: C, frame: (base: C) => C): C {
+  if (c.type !== "video") return frame(c);
+  const base = unpunched(c), next = frame(base as C) as VideoClip;
+  // One already forgotten (something reframed the clip since) stays so.
+  if (!c.punch || Math.abs(scaleOf(c) - c.punch.to) > 1e-6) return next as C;
+  const big = scaled(next, c.punch.scale, c.punch.fx, c.punch.fy);
+  return { ...big, punch: { ...c.punch, to: scaleOf(big) } } as VideoClip as C;
+}
+
 /** Two clips that meet where the file does not go on: a jump cut. */
 function jumps(p: Project, a: Clip, b: Clip): boolean {
   if (a.type !== "video" || b.type !== "video" || clipEnd(a) !== b.start || a.assetId !== b.assetId) return false;

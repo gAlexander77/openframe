@@ -1285,9 +1285,14 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   a cleaned copy, a video's sound extracted first) in the
   library's AI tools tab, one undo step each ([[AI tools]]).
 - **Auto reframe** (CapCut's and Premiere's; AI tools card,
-  `auto_reframe`): into 9:16, 1:1 or 4:5, the canvas reshaped and the clip
-  filling it with position keyframes that keep its subject centered as it
-  moves; or from a box, with Tracking > Keep subject centered.
+  `auto_reframe`): the selected clips, or the whole main track, into 9:16,
+  1:1 or 4:5 in one step. It finds each shot's subject on this computer, no
+  box to draw: a still one gets a still frame, a moving one a few smooth
+  position keyframes, each shot inside a clip its own framing. Bars burned
+  into a file are left out, a clip framed by hand is left alone, and the
+  shots it is unsure of are listed ([[ADR-164 Auto reframe finds the subject
+  by itself]]). For one clip, **Subject** beside Fit, Fill and Blur in the
+  inspector; to choose the subject, Tracking > Keep subject centered.
 - **Tracking** (CapCut's, in the layer's Animation tab; `track_motion`):
   pin a title, sticker or picture to a moving subject in the video under
   it. A box placed on the viewer is followed from the playhead on this

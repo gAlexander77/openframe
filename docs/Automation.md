@@ -257,7 +257,11 @@ take up to 8 `columns`), `export_video`,
 (line a separately recorded sound up with its video by waveform, or place
 it by a known `offset`),
 `pin_to_footage` (hold a layer to a point of a clip's picture, or `follow` a subject in it),
-`auto_reframe` (into another canvas shape, following the subject),
+`auto_reframe` (every wide shot of a timeline into another canvas shape on its
+subject, no box needed: `clip_id`, `clip_ids`, or neither for the main track. The
+answer's `look_at` names the few clips to check with `preview_frames`; `skipped`
+the ones framed by hand, which `replace: true` takes too; `box` picks the subject
+of one clip),
 `add_sound_effect` (a built-in whoosh, pop, ding... at a time; `sounds`
 places a list, `[{name, start | end_at, volume, track_id}]`, in one call and one
 undo step, since it cannot go in `batch`; they land on the SFX track, made

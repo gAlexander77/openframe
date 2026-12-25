@@ -12,7 +12,7 @@ import { useSyncExternalStore } from "react";
 import { frameGrays } from "../engine/analyze";
 import { BoxTracker, LOST } from "../lib/analysis/track";
 import { frameClips, type Region } from "../lib/align";
-import { centerKeys, inSource, maskRegion, pin, pinKeys, type Path } from "../lib/follow";
+import { bridge, centerKeys, inSource, maskRegion, pin, pinKeys, type Path } from "../lib/follow";
 import { getPath } from "../lib/keyframes";
 import { maskPath, masksOf } from "../lib/mask";
 import * as ops from "../lib/project/ops";
@@ -128,18 +128,10 @@ function regionOf(p: Project, video: VideoClip, f: number, b: { cx: number; cy: 
   return { x: Math.min(a.u, z.u), y: Math.min(a.v, z.v), w: Math.abs(z.u - a.u), h: Math.abs(z.v - a.v) };
 }
 
-/** Auto reframe's subject when none is given: a square a third of the
- * picture high at its center, where a framed subject usually starts. */
-export function centerRegion(p: Project, video: VideoClip): Region {
-  const src = sourceSize(p, video);
-  const h = 1 / 3, w = (src.h / src.w) / 3;
-  return { x: 0.5 - w / 2, y: 0.5 - h / 2, w, h };
-}
-
 /**
  * Follow `region` (source fractions) through `video` from timeline frame
  * `from` to `end`: the subject's center per decoded frame, and how many
- * frames it was lost on (held in place there).
+ * frames it was not seen on (bridged to where it is found again).
  */
 export async function trackPath(p: Project, video: VideoClip, asset: Asset, region: Region, from: number, end: number, onProgress: (x: number) => void, signal: AbortSignal): Promise<{ path: Path; lost: number }> {
   const src = sourceSize(p, video);
@@ -149,10 +141,11 @@ export async function trackPath(p: Project, video: VideoClip, asset: Asset, regi
   const t0 = (first.source.kind === "video" ? first.source.time : video.in) - step / 2;
   const t1 = (last.source.kind === "video" ? last.source.time : t0) + step;
   const path: Path = { times: [], x: [], y: [] };
-  let lost = 0;
+  const lost: boolean[] = [];
   let tracker: BoxTracker | null = null;
   await frameGrays(asset, Math.max(0, t0), t1, AW, ah, (t, gray) => {
     path.times.push(t);
+    lost.push(false);
     if (!tracker) {
       tracker = new BoxTracker(gray, AW, ah, { x: region.x * AW, y: region.y * ah, w: region.w * AW, h: region.h * ah });
       path.x.push(region.x + region.w / 2);
@@ -160,13 +153,13 @@ export async function trackPath(p: Project, video: VideoClip, asset: Asset, regi
       return;
     }
     const r = tracker.next(gray);
-    if (r.score < LOST) lost++;
+    if (r.score < LOST) lost[lost.length - 1] = true;
     path.x.push(r.x / AW);
     path.y.push(r.y / ah);
   }, onProgress, signal);
   signal.throwIfAborted();
   if (path.times.length < 2) throw new Error("The video is too short to track there");
-  return { path, lost };
+  return { path: bridge(path, lost), lost: lost.filter(Boolean).length };
 }
 
 /** The edit a finished track makes: pin the target, or its mask at path

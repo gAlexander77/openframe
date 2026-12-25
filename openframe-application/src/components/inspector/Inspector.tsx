@@ -23,6 +23,7 @@ import * as ops from "../../lib/project/ops";
 import { retimeWithSound } from "../../lib/project/splitEdit";
 import type { Animation, AudioClip, BlendMode, CanvasFill, Clip, CompoundClip, Counter, ExtraMask, HighlightStyle, Id, ImageClip, LumaKey, Mask, Project, TextClip, TextStyle, VideoClip, VisualClip } from "../../lib/project/types";
 import { frameClips, framingOf, pictureAspect } from "../../lib/align";
+import { framedByHand } from "../../lib/autoFrame";
 import { COUNTER_TOKEN } from "../../lib/counter";
 import { DraftNumber } from "../DraftNumber";
 import { footageUnder, underPoint } from "../../lib/anchors";
@@ -66,7 +67,7 @@ import { toast } from "../../state/toast";
 import { cancelSpeech, textToSpeech, useSpeaking } from "../../state/tts";
 import { DEFAULT_VOICE, VOICES } from "../../lib/tts";
 import { onTabRequest, pickedTab, pickTab, showInspectorTab, takeEffect, takeRequestedTab, type Tab } from "../../state/inspectorTab";
-import { aiStore, setBackgroundRemoval, stabilizeClip, useAi } from "../../state/ai";
+import { aiStore, reframeClip, setBackgroundRemoval, stabilizeClip, useAi } from "../../state/ai";
 import { applyTextStyle, deleteTextStyle, saveTextStyle, useTextStyles } from "../../state/textStyles";
 import { beginTrackBox, cancelTrackBox, cancelTracking, cannotTrack, trackMotion, useTrackBox, useTracking } from "../../state/tracking";
 import { LEVELS, type StabilizeLevel } from "../../lib/analysis/stabilize";
@@ -204,13 +205,16 @@ const FRAMES = {
   fill: ["Fill", "Cover the canvas, cropping the overflow"],
   stretch: ["Stretch", "Cover the canvas, ignoring proportions"],
   blur: ["Blur", "Show the whole picture over a blurred copy of itself"],
+  subject: ["Subject", "Cover the canvas, placed on the subject and following it"],
 } as const;
 
 /** How the picture meets the canvas, in one press. A blur is Fit with the
  * Canvas section's blur behind; Fit and Fill take it away again. */
 function FrameButtons({ clip, modes }: { clip: Clip; modes: (keyof typeof FRAMES)[] }) {
-  const now = useEditor((s) => (isFootage(clip) ? framingOf(s.project, clip) : null));
-  const frame = (mode: keyof typeof FRAMES) =>
+  const now = useEditor((s) => (!isFootage(clip) ? null : clip.framed && !framedByHand(s.project, clip) ? "subject" : framingOf(s.project, clip)));
+  const frame = (mode: keyof typeof FRAMES) => {
+    // Pressed on this clip, so a framing made by hand gives way to it.
+    if (mode === "subject") return void reframeClip(clip.id, { ratio: "keep", replace: true }).catch(() => {});
     store.edit(FRAMES[mode][0], (p) => {
       const q = frameClips(p, [clip.id], mode === "blur" ? "fit" : mode, store.get().playhead);
       return ops.updateClip(q, clip.id, (c) => {
@@ -219,6 +223,7 @@ function FrameButtons({ clip, modes }: { clip: Clip; modes: (keyof typeof FRAMES
         return (mode === "blur" ? { ...rest, canvas: c.canvas?.type === "blur" ? c.canvas : { type: "blur", amount: 50 } } : rest) as Clip;
       });
     });
+  };
   return (
     <Row label="Frame">
       <div className="frame-btns segmented">
@@ -283,7 +288,7 @@ function VideoTab({ clip }: { clip: Clip }) {
       </div>
       {sub === "basic" && (
         <>
-          {footage && <div className="insp-frame"><FrameButtons clip={clip} modes={["fit", "fill", "blur"]} /></div>}
+          {footage && <div className="insp-frame"><FrameButtons clip={clip} modes={["fit", "fill", "blur", "subject"]} /></div>}
           <TransformSection clip={clip} />
           <Section title="Blend" onReset={() => patchClip(clip.id, "Reset blend", (c) => ({ ...c, blend: "normal", opacity: 1, keyframes: stripKeys(c, "opacity") }) as Clip)}>
             <Row label="Mode">

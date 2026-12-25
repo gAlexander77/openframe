@@ -1,5 +1,6 @@
 import { scenePasses, sceneSampling, SCENE_BUDGET_SECONDS } from "../lib/analysis/highlights";
 import { proxySource } from "../lib/proxyPolicy";
+import { sourceForPurpose } from "./playbackProxies";
 import { borrowImage } from "./media";
 // Decoding for the local AI tools: a clip's source range as mono PCM at a
 // fixed analysis rate, or as per-frame scene scores from small frames.
@@ -11,7 +12,7 @@ import { borrowImage } from "./media";
 // packets, and the per-frame work is a 128 px HSV diff, so the UI stays
 // responsive. A worker is the upgrade if long files show jank.
 
-import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input, VideoSampleSink, type InputVideoTrack } from "mediabunny";
+import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input, VideoSampleSink, type InputVideoTrack, type VideoSample } from "mediabunny";
 import { DECODE_PREROLL, mediaOrigin, soundOrigin } from "./media";
 import { LoudnessMeter } from "../lib/analysis/loudness";
 import { TruePeakMeter } from "../lib/analysis/truePeak";
@@ -109,8 +110,8 @@ export async function sparseSceneCuts(asset: Asset, onProgress?: Progress, signa
   } finally { input.dispose(); }
 }
 
-async function openInput(asset: Asset): Promise<Input> {
-  return new Input({ source: await platform.sourceFor(proxySource(asset, "analysis", false)), formats: ALL_FORMATS });
+async function openInput(asset: Asset, src = proxySource(asset, "analysis", false)): Promise<Input> {
+  return new Input({ source: await platform.sourceFor(src), formats: ALL_FORMATS });
 }
 
 /** Call `onProgress` at most every 100 ms. */
@@ -312,28 +313,74 @@ export async function measureLoudness(asset: Asset, from: number, to: number, on
  * took as long as the reel. The pixels are the canvas's own scaling either way.
  */
 async function* smallFrames(track: InputVideoTrack, width: number, height: number | undefined, from: number, to: number, signal?: AbortSignal, direct = false): AsyncGenerator<{ timestamp: number; rgba: Uint8ClampedArray }> {
-  let ctx: OffscreenCanvasRenderingContext2D | undefined, raw = new Uint8Array(0), small: Uint8ClampedArray | undefined;
+  const read = smallReader(width, height, direct);
   for await (const sample of new VideoSampleSink(track).samples(from, to)) {
     try {
       signal?.throwIfAborted();
-      // Decoded in memory and upright: read it there. A frame on the GPU, or one
-      // to be turned, goes through the canvas.
-      if (direct && sample.format === "I420" && !sample.rotation) {
-        const need = sample.allocationSize();
-        if (raw.length < need) raw = new Uint8Array(need);
-        const planes = await sample.copyTo(raw);
-        const h = height ?? Math.max(1, Math.round((width * sample.displayHeight) / sample.displayWidth));
-        small = smallFromI420(raw, planes, sample.visibleRect.width, sample.visibleRect.height, width, h, small);
-        yield { timestamp: sample.timestamp, rgba: small };
-        continue;
-      }
-      ctx ??= new OffscreenCanvas(width, height ?? Math.max(1, Math.round((width * sample.displayHeight) / sample.displayWidth))).getContext("2d", { willReadFrequently: true })!;
-      const { width: w, height: h } = ctx.canvas;
-      sample.draw(ctx, 0, 0, w, h);
-      yield { timestamp: sample.timestamp, rgba: ctx.getImageData(0, 0, w, h).data };
+      yield { timestamp: sample.timestamp, rgba: (await read(sample)).rgba };
     } finally {
       sample.close();
     }
+  }
+}
+
+/** Reads decoded frames as small RGBA pictures, which it may overwrite at
+ * the next frame. The caller closes the samples. */
+function smallReader(width: number, height: number | undefined, direct: boolean) {
+  let ctx: OffscreenCanvasRenderingContext2D | undefined, raw = new Uint8Array(0), small: Uint8ClampedArray | undefined;
+  return async (sample: VideoSample): Promise<{ rgba: Uint8ClampedArray; h: number }> => {
+    // Decoded in memory and upright: read it there. A frame on the GPU, or one
+    // to be turned, goes through the canvas.
+    if (direct && sample.format === "I420" && !sample.rotation) {
+      const need = sample.allocationSize();
+      if (raw.length < need) raw = new Uint8Array(need);
+      const planes = await sample.copyTo(raw);
+      const h = height ?? Math.max(1, Math.round((width * sample.displayHeight) / sample.displayWidth));
+      small = smallFromI420(raw, planes, sample.visibleRect.width, sample.visibleRect.height, width, h, small);
+      return { rgba: small, h };
+    }
+    ctx ??= new OffscreenCanvas(width, height ?? Math.max(1, Math.round((width * sample.displayHeight) / sample.displayWidth))).getContext("2d", { willReadFrequently: true })!;
+    const { width: w, height: h } = ctx.canvas;
+    sample.draw(ctx, 0, 0, w, h);
+    return { rgba: ctx.getImageData(0, 0, w, h).data, h };
+  };
+}
+
+/**
+ * The pictures of a video at source seconds `times`, in the order asked,
+ * as small RGBA frames of one size, for looking at a shot: sourceFrames
+ * without a canvas per frame on the GPU, whose pixels are slow to read
+ * back, and like a thumbnail from the playback proxy where there is one. A
+ * time the file has no picture for takes the one before it.
+ */
+export async function framesAt(asset: Asset, times: number[], width: number, signal?: AbortSignal): Promise<{ w: number; h: number; frames: Uint8ClampedArray[] }> {
+  const input = await openInput(asset, sourceForPurpose(asset, "thumbnail"));
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) throw new Error(`${asset.name} has no picture this app can decode`);
+    const t0 = await mediaOrigin(track, await input.getPrimaryAudioTrack());
+    const read = smallReader(width, undefined, true);
+    // Rising times are one pass of the decoder; a reversed clip's fall.
+    const order = times.map((_, i) => i).sort((a, b) => times[a] - times[b]);
+    const frames: Uint8ClampedArray[] = [];
+    let h = 0, k = 0;
+    for await (const sample of new VideoSampleSink(track).samplesAtTimestamps(order.map((i) => t0 + Math.max(0, Math.min(times[i], asset.duration - 1e-3))))) {
+      try {
+        signal?.throwIfAborted();
+        if (sample) {
+          const got = await read(sample);
+          h = got.h;
+          frames[order[k]] = got.rgba.slice();
+        } else if (k) frames[order[k]] = frames[order[k - 1]];
+        k++;
+      } finally {
+        sample?.close();
+      }
+    }
+    if (!h || order.some((i) => !frames[i])) throw new Error(`${asset.name} has no picture there`);
+    return { w: width, h, frames };
+  } finally {
+    input.dispose();
   }
 }
 export interface FrameScores {

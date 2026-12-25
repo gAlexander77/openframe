@@ -150,6 +150,18 @@ of it over a blurred copy of itself: the three answers to a landscape clip
 in a vertical project. **Stretch**, Tilt and Anchor are under **Advanced**,
 which opens by itself for a clip that uses them.
 
+**Subject**, beside them, crops to what the shot is about and follows it.
+To turn a whole wide edit into a tall one, clear the selection, open
+**AI tools > Auto reframe**, pick a shape in its settings and press
+**Reframe**: every shot on the main track is framed on its subject, in one
+undo step. With clips selected, only those are. When it is unsure of some,
+the message offers **Show what to check**, which selects them; crowds,
+scenery, dark and busy pictures are where it guesses, and it keeps
+near the center when it cannot tell. Clips you framed yourself
+stay as they are unless you press **Reframe those too**. To choose the
+subject yourself, use **Animation > Tracking > Keep subject centered**.
+4K footage is read three times faster once it has a playback proxy.
+
 To soften a picture's crop, open **Video > Basic > Crop** and raise
 **Softness**, or use the Softness slider beneath the viewer in crop mode.
 Done applies the crop and softness together; Cancel drops the draft. The

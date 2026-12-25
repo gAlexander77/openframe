@@ -1549,13 +1549,16 @@ Example:
 
 ### auto_reframe
 
-Reframe a wide video into another shape on this computer (CapCut's and Premiere's Auto reframe): the canvas takes the ratio (its short side kept), the subject is followed through the clip and the clip fills the canvas with position keyframes that keep it centered. box is the subject in fractions of the picture (x, y its top-left corner) on the clip's first frame; default a square at the center. One undoable edit.
+Frame every wide shot of a timeline on its subject in a tall or square canvas and follow it, in one call: the canvas takes the ratio (its short side kept) and each clip fills it. Finds the subject by itself on this computer, no box needed: give clip_id for one clip, clip_ids for several, or neither for the whole main track. A subject that stays put gets a still frame, one that moves gets a few smooth position keyframes, each shot inside a clip its own framing on its hard cuts, and black bars burned into a file are left out. Answers how sure it is of each clip and look_at, the few to check: look with preview_frames at those times, and correct a wrong one with box, or set_param transform.x. Clips framed by hand are left alone and listed in skipped, unless replace. One undoable edit.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
-| `clip_id` | string | yes | The video clip |
+| `clip_id` | string |  | One video or picture clip |
+| `clip_ids` | string[] |  | Several clips; without these or clip_id, every video and picture on the main track |
 | `ratio` | "9:16" \| "1:1" \| "4:5" \| "keep" |  | Canvas shape; keep reframes in the current one |
-| `box` | { x, y, w, h } |  | The subject, as a rectangle of the video's picture |
+| `zoom` | number |  | Closer than just covering the canvas, times that size (default 1) (1..4) |
+| `replace` | boolean |  | Also reframe clips someone framed by hand (default false) |
+| `box` | { x, y, w, h } |  | With clip_id: follow what is in this rectangle of the picture on the clip's first frame, instead of finding the subject |
 | `box.x` | number | yes | Left edge, a fraction of the picture's width |
 | `box.y` | number | yes | Top edge, a fraction of its height |
 | `box.w` | number | yes | Width, a fraction of the picture's width |
@@ -1565,7 +1568,7 @@ Reframe a wide video into another shape on this computer (CapCut's and Premiere'
 Example:
 
 ```json
-{"name":"auto_reframe","arguments":{"clip_id":"c_123","ratio":"9:16"}}
+{"name":"auto_reframe","arguments":{"ratio":"9:16"}}
 ```
 
 ### remove_background

@@ -1174,22 +1174,24 @@ APP_TOOLS.push(
   {
     name: "auto_reframe",
     description:
-      "Reframe a wide video into another shape on this computer (CapCut's and Premiere's Auto reframe): the canvas takes the ratio (its short side kept), the subject is followed through the clip and the clip fills the canvas with position keyframes that keep it centered. box is the subject in fractions of the picture (x, y its top-left corner) on the clip's first frame; default a square at the center. One undoable edit.",
+      "Frame every wide shot of a timeline on its subject in a tall or square canvas and follow it, in one call: the canvas takes the ratio (its short side kept) and each clip fills it. Finds the subject by itself on this computer, no box needed: give clip_id for one clip, clip_ids for several, or neither for the whole main track. A subject that stays put gets a still frame, one that moves gets a few smooth position keyframes, each shot inside a clip its own framing on its hard cuts, and black bars burned into a file are left out. Answers how sure it is of each clip and look_at, the few to check: look with preview_frames at those times, and correct a wrong one with box, or set_param transform.x. Clips framed by hand are left alone and listed in skipped, unless replace. One undoable edit.",
     inputSchema: obj(
       {
-        clip_id: { type: "string", description: "The video clip" },
+        clip_id: { type: "string", description: "One video or picture clip" },
+        clip_ids: { type: "array", items: { type: "string" }, description: "Several clips; without these or clip_id, every video and picture on the main track" },
         ratio: { type: "string", enum: ["9:16", "1:1", "4:5", "keep"], description: "Canvas shape; keep reframes in the current one" },
-        box: { ...obj({ x: { type: "number", description: "Left edge, a fraction of the picture's width" }, y: { type: "number", description: "Top edge, a fraction of its height" }, w: { type: "number", description: "Width, a fraction of the picture's width" }, h: { type: "number", description: "Height, a fraction of its height" } }, ["x", "y", "w", "h"]), description: "The subject, as a rectangle of the video's picture" },
+        zoom: { type: "number", minimum: 1, maximum: 4, description: "Closer than just covering the canvas, times that size (default 1)" },
+        replace: { type: "boolean", description: "Also reframe clips someone framed by hand (default false)" },
+        box: { ...obj({ x: { type: "number", description: "Left edge, a fraction of the picture's width" }, y: { type: "number", description: "Top edge, a fraction of its height" }, w: { type: "number", description: "Width, a fraction of the picture's width" }, h: { type: "number", description: "Height, a fraction of its height" } }, ["x", "y", "w", "h"]), description: "With clip_id: follow what is in this rectangle of the picture on the clip's first frame, instead of finding the subject" },
       },
-      ["clip_id"],
+      [],
     ),
     call: async (h, a) => {
-      const r = (await h.ai("reframeClip", String(a.clip_id), given({ ratio: a.ratio, box: a.box }))) as { frames: number; lost: number };
-      const note = r.lost > r.frames / 4 ? `The subject was lost on ${r.lost} of ${r.frames} frames, where the framing holds still. Look with preview_frames; if it matters, give box around the subject on the clip's first frame, or split the clip where its shots change and reframe each.` : undefined;
-      return appJson(given({ ...r, note }));
+      if (a.clip_id !== undefined && a.clip_ids !== undefined) throw new Error("give clip_id or clip_ids, not both");
+      if (a.box !== undefined && a.zoom !== undefined) throw new Error("box follows at the size that covers the canvas; zoom is for the subject found without one");
+      return appJson(await h.ai("reframeClip", String(a.clip_id ?? ""), given({ clipIds: a.clip_ids, ratio: a.ratio, zoom: a.zoom, replace: a.replace, box: a.box })));
     },
-  },
-  // ---- music: an original score (lib/music) ----
+  },  // ---- music: an original score (lib/music) ----
   {
     name: "generate_music",
     description: `Compose and render an original, royalty-free score on this computer (no samples, nothing downloaded; about 10-15 s for a minute of music), imported as a WAV and placed on an audio track. The same arguments and seed give the same music. Styles: ${STYLE_IDS.map((id) => `${id} (${STYLES[id].label}: ${STYLES[id].blurb}; ${STYLES[id].bpm} BPM)`).join("; ")}. Give a length, or sections to fit the edit: [{name: "intro", bars: 4}, {name: "build", bars: 4}, {name: "drop", at: 8}, {name: "breakdown", bars: 4}, {name: "drop"}, {name: "outro", end_at: 56}]; names set what plays (intro, verse, build, drop/chorus/climax, breakdown/bridge, outro); times (at, end_at, seconds, length) land on bar lines by nudging the tempo (at most max_nudge), and fit says how close each came. Mastered to loudness (-14 LUFS) with the true peak under -1 dBTP. ending ring lets the final chord ring out over the last section (an outro: the final hit lands on its first beat, the end card's moment); stop ends on a short hit. stems also imports drums, bass, harmony and lead (they add up to the mix); place stems puts those on four grouped tracks instead of the mix. Answers the cue sheet in timeline seconds: bpm, key, chords, the beat and bar lengths with counts of each (detail full lists every bar and beat), the sections, the drops, final_hit, breaths (silences before drops), cut_points (drop, section, phrase, bar), fit, measured loudness and spectrum, the new asset and clip ids. markers adds analyze_music's markers. plan_only answers the same cue sheet without rendering: plan first, then generate with the seed it names. Placing and marking is one undo step (the files stay in the media); it cannot go in batch.`,

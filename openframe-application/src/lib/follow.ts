@@ -109,6 +109,25 @@ export function pointAt(path: Path, t: number): { x: number; y: number } {
   return { x: path.x[lo] + (path.x[hi] - path.x[lo]) * k, y: path.y[lo] + (path.y[hi] - path.y[lo]) * k };
 }
 
+/** A path with the frames the subject was not seen on (`lost`) carried
+ * straight from where it went out of sight to where it was found again,
+ * instead of held and then jumped. Never found again, it stays held. */
+export function bridge(path: Path, lost: boolean[]): Path {
+  const x = [...path.x], y = [...path.y];
+  for (let i = 1; i < lost.length; i++) {
+    if (!lost[i]) continue;
+    const from = i - 1;
+    while (i < lost.length && lost[i]) i++;
+    if (i === lost.length) break;
+    for (let j = from + 1; j < i; j++) {
+      const k = (path.times[j] - path.times[from]) / (path.times[i] - path.times[from]);
+      x[j] = x[from] + (x[i] - x[from]) * k;
+      y[j] = y[from] + (y[i] - y[from]) * k;
+    }
+  }
+  return { times: path.times, x, y };
+}
+
 const tidy = (v: number) => Math.round(v * 1e5) / 1e5 || 0;
 
 /** A binomial (1 4 6 4 1) smoothing that leaves the ends where they are:

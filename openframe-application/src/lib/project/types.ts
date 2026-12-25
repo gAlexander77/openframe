@@ -548,6 +548,10 @@ export interface ChromaKey {
 
 export interface Visual {
   transform: Transform;
+  /** The place and size auto_reframe gave this clip (lib/autoFrame.ts
+   * framingSignature, ADR-164), by which its framing is told from one made
+   * by hand: once they differ, the clip is not reframed unless asked. */
+  framed?: string;
   /** 0..1 */
   opacity: number;
   blend: BlendMode;

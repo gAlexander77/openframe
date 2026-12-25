@@ -2,7 +2,9 @@
 // from frame to frame by normalized cross-correlation of its picture in a
 // window around where it last was, on small gray frames. The template
 // adapts slowly while the match is good, so lighting and slow turns do not
-// lose it, and holds still while the match is poor (the subject is hidden).
+// lose it. While the match is poor (the subject is hidden) the box holds
+// still and the whole frame is searched for it, so one that comes back
+// somewhere else is found again (ADR-164).
 // ponytail: position only; the box keeps its size and angle. A similarity
 // fit (scale and rotation from tracked corners) is the upgrade for subjects
 // that approach the camera or turn.
@@ -24,6 +26,9 @@ export interface Tracked {
 
 /** Below this the match is taken as lost and the box holds still. */
 export const LOST = 0.5;
+/** How well a lost subject must match to be taken as found again: more than
+ * to keep following it, since the whole frame has more to mistake for it. */
+const FOUND = 0.7;
 /** At most this many template pixels a side: a big box is sampled sparser. */
 const SAMPLES = 40;
 
@@ -62,12 +67,13 @@ export class BoxTracker {
     return out;
   }
 
-  /** Correlation of the template with the frame's pixels at (x, y). */
-  private score(gray: Uint8Array, x: number, y: number): number {
+  /** Correlation of the template with the frame's pixels at (x, y), reading
+   * every `skip`th of them. */
+  private score(gray: Uint8Array, x: number, y: number, skip = 1): number {
     const at = y * this.width + x;
-    const n = this.offs.length;
+    const n = Math.ceil(this.offs.length / skip);
     let s = 0, q = 0, c = 0;
-    for (let k = 0; k < n; k++) {
+    for (let k = 0; k < this.offs.length; k += skip) {
       const v = gray[at + this.offs[k]];
       s += v;
       q += v * v;
@@ -84,20 +90,19 @@ export class BoxTracker {
     const x0 = Math.round(this.x), y0 = Math.round(this.y);
     const lx = Math.max(0, x0 - r), hx = Math.min(this.width - this.bw, x0 + r);
     const ly = Math.max(0, y0 - r), hy = Math.min(this.height - this.bh, y0 + r);
-    let best = -2, bx = x0, by = y0;
-    for (let y = ly; y <= hy; y++)
-      for (let x = lx; x <= hx; x++) {
-        const s = this.score(gray, x, y);
-        if (s > best) [best, bx, by] = [s, x, y];
-      }
-    if (best < LOST) return { ...this.center(), score: best };
+    let [best, bx, by] = this.peak(gray, lx, hx, ly, hy);
+    if (best < LOST) {
+      const again = this.find(gray);
+      if (again[0] < FOUND) return { ...this.center(), score: best };
+      [best, bx, by] = again;
+    }
     // A parabola through the peak and its neighbors finds the fraction.
     const frac = (l: number, c: number, h: number) => {
       const d = l - 2 * c + h;
       return d < 0 ? Math.max(-0.5, Math.min(0.5, (l - h) / (2 * d))) : 0;
     };
-    const fx = bx > lx && bx < hx ? frac(this.score(gray, bx - 1, by), best, this.score(gray, bx + 1, by)) : 0;
-    const fy = by > ly && by < hy ? frac(this.score(gray, bx, by - 1), best, this.score(gray, bx, by + 1)) : 0;
+    const fx = bx > 0 && bx < this.width - this.bw ? frac(this.score(gray, bx - 1, by), best, this.score(gray, bx + 1, by)) : 0;
+    const fy = by > 0 && by < this.height - this.bh ? frac(this.score(gray, bx, by - 1), best, this.score(gray, bx, by + 1)) : 0;
     this.x = bx + fx;
     this.y = by + fy;
     // Adapt a little while the match is sure; never toward a poor match.
@@ -109,6 +114,25 @@ export class BoxTracker {
       for (let k = 0; k < now.length; k++) this.tpl[k] /= norm;
     }
     return { ...this.center(), score: best };
+  }
+
+  /** The best match with the box's corner in these bounds: score, x, y. */
+  private peak(gray: Uint8Array, lx: number, hx: number, ly: number, hy: number, skip = 1): [number, number, number] {
+    let best = -2, bx = lx, by = ly;
+    for (let y = ly; y <= hy; y++)
+      for (let x = lx; x <= hx; x++) {
+        const s = this.score(gray, x, y, skip);
+        if (s > best) [best, bx, by] = [s, x, y];
+      }
+    return [best, bx, by];
+  }
+
+  /** The subject anywhere on the frame: every place with a seventh of the
+   * template, then the best one in full. */
+  private find(gray: Uint8Array): [number, number, number] {
+    const mx = this.width - this.bw, my = this.height - this.bh;
+    const [, x, y] = this.peak(gray, 0, mx, 0, my, this.offs.length > 200 ? 7 : 1);
+    return this.peak(gray, Math.max(0, x - 1), Math.min(mx, x + 1), Math.max(0, y - 1), Math.min(my, y + 1));
   }
 
   private center() {

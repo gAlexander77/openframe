@@ -10,7 +10,7 @@ import { formatDuration, framesToSeconds } from "../lib/time";
 import { angleAt, anglesAt, programOf } from "../lib/multicam";
 import { punchInCuts } from "../lib/punchIn";
 import { hasBeats } from "../lib/montage";
-import { aiStore, anglesNow, cutToBeat, hitTheBeats, montageSources, punchIn, punchScope, switchAngle, duckUnderSpeech, markBeats, NEEDS, normalizeLoudness, reduceNoise, reframeClip, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, syncAudio, targetFor, useAi, type AiSettings, type ToolId } from "../state/ai";
+import { aiStore, anglesNow, cutToBeat, hitTheBeats, montageSources, punchIn, punchScope, switchAngle, duckUnderSpeech, markBeats, NEEDS, normalizeLoudness, reduceNoise, reframeClip, reframeScope, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, syncAudio, targetFor, useAi, type AiSettings, type ToolId } from "../state/ai";
 import { LEVELS, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { store, useEditor } from "../state/store";
 import "./ai-tools.css";
@@ -29,7 +29,7 @@ const RUN: Record<ToolId, () => Promise<unknown>> = {
   stabilize: () => stabilizeClip(),
   cutout: () => removeBackground(),
   sync: () => syncAudio(),
-  reframe: () => reframeClip(),
+  reframe: () => reframeClip(undefined, { clipIds: reframeScope().ids, zoom: aiStore.get().settings.reframe.zoom }),
 };
 
 export function AiToolsTab() {
@@ -54,7 +54,7 @@ export function AiToolsTab() {
         <AngleCard />
         <ToolCard tool="cutout" icon={Eraser} title="Remove background" blurb="Keep the person or main subject, drop the background." action="Remove" />
         <LinkCard icon={Captions} title="Auto captions" blurb="Turn speech into captions, on your computer." action="Open Captions" onClick={() => store.set({ leftTab: "captions" })} />
-        <ToolCard tool="reframe" icon={Ratio} title="Auto reframe" blurb="Follow the subject into 9:16, 1:1 or 4:5." action="Reframe" settings={<ReframeSettings />} />
+        <ToolCard tool="reframe" icon={Ratio} title="Auto reframe" blurb="Frame each shot on its subject in 9:16, 1:1 or 4:5, and follow it." action="Reframe" settings={<ReframeSettings />} />
         <HighlightsCard />
       </div>
       <p className="ai-foot">Everything runs on this computer. Nothing is uploaded.</p>
@@ -130,7 +130,9 @@ function ToolCard(props: { tool: ToolId; icon: Icon; title: string; blurb: strin
   const job = useAi((s) => s.jobs[tool]);
   const result = useAi((s) => s.results[tool]);
   const [open, setOpen] = useState(false);
-  const target = targetFor(tool);
+  // Auto reframe takes every clip selected, or the main track; the others one.
+  const scope = tool === "reframe" ? reframeScope() : null;
+  const target = scope?.ids.length ? null : targetFor(tool);
   // With nothing selected the banner already says to select a clip; the
   // card only says what kind.
   const nothing = !store.get().selection.length;
@@ -175,7 +177,7 @@ function ToolCard(props: { tool: ToolId; icon: Icon; title: string; blurb: strin
             {/* A reason why not can be long: two lines, then its tooltip. */}
             <span className={`ai-status${result && !reason ? " done" : ""}`}>
               {!reason && result && <Check size={13} strokeWidth={2.2} />}
-              <span className="ai-status-text" data-cut>{reason ?? (result || "Ready")}</span>
+              <span className="ai-status-text" data-cut>{reason ?? (result || (scope ? `${scope.ids.length} ${scope.selected ? "selected " : ""}${scope.ids.length === 1 ? "clip" : "clips"}${scope.selected ? "" : " on the main track"}` : "Ready"))}</span>
             </span>
             <button className="btn primary ai-run" disabled={!!reason} onClick={() => void RUN[tool]().catch(() => {})}>
               {props.action}
@@ -466,7 +468,8 @@ function ReframeSettings() {
   return (
     <>
       <Segmented label="Shape" value={s.ratio} options={[["9:16", "9:16"], ["1:1", "1:1"], ["4:5", "4:5"], ["keep", "Keep"]]} onChange={(v) => set({ ratio: v })} />
-      <span className="ai-hint">Follows what is at the center of the clip's first frame. To pick the subject yourself, use Animation &gt; Tracking &gt; Keep subject centered.</span>
+      <Segmented label="Zoom" value={s.zoom} options={[[1, "None"], [1.25, "Closer"], [1.5, "Close"]]} onChange={(v) => set({ zoom: v })} />
+      <span className="ai-hint">Reframes the selected clips, or the whole main track when none is selected. To pick the subject yourself, use Animation &gt; Tracking &gt; Keep subject centered.</span>
     </>
   );
 }

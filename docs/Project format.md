@@ -110,6 +110,11 @@ Clip    = video | audio | image | text | color | adjustment | compound   (see ty
             times the scale, about the point (fx, fy) of the frame, and the
             scale it left; kept so a second call takes it back first
             (src/lib/punchIn.ts, ADR-148)
+          video and image clips may carry framed?: string: the place, size and
+            their keys auto_reframe gave the clip, as one string. While they
+            still match, the clip may be reframed; once they differ it was
+            framed by hand and is left alone (src/lib/autoFrame.ts, ADR-164).
+            Safe to drop
           text clips may carry counter?: { from, to, seconds, decimals?,
             format?: number | plain | time, ease? }: every {n} in the text
             reads as a number running from `from` to `to` over `seconds` from

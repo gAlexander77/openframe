@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { centerKeys, inSource, maskRegion, onCanvas, pin, pinKeys, pointAt, smooth, type Path } from "./follow";
+import { bridge, centerKeys, inSource, maskRegion, onCanvas, pin, pinKeys, pointAt, smooth, type Path } from "./follow";
 import { paramAt } from "./keyframes";
 import { newMask } from "./mask";
 import { clipForAsset, createAdjustmentClip, createProject, createTextClip } from "./project/defaults";
@@ -30,6 +30,15 @@ it("maps picture points to the canvas and back through the clip's transform", ()
   expect(back.v).toBeCloseTo(0.8, 6);
   // The picture's center sits at the layer's position.
   expect(onCanvas(p, video, l, 0.5, 0.5)).toMatchObject({ x: 1920 * 0.7, y: 1080 * 0.4 });
+});
+
+it("carries a path across the frames the subject was hidden on", () => {
+  const held: Path = { times: [0, 1, 2, 3, 4, 5], x: [0.1, 0.2, 0.2, 0.2, 0.8, 0.8], y: [0.5, 0.5, 0.5, 0.5, 0.2, 0.2] };
+  const out = bridge(held, [false, false, true, true, false, false]);
+  expect(out.x.map((v) => +v.toFixed(3))).toEqual([0.1, 0.2, 0.4, 0.6, 0.8, 0.8]);
+  expect(out.y[2]).toBeCloseTo(0.4, 6);
+  // Never seen again: held where it was last.
+  expect(bridge(held, [false, false, true, true, true, true]).x).toEqual(held.x);
 });
 
 it("smooths jitter but keeps a steady move and both ends", () => {

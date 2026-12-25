@@ -42,6 +42,16 @@ it("holds still while the subject is hidden, then picks it up again", () => {
   expect(back.x).toBeCloseTo(65, 0);
 });
 
+it("finds the subject again where it comes back, far from where it went", () => {
+  const t = new BoxTracker(frame(20, 30), W, H, { x: 20, y: 30, w: 20, h: 20 });
+  t.next(new Uint8Array(W * H).fill(40));
+  const back = t.next(frame(121, 53));
+  expect(back.score).toBeGreaterThan(0.9);
+  expect(Math.abs(back.x - 131)).toBeLessThan(0.6);
+  expect(Math.abs(back.y - 63)).toBeLessThan(0.6);
+  expect(Math.abs(t.next(frame(123, 53)).x - 133)).toBeLessThan(0.6);
+});
+
 it("keeps only the turns of a path", () => {
   // A straight run, a corner, another straight run.
   const v = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1];

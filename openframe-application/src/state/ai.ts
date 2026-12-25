@@ -18,7 +18,11 @@ import { replaceClip } from "../lib/project/replace";
 import type { Region } from "../lib/align";
 import { canvasSize } from "../lib/canvas";
 import { withCanvas } from "../lib/versions";
-import { applyTrack, centerRegion, trackPath } from "./tracking";
+import { applyTrack, trackPath } from "./tracking";
+import { lookAtClip } from "./autoFrame";
+import { autoFrame, clipShots, framedByHand, type Framable, type Framed, type ShotFrames, type Sure } from "../lib/autoFrame";
+import { pictureInsideBars } from "../lib/analysis/bars";
+import type { Rect01 } from "../lib/analysis/subject";
 import { adoptAndImport } from "./media";
 import { cutOutImage, makeMatte } from "../engine/cutout";
 import { SFX } from "../lib/sfx";
@@ -28,7 +32,7 @@ import type { StructureHints } from "../lib/analysis/beats";
 import { HIT_KINDS, markMusicClip, MUSIC_MARKERS, type HitKind, type MusicMarkerKind } from "../lib/epic";
 import { beatHits, montage, shotsOf } from "../lib/montage";
 import { anglesAt, showAngle } from "../lib/multicam";
-import { punchInCuts } from "../lib/punchIn";
+import { punchInCuts, underPunch } from "../lib/punchIn";
 import { findLag, MIN_CONFIDENCE, SYNC_RATE } from "../lib/analysis/sync";
 import { syncProblem } from "../lib/project/sync";
 import { normalizationMix } from "../lib/audio";
@@ -113,6 +117,8 @@ export interface StabilizeSettings {
 export interface ReframeSettings {
   /** The canvas shape to reframe into; "keep" reframes in the current one. */
   ratio: "9:16" | "1:1" | "4:5" | "keep";
+  /** Times the size that just covers the canvas: 1 keeps the most of the picture. */
+  zoom: number;
 }
 
 export interface SyncSettings {
@@ -154,7 +160,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   // it is the menu's second item.
   sync: { camera: "keep" },
   // Shorts, Reels and TikTok: the reason most wide footage gets reframed.
-  reframe: { ratio: "9:16" },
+  reframe: { ratio: "9:16", zoom: 1 },
 };
 
 export interface AiJob {
@@ -291,7 +297,7 @@ function windowOf(clip: MediaClip): [number, number] {
 /** Run `work` as `tool`'s job: one at a time per tool, with a progress
  * toast and the card's progress, cancelable, errors shown as toasts. A
  * stage of the work can retitle the toast. */
-async function job<T>(tool: ToolId, clip: MediaClip, label: string, work: (progress: (x: number, label?: string) => void, signal: AbortSignal) => Promise<T>): Promise<T> {
+async function job<T>(tool: ToolId, clip: { id: Id }, label: string, work: (progress: (x: number, label?: string) => void, signal: AbortSignal) => Promise<T>): Promise<T> {
   if (state.jobs[tool]) throw new Error("Already running");
   const abort = new AbortController();
   const signal = AbortSignal.any([abort.signal, projectWork.capture()]);
@@ -1492,39 +1498,168 @@ export async function syncAudio(clipId?: Id, opts: { videoId?: Id; muteCamera?: 
 export interface ReframeEdit {
   width: number;
   height: number;
-  /** Frames followed, and those the subject was lost on (held in place). */
-  frames: number;
-  lost: number;
+  /** Each clip framed: how sure it is of the subject, the frame's center in
+   * the picture (fractions) and the position keys it wrote. */
+  clips: { clip_id: Id; sure: Sure; x: number; y: number; keys: number; why?: string }[];
+  /** The clips to check, at these timeline seconds. */
+  look_at: { clip_id: Id; at: number; why: string }[];
+  /** Clips left as they were. */
+  skipped: { clip_id: Id; why: string }[];
+  /** With a box: frames followed, and those the subject was not seen on. */
+  frames?: number;
+  lost?: number;
 }
 
+export interface ReframeRequest extends Partial<ReframeSettings> {
+  /** Several clips at once; neither these nor a clip is the whole main track. */
+  clipIds?: Id[];
+  /** Follow this rectangle of one clip's picture instead of finding the subject. */
+  box?: Region;
+  /** Also reframe clips framed by hand. */
+  replace?: boolean;
+}
+
+/** What the Auto reframe card works on: the selected videos and pictures,
+ * else those of the whole main track. */
+export function reframeScope(): { ids: Id[]; selected: boolean } {
+  const s = store.get(), all = s.project.tracks.flatMap((t) => t.clips.filter((c) => framable(c) && !c.disabled).map((c) => ({ id: c.id, main: !!t.main })));
+  const picked = all.filter((c) => s.selection.includes(c.id));
+  return { ids: (picked.length ? picked : all.filter((c) => c.main)).map((c) => c.id), selected: !!picked.length };
+}
+const framable = (c: Clip): c is Framable => c.type === "video" || c.type === "image";
+
 /**
- * CapCut's and Premiere's Auto reframe: the canvas takes the new shape
- * (its short side kept), the subject is followed through the whole clip
- * from a box (fractions of the picture; default a square at its center,
- * where a framed subject starts), and the clip fills the canvas with
- * position keyframes that keep the subject centered (state/tracking.ts,
- * ADR-054). One undo step. The inspector's Tracking > Keep subject
- * centered does the same from a box placed on the viewer.
+ * CapCut's and Premiere's Auto reframe: the canvas takes the new shape (its
+ * short side kept) and each clip fills it, placed on its subject and
+ * following it (lib/autoFrame.ts, ADR-164). One undo step. With a box the
+ * tracker follows that rectangle instead (state/tracking.ts, ADR-054), as
+ * the inspector's Tracking > Keep subject centered does from one placed on
+ * the viewer.
  */
-export async function reframeClip(clipId?: Id, opts: Partial<ReframeSettings> & { box?: Region } = {}): Promise<ReframeEdit> {
-  const scope = projectWork.capture();
-  const { clip, asset } = resolve("reframe", clipId);
+export async function reframeClip(clipId?: Id, opts: ReframeRequest = {}): Promise<ReframeEdit> {
   const ratio = opts.ratio ?? state.settings.reframe.ratio;
   const p0 = store.get().project;
-  const video = clip as VideoClip;
   const [rw, rh] = ratio === "keep" ? [p0.width, p0.height] : ratio.split(":").map(Number);
   const [width, height] = ratio === "keep" ? [p0.width, p0.height] : canvasSize(rw, rh, Math.min(p0.width, p0.height));
-  const region = opts.box ?? centerRegion(p0, video);
+  const ids = clipId ? [clipId] : opts.clipIds;
+  if (opts.box) {
+    if (ids?.length !== 1) throw new Error("A box is a rectangle of one clip's picture: give one clip with it");
+    return followBox(ids[0], opts.box, width, height);
+  }
+  const missing = ids?.find((id) => !ops.findClip(p0, id));
+  if (missing) throw new Error(`No clip with id ${missing}`);
+  const scope = p0.tracks.flatMap((t) => t.clips.filter((c) => (ids ? ids.includes(c.id) : t.main && framable(c) && !c.disabled)).map((clip) => ({ clip, locked: t.locked })));
+  if (!scope.length) throw new Error(ids ? "No clips were given to reframe" : "There are no videos or pictures on the main track to reframe");
+  const q0 = withCanvas(p0, width, height);
+  const skipped: ReframeEdit["skipped"] = [];
+  const todo: { clip: Framable; asset: Asset }[] = [];
+  for (const { clip, locked } of scope) {
+    const asset = framable(clip) ? ops.getAsset(p0, clip.assetId) : undefined;
+    const why = !framable(clip) ? "only videos and pictures can be reframed"
+      : locked ? "its track is locked"
+      : !asset?.width || !asset.height ? "its media is missing"
+      : !opts.replace && framedByHand(p0, clip) ? "framed by hand"
+      : null;
+    if (why) skipped.push({ clip_id: clip.id, why });
+    else todo.push({ clip: clip as Framable, asset: asset! });
+  }
+
+  const framed = todo.length ? await job("reframe", todo[0].clip, todo.length > 1 ? `Reframing ${todo.length} clips` : `Reframing ${todo[0].asset.name}`, async (progress, signal) => {
+    const seenOf = new Map<Id, ShotFrames>();
+    const queue = [...todo];
+    // Two at once: a decoder mostly waits, and a third one gained nothing (ADR-164).
+    await Promise.all([0, 1].map(async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        try {
+          seenOf.set(next.clip.id, await lookAtClip(p0, next.clip, next.asset, signal));
+        } catch (e) {
+          signal.throwIfAborted();
+          skipped.push({ clip_id: next.clip.id, why: `its picture could not be read: ${e instanceof Error ? e.message : String(e)}` });
+        }
+        progress((1 - queue.length / todo.length) * 0.8);
+      }
+    }));
+    const looks = todo.flatMap((t) => (seenOf.has(t.clip.id) ? [{ ...t, seen: seenOf.get(t.clip.id)! }] : []));
+    // Bars are the file's: every clip of it helps to see them.
+    const bars = new Map<Id, Rect01 | undefined>();
+    for (const { asset, seen } of looks) {
+      if (bars.has(asset.id)) continue;
+      const all = looks.filter((l) => l.asset.id === asset.id).flatMap((l) => l.seen.frames), step = Math.max(1, Math.floor(all.length / 24));
+      const r = pictureInsideBars(all.filter((_, i) => i % step === 0), seen.w, seen.h);
+      bars.set(asset.id, r ? { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h } : undefined);
+    }
+    const out: { was: Framable; clip: Framable; found: Framed }[] = [];
+    let drew = performance.now();
+    const pause = async () => {
+      if (performance.now() - drew < 40) return;
+      await new Promise((r) => setTimeout(r, 0)); // let the app draw
+      signal.throwIfAborted();
+      drew = performance.now();
+    };
+    for (const { clip, asset, seen } of looks) {
+      const shots = await clipShots(clip.duration, seen, pause);
+      let found: Framed | undefined;
+      const next = underPunch(clip, (base) => (found = autoFrame(q0, base, shots, { zoom: opts.zoom, inside: bars.get(asset.id) })).clip);
+      out.push({ was: clip, clip: next, found: found! });
+      progress(0.8 + (0.2 * out.length) / looks.length);
+    }
+    return out;
+  }) : [];
+
+  // One edited while it was being looked at keeps what it has now.
+  const now = store.get().project;
+  const kept = framed.filter(({ was }) => ops.findClip(now, was.id)?.clip === was);
+  for (const { was } of framed) if (!kept.some((k) => k.was === was)) skipped.push({ clip_id: was.id, why: "it was changed while it was being looked at" });
+  if (kept.length)
+    store.edit("Auto reframe", (p) => {
+      const by = new Map(kept.map((k) => [k.was.id, k.clip as Clip]));
+      const q = withCanvas(p, width, height);
+      return { ...q, tracks: q.tracks.map((t) => (t.clips.some((c) => by.has(c.id)) ? { ...t, clips: t.clips.map((c) => by.get(c.id) ?? c) } : t)) };
+    });
+
+  const seconds = (f: number) => +framesToSeconds(f, p0.fps).toFixed(2);
+  const answer: ReframeEdit = {
+    width: kept.length ? width : p0.width,
+    height: kept.length ? height : p0.height,
+    clips: kept.map(({ clip, found }) => ({ clip_id: clip.id, sure: found.sure, x: +found.x.toFixed(2), y: +found.y.toFixed(2), keys: Math.max(clip.keyframes?.["transform.x"]?.length ?? 0, clip.keyframes?.["transform.y"]?.length ?? 0), ...(found.why ? { why: found.why } : {}) })),
+    look_at: kept.filter((k) => k.found.why).map(({ clip, found }) => ({ clip_id: clip.id, at: seconds(clip.start + found.at), why: found.why! })),
+    skipped,
+  };
+  const hand = skipped.filter((s) => s.why === "framed by hand").map((s) => s.clip_id);
+  const again = hand.length ? { label: "Reframe those too", run: () => void reframeClip(undefined, { ...opts, ratio, clipIds: hand, replace: true }).catch(() => {}) } : undefined;
+  if (!kept.length) {
+    finish("reframe", `Nothing was reframed: ${hand.length ? `${plural(hand.length, "clip")} framed by hand` : skipped[0].why}`, again);
+    return answer;
+  }
+  const doubtful = answer.look_at;
+  finish("reframe", [
+    `Reframed ${plural(kept.length, "clip")} to ${width}×${height}`,
+    ...(doubtful.length ? [`${plural(doubtful.length, "clip")} to check`] : []),
+    ...(hand.length ? [`${hand.length} framed by hand left alone`] : []),
+  ].join(", "), again ?? (doubtful.length ? { label: "Show what to check", run: () => store.set({ selection: doubtful.map((d) => d.clip_id), playhead: secondsToFrames(doubtful[0].at, p0.fps) }) } : undefined));
+  return answer;
+}
+
+/** Reframe one clip on a box the caller placed. */
+async function followBox(clipId: Id, box: Region, width: number, height: number): Promise<ReframeEdit> {
+  const scope = projectWork.capture();
+  const { clip, asset } = resolve("reframe", clipId);
+  const video = clip as VideoClip, p0 = store.get().project;
   const { path, lost } = await job("reframe", clip, `Reframing ${asset.name}`, (progress, signal) =>
-    trackPath(p0, video, asset, region, video.start, video.start + video.duration, progress, signal),
+    trackPath(p0, video, asset, box, video.start, video.start + video.duration, progress, signal),
   );
   scope.throwIfAborted();
   const c = stillThere(clip.id);
   store.edit("Auto reframe", (p) => applyTrack(withCanvas(p, width, height), c.id, c.id, path, c.start, "center"));
-  finish("reframe", lost > path.times.length / 4 ? `Reframed ${asset.name}, but lost the subject on ${plural(lost, "frame")}` : `Reframed ${asset.name} to ${width}×${height}`);
-  return { width, height, frames: path.times.length, lost };
+  const frames = path.times.length, keys = ops.findClip(store.get().project, c.id)?.clip.keyframes?.["transform.x"]?.length ?? 0;
+  const poor = lost > frames / 4;
+  finish("reframe", poor ? `Reframed ${asset.name}, but lost the subject on ${plural(lost, "frame")}` : `Reframed ${asset.name} to ${width}×${height}`);
+  return {
+    width, height, frames, lost, skipped: [],
+    clips: [{ clip_id: c.id, sure: poor ? "low" : "high", x: +path.x[0].toFixed(2), y: +path.y[0].toFixed(2), keys }],
+    look_at: poor ? [{ clip_id: c.id, at: +framesToSeconds(c.start, p0.fps).toFixed(2), why: `the box was not seen on ${lost} of ${frames} frames` }] : [],
+  };
 }
-
 // ---- remove background -----------------------------------------------------------
 
 /** Mattes made this session, so undoing past one and turning Remove

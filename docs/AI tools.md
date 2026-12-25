@@ -340,19 +340,36 @@ the pin: track again.
 ## Auto reframe
 
 The AI tools card (and `auto_reframe`): pick 9:16, 1:1, 4:5 or Keep, then
-Reframe. The canvas takes the shape with its short side kept, the clip is
-scaled to fill it, and the tracker above follows what is at the center
-of the clip's first frame through the whole clip; position keyframes then
-keep that subject centered, clamped at the picture's edges and smoothed
-like a camera pan ([[ADR-054 Tracking writes position keyframes]]). On a
-video clip, Animation > Tracking > Keep subject centered does the same
-from a box placed on the viewer, from the playhead. Measured by the drive
+Reframe. The canvas takes the shape with its short side kept, and every
+selected clip, or every one on the main track, fills it on its subject
+([[ADR-164 Auto reframe finds the subject by itself]]). Four small frames a
+second are looked at (two past 12 s). `src/lib/analysis/subject.ts` scores
+what stands out in each: color walled off from the border, the unusual
+detail, skin's hue, and what moves apart from the camera. The path through
+the shot pays for every pan, so a still subject gets a still frame;
+`src/lib/autoFrame.ts` thins the path to a few keys on a smooth curve. Hard
+cuts inside a clip are found to the frame, and burned-in bars are left out.
+
+With a box, the tracker above follows what is in it instead: Animation >
+Tracking > Keep subject centered, or `box`
+([[ADR-054 Tracking writes position keyframes]]). When its match is lost it
+now searches the whole picture for the subject, and the frames between are
+bridged. Measured by the drive
 on `person-pan.mp4` reframed from 16:9 to 9:16: the picture slid 0.1961
 of the canvas in 60 frames for the true 0.1975, with two keys.
 
-**Gaps.** No subject detector (a face or saliency model is the upgrade):
-the default box assumes the subject starts centered. One subject per
-clip; cuts inside the clip are not seen, so split scenes first.
+Where much of the picture stands out, the frame is pulled to the center, and
+stays there when no window holds half of it: the busier the picture, the more
+it takes to leave the middle. "high" means a person or something that moves is
+in the frame with four fifths of all that stands out.
+
+**Gaps.** It finds what stands out, not who matters: scenery, crowds, a
+small figure in the dark and sand (which has skin's hue) can fool it. On busy
+pictures it is no better than a center crop. It says "low" or "medium" on
+most of those ([[Finding the subject 2026-12-24]] has the
+numbers). One subject at a time: of two that do not fit, it keeps the
+stronger and says where the other is. The box tracker still does not see
+cuts, so split scenes before using a box.
 
 ## Sync audio
 
