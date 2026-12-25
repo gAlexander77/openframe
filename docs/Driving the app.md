@@ -57,6 +57,17 @@ serves both ([[ADR-081 The app and the website each have a folder, the docs stay
   paths, and by its path the same MP3 is exact. An export with no save dialog
   goes to the user's `Videos\OpenFrame`, whatever folders the app was given:
   delete what a run leaves there, and nothing else.
+  **A freeze is not always the app's.** On the laptop used here a blank page
+  stops for up to 460 ms now and then, mostly when it starts moving after a
+  rest, on either graphics chip. Count frames over several plays and take the
+  best, as `speed` does: what is really too slow is slow every time. A trace
+  (`browser.startTracing`, categories `gpu,viz,toplevel`) names the cause: here
+  `DXGISwapChainImageBacking::Present`, Windows holding a finished picture for
+  0.3 to 0.5 s as a play begins, in half the runs of headless Edge on the fast
+  chip, and in none of ten starts of the desktop app on it.
+  **A long ProRes or DNxHR export drops Playwright's connection**: the debug port
+  mirrors every frame sent to FFmpeg until the browser cuts it off. The export
+  goes on and the file is right; start it, let go, and connect again.
 - **This page**: the desktop app over WebView2's debug port. Anything that
   crosses IPC: the `media:` protocol, projects, exports, FFmpeg proxies,
   OS drops.

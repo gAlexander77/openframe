@@ -1,5 +1,5 @@
 import { ByteLru, oneIn } from "../lib/memory";
-import { memoryOwners, MiB, trackCache } from "./memory";
+import { memoryOwners, MiB, onGpuLost, trackCache } from "./memory";
 import { sourceForPurpose } from "./playbackProxies";
 // Thumbnails and waveforms, generated in the background after import, held
 // for the session and kept on this computer for the next one. At most two
@@ -43,9 +43,9 @@ const peaks = new ByteLru<string, Peaks>(16 * MiB, (_peaks, src) => { started.de
 const posters = new ByteLru<string, string>(8 * MiB, url => URL.revokeObjectURL(url));
 trackCache("filmstrips", strips); trackCache("waveform_peaks", peaks); trackCache("posters", posters);
 let session = new AbortController();
-memoryOwners.register("thumbnail_jobs", () => ({ bytes: 0, count: active + queue.length }), () => {
-  session.abort(); session = new AbortController(); queue.length = 0; started.clear();
-});
+const stopJobs = () => { session.abort(); session = new AbortController(); queue.length = 0; started.clear(); };
+memoryOwners.register("thumbnail_jobs", () => ({ bytes: 0, count: active + queue.length }), stopJobs);
+onGpuLost(() => { stopJobs(); strips.clear(); bump(); });
 
 let version = 0;
 const listeners = new Set<() => void>();

@@ -127,11 +127,14 @@ export async function importFontSources(files: { name: string; src: string }[]):
 }
 
 /** What a project's text needs on another computer: the imported fonts, as
- * files to go with it, and the names of those only installed here. */
-export async function fontsToTake(p: Project): Promise<{ files: File[]; installed: string[] }> {
+ * files to go with it, and the names of those only installed here, and of
+ * those that are not here either. */
+export async function fontsToTake(p: Project): Promise<{ files: File[]; installed: string[]; missing: string[] }> {
   const used = familiesOf(p), files: File[] = [];
   if (used.some((f) => imported.includes(f))) for await (const file of savedFonts()) if (used.includes(familyOf(file.name))) files.push(file);
-  return { files, installed: used.filter((f) => !imported.includes(f) && !BUNDLED_FONTS.includes(f) && !SYSTEM_FONTS.includes(f)) };
+  const installed: string[] = [], missing: string[] = [];
+  for (const f of used) if (!imported.includes(f) && !BUNDLED_FONTS.includes(f) && !SYSTEM_FONTS.includes(f)) ((await fontDraws(f)) ? installed : missing).push(f);
+  return { files, installed, missing };
 }
 
 /** Import the fonts a collected project file came with (its `fonts`), those

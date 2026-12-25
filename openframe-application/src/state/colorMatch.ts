@@ -1,6 +1,7 @@
 import { sampleColorFrames } from "./autoColor";
 import { colorMatch, matchFrames } from "../lib/colorMatch";
 import { commandLabel } from "../lib/commandLabels";
+import { LockedTrackError } from "../lib/commands";
 import { createTrack, DEFAULT_ADJUST } from "../lib/project/defaults";
 import { findClip, updateClip } from "../lib/project/ops";
 import type { Clip, ImageClip, Project, VideoClip } from "../lib/project/types";
@@ -23,6 +24,8 @@ export async function matchColor(ids: string | string[], options: { referenceCli
   const reference = picture(options.referenceClipId);
   const targets = [...new Set(typeof ids === "string" ? [ids] : ids)].map(picture);
   if (!targets.length) throw new Error("Choose at least one target clip");
+  const locked = targets.map((c) => findClip(p, c.id)!.track).find((t) => t.locked);
+  if (locked) throw new LockedTrackError(locked, "match_color");
   if (targets.some(c => c.id === reference.id)) throw new Error("The reference cannot also be a target");
   const strength = options.strength ?? 1;
   if (!Number.isFinite(strength) || strength < 0 || strength > 1) throw new Error("Strength must be between 0 and 1");

@@ -1,6 +1,6 @@
 import { fadeGain } from "../lib/audio";
 import type { Sound } from "../lib/project/types";
-import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useMemo, useState, useSyncExternalStore } from "react";
 import { fromDb, toDb } from "../lib/audio";
 import { gridTicks } from "../lib/beatGrid";
 import { isTimed, setParam, sourceOffset } from "../lib/project/ops";
@@ -18,6 +18,7 @@ import { PRESETS } from "../lib/speed";
 import { formatDuration, framesToSeconds } from "../lib/time";
 import { ClipKeys } from "./ClipKeys";
 import { RenameField } from "./RenameField";
+import { useCanvas } from "./useCanvas";
 
 export type ClipZone = "body" | "start" | "end";
 
@@ -116,15 +117,6 @@ function paintWave(cv: HTMLCanvasElement, p: Props, h: number, x0: number, w: nu
     const amp = Math.min(1, Math.sqrt(m) * gain) * mid * 0.95;
     if (amp > 0.3) ctx.fillRect(px, mid - amp, 1, amp * 2);
   }
-}
-
-function useCanvas(paint: (cv: HTMLCanvasElement) => void, deps: unknown[]) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    if (ref.current) paint(ref.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return ref;
 }
 
 function describe(c: Clip): string {

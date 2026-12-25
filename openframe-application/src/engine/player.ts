@@ -427,7 +427,7 @@ export class Player {
    * first); with `maxWidth`, scaled down on the GPU first (scopes). */
   pixels(maxWidth?: number) {
     const c = this.compositor;
-    if (!c) return null;
+    if (!c || c.lost) return null;
     const px = maxWidth ? c.readPixelsScaled(maxWidth) : { width: c.canvas.width, height: c.canvas.height, data: c.readPixels() };
     // Nothing drawn since the last project's targets were released.
     return px.data.length ? px : null;
@@ -484,7 +484,8 @@ export class Player {
       while (this.wanted !== null && this.compositor) {
         const f = this.wanted;
         this.wanted = null;
-        await this.renderFrame(f);
+        // One that could not be read does not keep the next from being drawn.
+        await this.renderFrame(f).catch((e) => console.error("render failed", e));
       }
     } finally {
       this.rendering = false;

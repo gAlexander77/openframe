@@ -150,6 +150,7 @@ pub async fn project_collect(
     if !value.is_object() {
         return Err("Project must be an object".into());
     }
+    let _fonts = FontCopies::of(&value);
     let parent = match folder {
         Some(f) => {
             let dir = crate::export::agent_folder(&f)?;
@@ -177,8 +178,34 @@ pub async fn project_collect(
     .await
     .map_err(|e| e.to_string())?
 }
+fn font_dir() -> PathBuf {
+    std::env::temp_dir().join("openframe-fonts")
+}
+/// The files `font_file` made for one collect: deleted when it ends, however
+/// it does.
+struct FontCopies(Vec<PathBuf>);
+impl FontCopies {
+    fn of(project: &Value) -> Self {
+        let fonts = project.get("fonts").and_then(Value::as_array);
+        let paths = fonts.into_iter().flatten().filter_map(|f| f.get("src"));
+        Self(
+            paths
+                .filter_map(|src| Some(PathBuf::from(src.as_str()?)))
+                .filter(|path| path.parent() == Some(font_dir().as_path()))
+                .collect(),
+        )
+    }
+}
+impl Drop for FontCopies {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
 /// An imported font as a file `collect` can copy: the webview keeps them in
-/// storage of its own. Body = the font; the `x-name` header is a plain name.
+/// storage of its own. Body = the font; the `x-name` header is a plain name,
+/// made one of its own, so two collects at once never share a file.
 #[tauri::command]
 pub async fn font_file(request: tauri::ipc::Request<'_>) -> Result<PathBuf, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -188,10 +215,19 @@ pub async fn font_file(request: tauri::ipc::Request<'_>) -> Result<PathBuf, Stri
         .headers()
         .get("x-name")
         .and_then(|n| n.to_str().ok());
-    let dir = std::env::temp_dir().join(format!("openframe-fonts-{}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(crate::export::safe_name(name.ok_or("missing x-name")?));
-    fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let name = crate::export::safe_name(name.ok_or("missing x-name")?);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    fs::create_dir_all(font_dir()).map_err(|e| e.to_string())?;
+    let path = font_dir().join(format!("{stamp:x}-{}-{name}", std::process::id()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }
 #[tauri::command]
@@ -303,6 +339,19 @@ pub async fn folder_scan(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+    #[test]
+    fn a_collect_deletes_its_font_copies_and_no_other_file() {
+        let name = format!("openframe-test-{}.ttf", std::process::id());
+        let (copy, own) = (font_dir().join(&name), std::env::temp_dir().join(&name));
+        fs::create_dir_all(font_dir()).unwrap();
+        for path in [&copy, &own] {
+            fs::write(path, b"font").unwrap();
+        }
+        let project = serde_json::json!({ "fonts": [{ "src": copy }, { "src": own }] });
+        drop(FontCopies::of(&project));
+        assert!(!copy.exists() && own.exists());
+        fs::remove_file(own).unwrap();
+    }
     #[test]
     fn scans_a_folder_without_following_links() {
         let root = std::env::temp_dir().join(format!("openframe-scan-{}", std::process::id()));

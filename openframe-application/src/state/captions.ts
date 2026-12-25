@@ -86,10 +86,13 @@ function addStyled(p: Project, captions: Caption[], replace: boolean, args: Reco
   return { ...next, tracks: next.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => made.get(c.id) ?? c) })) };
 }
 
+/** Captions that new ones cannot replace: said before the listening, not
+ * after it. */
+const lockedCaptions = (p: Project) => p.tracks.find((t) => t.locked && t.clips.some((c) => c.type === "text" && c.caption));
+
 export async function generateCaptions(opts: { model: string; language: string | null; replace: boolean; oneWord?: boolean; look?: string }) {
   if (running) return;
-  // Said before the listening, not after it.
-  const locked = opts.replace && store.get().project.tracks.find((t) => t.locked && t.clips.some((c) => c.type === "text" && c.caption));
+  const locked = opts.replace && lockedCaptions(store.get().project);
   if (locked) return sayRefused(new LockedTrackError(locked, "add_captions"), "");
   running = new AbortController();
   setCaptionsUi({ busy: { stage: "mixing", progress: 0 } });
@@ -185,6 +188,8 @@ export function styleAllCaptions(style: TextStyle, y: number) {
  * map each piece separately: no caption spans a removed source window. */
 export async function autoCaptions(_target: string, opts: { replace?: boolean; words_per_caption?: number; start?: number; end?: number; style?: Partial<TextStyle>; y?: number; look?: string; model?: string; language?: string; track_ids?: string[]; detail?: string } = {}) {
   const p = store.get().project, signal = projectWork.capture();
+  const locked = opts.replace !== false && lockedCaptions(p);
+  if (locked) throw new LockedTrackError(locked, "auto_captions");
   const perCaption = lookWords(opts.look, opts.words_per_caption);
   const notice = toast("Listening for captions\u2026", "progress");
   try {

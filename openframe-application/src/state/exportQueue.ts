@@ -55,7 +55,8 @@ export async function writeSidecar(target: Pick<ExportTarget, "sidecar">, srt: s
 }
 
 export interface QueuedExport {
-  /** Of one an earlier run left ("stopped"), the key it is kept under. */
+  /** Of one still to be made ("stopped": an earlier run left it, or it
+   * failed), the key it is kept under. */
   jobId: string;
   /** The project's name, then its file's. */
   name: string;
@@ -107,6 +108,8 @@ export function enqueue(name: string, projectId: string, planned: Planned | Erro
   const done = new Promise<Exported>((resolve) => (settle = resolve));
   done.catch(() => undefined); // read by whoever asked, and in the list
   const title = planned instanceof Error ? name : (planned.target.displayName.split(/[\\/]/).pop() ?? name);
+  // Where it is written down. Not at all (a full disk): exported all the same.
+  let kept: Promise<string | void> | undefined;
   const run = async (signal: AbortSignal, progress: (fraction: number, stage?: string) => void): Promise<Exported> => {
     if (planned instanceof Error) throw planned;
     const { project, plan, target, srt } = planned;
@@ -148,10 +151,14 @@ export function enqueue(name: string, projectId: string, planned: Planned | Erro
       // As a tool answers, for job_status.
       return { content: [{ type: "text", text: JSON.stringify({ state: "done", path, ...result, ...(captionsFile ? { captions_file: captionsFile } : {}) }) }] };
     } catch (e) {
-      if (context.signal.aborted) patch(jobId, { state: "canceled", eta: null });
-      else {
+      const key = await kept;
+      if (context.signal.aborted) {
+        patch(jobId, { state: "canceled", eta: null });
+        if (key) await platform.keptExports!.forget(key).catch(() => undefined);
+      } else {
         const message = e instanceof Error ? e.message : String(e);
-        patch(jobId, { state: "failed", eta: null, message });
+        // Media gone, a full disk: it can be exported once that is put right.
+        patch(jobId, { ...(key ? { jobId: key, state: "stopped", fraction: 0 } : { state: "failed" }), eta: null, message });
         toast(`${title} wasn't exported: ${message}`, "error");
       }
       throw e;
@@ -161,8 +168,7 @@ export function enqueue(name: string, projectId: string, planned: Planned | Erro
   publish([...list, { jobId, name: title, detail, state: "waiting", fraction: 0, eta: null }]);
   if (!(planned instanceof Error)) {
     const { project, plan, srt, target } = planned;
-    // Not kept (a full disk, or already made): it is exported all the same.
-    target.keep?.(title, detail, JSON.stringify({ project, plan, srt })).catch(() => undefined);
+    kept = target.keep?.(title, detail, JSON.stringify({ project, plan, srt })).catch(() => undefined);
   }
   return { jobId, done };
 }
@@ -180,17 +186,17 @@ export async function restoreQueue() {
 export async function resumeStopped(key: string) {
   try {
     const { target, job } = await platform.keptExports!.open(key);
-    let planned: Planned | Error;
+    let planned: Planned;
     try {
       const { project, plan, srt } = JSON.parse(job) as Omit<Planned, "target">;
       planned = { project: normalizeProject(project), plan, srt, target };
     } catch (e) {
       await target.writable.abort(e).catch(() => undefined);
-      planned = e instanceof Error ? e : new Error(String(e));
+      throw e;
     }
     const name = list.find((x) => x.jobId === key)?.name ?? target.displayName;
     publish(list.filter((x) => x.jobId !== key));
-    enqueue(name, planned instanceof Error ? "" : planned.project.id, planned);
+    enqueue(name, planned.project.id, planned);
   } catch (e) {
     patch(key, { message: e instanceof Error ? e.message : String(e) });
   }

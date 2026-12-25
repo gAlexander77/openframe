@@ -25,7 +25,10 @@ struct Job {
     dest: PathBuf,
     /// Its entry in the export queue's folder, locked while this job lives.
     kept: Option<(PathBuf, File)>,
+    /// The FFmpeg writing its file (master.rs).
+    encoder: Option<Encoder>,
 }
+pub type Encoder = Arc<Mutex<std::process::Child>>;
 
 /// A queued export on disk (ADR-177), so closing the app loses none: where
 /// it goes, what the list shows of it, and what the page needs to make it.
@@ -33,9 +36,19 @@ struct Job {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Kept {
     dest: PathBuf,
+    /// The file of that name when it was added: the one the person agreed to
+    /// replace.
+    there: Option<Stamp>,
     name: String,
     detail: String,
     job: String,
+}
+
+/// A file's size and time, by which it is known again.
+type Stamp = (u64, SystemTime);
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = path.metadata().ok()?;
+    Some((meta.len(), meta.modified().ok()?))
 }
 
 /// An entry nothing is exporting. Its lock says so: the system lets go of it
@@ -103,6 +116,7 @@ impl Exports {
                 part,
                 dest,
                 kept: None,
+                encoder: None,
             },
         );
         Ok(id)
@@ -119,7 +133,17 @@ impl Exports {
         Ok(jobs.get(&id).ok_or("unknown export")?.part.clone())
     }
 
-    /// Write job `id` down for the next start, until it finishes.
+    /// FFmpeg writes job `id`'s file, and ends with it if it is dropped, even
+    /// when it has stopped listening (a drive that hangs).
+    pub fn encoded_by(&self, id: u32, child: &Encoder) {
+        match self.jobs.lock().unwrap().get_mut(&id) {
+            Some(job) => job.encoder = Some(child.clone()),
+            None => drop(child.lock().unwrap().kill()), // dropped meanwhile
+        }
+    }
+
+    /// Write job `id` down for the next start, until its file is made or it is
+    /// dropped (`forget`). Answers its key.
     fn keep(
         &self,
         dir: &Path,
@@ -127,7 +151,7 @@ impl Exports {
         name: String,
         detail: String,
         job: String,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         let unknown = "unknown export";
         let dest = {
             let jobs = self.jobs.lock().unwrap();
@@ -138,9 +162,11 @@ impl Exports {
             .unwrap_or_default()
             .as_millis();
         // Sorted by name is the order they were added in.
-        let path = dir.join(format!("{at}-{id:06}.json"));
+        let key = format!("{at}-{id:06}");
+        let path = dir.join(format!("{key}.json"));
         let shown = |e: std::io::Error| format!("{}: {e}", path.display());
         let text = serde_json::to_string(&Kept {
+            there: stamp(&dest),
             dest,
             name,
             detail,
@@ -148,18 +174,27 @@ impl Exports {
         })
         .map_err(|e| e.to_string())?;
         std::fs::create_dir_all(dir).map_err(shown)?;
+        // Under its name only once it is whole: half an entry is no export.
+        let part = path.with_extension("part");
         let mut file = File::options()
             .read(true)
             .write(true)
             .create_new(true)
-            .open(&path)
+            .open(&part)
             .map_err(shown)?;
-        file.lock().map_err(shown)?;
-        file.write_all(text.as_bytes()).map_err(shown)?;
-        file.sync_all().map_err(shown)?;
+        let whole = file
+            .lock()
+            .and_then(|()| file.write_all(text.as_bytes()))
+            .and_then(|()| file.sync_all())
+            .and_then(|()| std::fs::rename(&part, &path));
+        if let Err(e) = whole {
+            drop(file);
+            let _ = files::remove(&part);
+            return Err(shown(e));
+        }
         if let Some(j) = self.jobs.lock().unwrap().get_mut(&id) {
             j.kept = Some((path, file));
-            return Ok(());
+            return Ok(key);
         }
         // It finished or was canceled meanwhile.
         drop(file);
@@ -203,14 +238,9 @@ impl Exports {
                 folder.display()
             ));
         }
-        let time = |m: std::io::Result<std::fs::Metadata>| m.and_then(|m| m.modified()).ok();
-        let old = matches!(
-            (time(kept.dest.metadata()), time(file.metadata())),
-            (Some(there), Some(queued)) if there <= queued
-        );
         let part =
             |x: Option<&std::ffi::OsStr>| x.unwrap_or_default().to_string_lossy().into_owned();
-        let dest = if kept.dest.exists() && !old {
+        let dest = if kept.dest.exists() && stamp(&kept.dest) != kept.there {
             let (name, extension) = (part(kept.dest.file_stem()), part(kept.dest.extension()));
             free_name(folder, &name, &extension)
         } else {
@@ -243,6 +273,18 @@ impl Exports {
     }
 }
 
+/// `complete`, and off the queue's folder once the file is made. An export
+/// that failed stays there: it can be made when what stopped it is put right.
+fn finish(mut job: Job, commit: bool) -> Result<PathBuf, String> {
+    let kept = job.kept.take();
+    let dest = complete(job, commit)?;
+    if let Some((path, lock)) = kept.filter(|_| commit) {
+        drop(lock);
+        let _ = files::remove(&path);
+    }
+    Ok(dest)
+}
+
 /// Flush and move into place (`commit`), or delete the partial file. Blocks:
 /// the rename may wait out a virus scanner (`files::replace`).
 fn complete(job: Job, commit: bool) -> Result<PathBuf, String> {
@@ -250,6 +292,9 @@ fn complete(job: Job, commit: bool) -> Result<PathBuf, String> {
     let synced = job.file.sync_all();
     drop(job.file); // close before the rename, or Windows answers os error 32
     if !commit {
+        if let Some(child) = job.encoder {
+            let _ = child.lock().unwrap().kill();
+        }
         files::remove(&job.part).map_err(shown)?;
         return Ok(job.dest);
     }
@@ -287,7 +332,7 @@ pub async fn export_keep(
     detail: String,
     job: String,
     exports: tauri::State<'_, Exports>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     exports.keep(&queue_dir(&app)?, id, name, detail, job)
 }
 
@@ -558,18 +603,10 @@ pub async fn export_finish(
     commit: bool,
     exports: tauri::State<'_, Exports>,
 ) -> Result<(), String> {
-    let mut job = exports.take(id)?;
-    let dest = tauri::async_runtime::spawn_blocking(move || {
-        let kept = job.kept.take();
-        let dest = complete(job, commit)?;
-        if let Some((path, lock)) = kept {
-            drop(lock);
-            let _ = files::remove(&path);
-        }
-        Ok::<_, String>(dest)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let job = exports.take(id)?;
+    let dest = tauri::async_runtime::spawn_blocking(move || finish(job, commit))
+        .await
+        .map_err(|e| e.to_string())??;
     if commit {
         exports.done.lock().unwrap().insert(id, dest);
     }
@@ -752,6 +789,33 @@ mod tests {
     }
 
     #[test]
+    fn dropping_an_export_ends_an_ffmpeg_that_stopped_listening() {
+        let ex = Exports::default();
+        let id = ex.open(temp_dir("hung").join("cut.mov")).unwrap();
+        let hung = || {
+            let (name, args): (_, &[_]) = if cfg!(windows) {
+                ("ping", &["-n", "60", "127.0.0.1"])
+            } else {
+                ("sleep", &["60"])
+            };
+            let mut c = std::process::Command::new(name);
+            let c = c.args(args).stdout(std::process::Stdio::null());
+            Arc::new(Mutex::new(c.spawn().unwrap()))
+        };
+        let ended = |c: &Encoder| !c.lock().unwrap().wait().unwrap().success();
+        let child = hung();
+        ex.encoded_by(id, &child);
+        let started = std::time::Instant::now();
+        complete(ex.take(id).unwrap(), false).unwrap();
+        assert!(ended(&child));
+        // One that starts after its export was dropped.
+        let late = hung();
+        ex.encoded_by(id, &late);
+        assert!(ended(&late));
+        assert!(started.elapsed().as_secs() < 20);
+    }
+
+    #[test]
     fn a_queued_export_outlives_the_app_and_nothing_else_does() {
         let d = temp_dir("queue");
         let (dir, out) = (d.join("export-queue"), d.join("out"));
@@ -798,19 +862,35 @@ mod tests {
         drop(second.take(id).unwrap());
         assert_eq!(names(&second), ["a", "b", "c"]);
 
-        // Someone put a file there since: it is not replaced.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(out.join("a.mp4"), b"newer").unwrap();
-        let (_, dest, _) = second.reopen(&dir, &left[0].key).unwrap();
+        // Someone put a file there since: it is not replaced, not even one
+        // older than the export, copied or moved there.
+        let put = out.join("a.mp4");
+        std::fs::write(&put, b"another").unwrap();
+        let file = File::options().write(true).open(&put).unwrap();
+        file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(9))
+            .unwrap();
+        drop(file);
+        let (id, dest, _) = second.reopen(&dir, &left[0].key).unwrap();
         assert_eq!(dest, out.join("a (2).mp4"));
 
+        // It fails: it is still there to be made. Made, it is gone.
+        finish(second.take(id).unwrap(), false).unwrap();
+        assert_eq!(names(&second), ["a", "b", "c"]);
+        let (id, dest, _) = second.reopen(&dir, &left[1].key).unwrap();
+        assert_eq!(finish(second.take(id).unwrap(), true).unwrap(), dest);
+        assert_eq!(names(&second), ["a", "c"]);
+
         forget(&kept_path(&dir, &left[2].key).unwrap()).unwrap();
-        assert_eq!(names(&second), ["b"]);
-        second.abandon();
+        assert_eq!(names(&second), ["a"]);
         std::fs::remove_dir_all(&out).unwrap();
-        let e = second.reopen(&dir, &left[1].key).unwrap_err();
+        let e = second.reopen(&dir, &left[0].key).unwrap_err();
         assert!(e.contains("is not there"), "{e}");
-        assert_eq!(names(&second), ["a", "b"], "and it is still in the queue");
+        assert_eq!(names(&second), ["a"], "and it is still in the queue");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "nothing half made"
+        );
         for bad in ["", "../x", "a", "1.json"] {
             assert!(kept_path(&dir, bad).is_err(), "{bad}");
         }

@@ -6,6 +6,7 @@ import { projectWork } from "./projectWork";
 
 import { exportStills } from "../engine/export";
 import { autoAdjust, frameStats, type AutoAdjust } from "../lib/autoColor";
+import { LockedTrackError } from "../lib/commands";
 import { createTrack, DEFAULT_ADJUST, DEFAULT_TRANSFORM } from "../lib/project/defaults";
 import { findClip, getAsset, updateClip } from "../lib/project/ops";
 import type { Clip, Id, Project } from "../lib/project/types";
@@ -38,6 +39,7 @@ export async function autoAdjustClip(clipId?: Id): Promise<AutoAdjust> {
   const loc = id ? findClip(p, id) : null;
   const c = loc?.clip;
   if (!c || (c.type !== "video" && c.type !== "image")) throw new Error("Select a video or picture to auto adjust");
+  if (loc.track.locked) throw new LockedTrackError(loc.track, "auto_adjust");
   const a = getAsset(p, c.assetId);
   if (!a?.width || !a.height) throw new Error("The clip's media is missing");
   // The picture alone, filling a small canvas of its own shape: letterbox

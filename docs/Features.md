@@ -1674,8 +1674,9 @@ A quiet recording need not leave the music nearly silent.
   person edits, opens another project or waits on Home. The title bar shows
   how far it is; a click lists every export with its progress, Cancel, and
   its error if it failed. Each is of the project as it was when it was added,
-  and one that fails stops none of the others. On the desktop those not made
-  when the app closes are in the list next time, to export or remove
+  and one that fails stops none of the others. On the desktop one that failed
+  can be exported again once the reason is gone, and those not made when the app
+  closes are in the list next time, to export or remove
   ([[ADR-177 Queued exports outlive the app, and wait to be asked]]).
 - **Video-range color in every format**: BT.709 at video levels, and tagged
   so, as other editors deliver

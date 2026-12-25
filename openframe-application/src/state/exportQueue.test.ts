@@ -10,7 +10,7 @@ vi.mock("./toast", () => ({ toast: vi.fn() }));
 vi.mock("../platform", () => ({ platform: { kind: "desktop", keptExports: { list: vi.fn(), open: vi.fn(), forget: vi.fn() } } }));
 
 import { platform } from "../platform";
-import { clearFinished, enqueue, exportQueue, forgetStopped, restoreQueue, resumeStopped } from "./exportQueue";
+import { cancelQueued, clearFinished, enqueue, exportQueue, forgetStopped, restoreQueue, resumeStopped } from "./exportQueue";
 
 const project = createProject({ name: "Cut" });
 const plan = planExport(project, defaultExportSettings(project), { inPoint: null, outPoint: null });
@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 it("writes a queued export down with all it takes to make it again", async () => {
-  const keep = vi.fn(async (_name: string, _detail: string, _job: string) => undefined);
+  const keep = vi.fn(async (_name: string, _detail: string, _job: string) => "9-9");
   await enqueue("Cut", project.id, { project, plan, target: target("Cut.mp4", keep), srt: "1" }).done;
   const [name, , job] = keep.mock.calls[0];
   expect(name).toBe("Cut.mp4");
@@ -78,6 +78,31 @@ it("lets go of the file of one that cannot be read", async () => {
   await restoreQueue();
   kept.open.mockResolvedValue({ target: target("a.mp4"), job: "{" });
   await resumeStopped("1-1");
-  await vi.waitFor(() => expect(exportQueue().at(-1)).toMatchObject({ name: "a.mp4", state: "failed" }));
+  expect(exportQueue()[0]).toMatchObject({ jobId: "1-1", state: "stopped", message: expect.stringContaining("JSON") });
   expect(abort).toHaveBeenCalled();
+});
+
+it("holds on to one that failed, to be made once what stopped it is put right", async () => {
+  made.exportProject.mockRejectedValueOnce(new Error("The media is missing."));
+  await enqueue("Cut", project.id, { project, plan, target: target("Cut.mp4", async () => "9-9") }).done.catch(() => undefined);
+  await vi.waitFor(() => expect(exportQueue()[0]).toMatchObject({ jobId: "9-9", state: "stopped", message: "The media is missing." }));
+  expect(kept.forget).not.toHaveBeenCalled();
+
+  kept.open.mockResolvedValue({ target: target("Cut.mp4", async () => "9-9"), job: JSON.stringify({ project, plan, srt: null }) });
+  await resumeStopped("9-9");
+  await vi.waitFor(() => expect(states()).toEqual([["Cut.mp4", "done"]]));
+
+  // Not written down, there is nothing to make it from again.
+  made.exportProject.mockRejectedValueOnce(new Error("The disk is full."));
+  enqueue("Cut", project.id, { project, plan, target: target("Cut 2.mp4") });
+  await vi.waitFor(() => expect(states().at(-1)).toEqual(["Cut 2.mp4", "failed"]));
+});
+
+it("forgets one a person canceled", async () => {
+  made.exportProject.mockImplementationOnce((_p, _plan, _target, _progress, signal: AbortSignal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  const { jobId } = enqueue("Cut", project.id, { project, plan, target: target("Cut.mp4", async () => "9-9") });
+  await vi.waitFor(() => expect(states()).toEqual([["Cut.mp4", "running"]]));
+  cancelQueued(jobId);
+  await vi.waitFor(() => expect(kept.forget).toHaveBeenCalledWith("9-9"));
+  expect(states()).toEqual([["Cut.mp4", "canceled"]]);
 });

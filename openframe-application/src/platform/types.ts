@@ -58,10 +58,10 @@ export interface ExportTarget {
   sidecar?(extension: string, text: string): Promise<string>;
   /** An agent asked to replace a file of the name, and one was there. */
   replaced?: boolean;
-  /** Desktop: have the queue still hold this export when the app starts
-   * again, until it finishes or is dropped (ADR-177). `job` is all the page
-   * needs to make it. */
-  keep?(name: string, detail: string, job: string): Promise<void>;
+  /** Desktop: write this export down, so the queue still holds it when the
+   * app starts again (ADR-177), until its file is made or keptExports.forget
+   * drops it. `job` is all the page needs to make it. Answers its key. */
+  keep?(name: string, detail: string, job: string): Promise<string>;
 }
 
 /** A queued export the app was closed on. */
@@ -221,7 +221,7 @@ export interface Platform {
   /** Desktop: queued exports an earlier run left (ExportTarget.keep). */
   keptExports?: {
     list(): Promise<KeptExport[]>;
-    /** Its file, open again, and its `job`. It stays kept until it finishes. */
+    /** Its file, open again, and its `job`. It stays kept until its file is made. */
     open(key: string): Promise<{ target: ExportTarget; job: string }>;
     forget(key: string): Promise<void>;
   };

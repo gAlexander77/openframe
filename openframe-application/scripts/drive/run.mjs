@@ -45,11 +45,12 @@ const drive = (0, eval)(readFileSync(file, "utf8").replaceAll("http://localhost:
 // The high-performance GPU on laptops with two: headless Edge otherwise
 // takes the integrated one, and the real-time playback checks (speed,
 // frame-blend, bg-removal) drop frames there that the app does not drop
-// on the discrete GPU.
+// on the discrete GPU. And a page may lose the GPU twice in two minutes, as
+// in the app (gpu-lost.js).
 const browser = cdp ? await engines.chromium.connectOverCDP(cdp) : other ? await engines[other].launch() : await engines.chromium.launch({
   channel: "msedge",
   headless: true,
-  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--force_high_performance_gpu"],
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--force_high_performance_gpu", "--disable-domain-blocking-for-3d-apis"],
 });
 let result, page, settings;
 try {

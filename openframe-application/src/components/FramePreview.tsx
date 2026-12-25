@@ -2,7 +2,7 @@ import { usePrefs } from "../state/prefs";
 import { proxyHealth } from "../engine/playbackProxies";
 import { prefsStore } from "../state/prefs";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Compositor } from "../engine/compositor";
+import { Compositor, onContextBack } from "../engine/compositor";
 import { CursorPool, resolveSources, sourceImages } from "../engine/player";
 import type { Project } from "../lib/project/types";
 import { planFrame } from "../lib/render/plan";
@@ -17,7 +17,7 @@ export function FramePreview({ project, frame, label }: { project: Project; fram
   const [error, setError] = useState("");
   useEffect(() => {
     const el = canvas.current!;
-    const comp = new Compositor(el);
+    let comp = new Compositor(el);
     const pool = new CursorPool({ maxSide: 640 }, "preview", () => prefsStore.get().proxyPlayback);
     // A page gets about 16 WebGL contexts and one per trim pane adds up; a
     // real unmount (the canvas left the page, unlike StrictMode's rehearsal)
@@ -27,13 +27,14 @@ export function FramePreview({ project, frame, label }: { project: Project; fram
       comp.dispose();
       if (!el.isConnected) el.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
     };
-    let pending: { p: Project; f: number } | null = null, running = false, disposed = false;
+    type Picture = { p: Project; f: number };
+    let pending: Picture | null = null, shown: Picture | null = null, running = false, disposed = false;
     const pump = async () => {
       if (running) return;
       running = true;
       try {
         while (pending && !disposed) {
-          const { p, f } = pending; pending = null;
+          const { p, f } = shown = pending; pending = null;
           const plan = planFrame(p, f);
           const sources = await resolveSources(p, plan, pool);
           if (disposed) break;
@@ -54,7 +55,14 @@ export function FramePreview({ project, frame, label }: { project: Project; fram
       }
     };
     request.current = (p, f) => { pending = { p, f }; void pump(); };
-    return () => { disposed = true; pending = null; request.current = () => {}; if (!running) release(); };
+    const stop = onContextBack(el, () => {
+      comp.dispose();
+      comp = new Compositor(el);
+      pool.clear();
+      pending ??= shown;
+      void pump();
+    });
+    return () => { stop(); disposed = true; pending = null; request.current = () => {}; if (!running) release(); };
   }, []);
   useEffect(() => { request.current(project, frame); }, [project, frame, proxyPlayback, proxyRevision]);
   return <div className="frame-preview"><canvas ref={canvas} aria-label={label} />{error && <span className="frame-preview-error" role="status">{error}</span>}</div>;

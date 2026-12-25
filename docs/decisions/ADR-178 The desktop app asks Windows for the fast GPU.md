@@ -33,10 +33,27 @@ borrow; four 4K layers with a blur each fit in 4 GB.
 
 **When the GPU goes away.** A driver that resets, or runs out of memory, takes
 everything on the chip with it. The viewer then stayed black until the app was
-started again, whichever chip it was on. It keeps its canvas now and starts its
-renderer again when the chip is back (`gpu-lost.js`). The library's previews and
-a compound clip's strip get a new renderer the next time they draw, which no
-drive checks. An export still stops, and says why.
+started again, whichever chip it was on. Now:
+
+- The viewer and the source monitor keep their canvas and start their renderer
+  again when the chip is back. The still a frame is compared with is gone, so
+  that comparison ends.
+- What was drawn here and not decoded from a file is empty afterwards: titles,
+  timeline pictures, a compound clip's strip. One signal (`onGpuLost`) has each
+  cache forget them, and 2D canvases (the ruler, the meter, curves) are painted
+  again when the browser says they were emptied.
+- Drawing on a lost chip is an error, so an export, a GIF or a still stops and
+  says why. The browser draws nothing and reports nothing, and a GIF was
+  finished with empty frames and called done.
+- Browsers refuse WebGL to a page that lost the GPU twice in two minutes, until
+  it is loaded again. That guards against hostile pages, and this window only
+  ever shows the app, so it passes `--disable-domain-blocking-for-3d-apis` too.
+  In a browser, a viewer that is still empty after ten seconds says so and
+  offers to reload.
+
+`gpu-lost.js` ends the browser's GPU process twice and compares the viewer, the
+ruler, both kinds of strip, the meter, a scope and the source monitor with what
+they showed before.
 
 **Limits.** Microsoft does not promise that WebView2 will keep a Chromium switch:
 if it goes, the app is as fast as before and nothing breaks. Two builds of the

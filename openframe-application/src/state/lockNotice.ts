@@ -4,6 +4,7 @@
 
 import { LockedTrackError } from "../lib/commands";
 import { lockedWords } from "../lib/project/ops";
+import type { Track } from "../lib/project/types";
 import { toast } from "./toast";
 
 /** Say why an edit a button made was refused: the lock when that is the
@@ -12,14 +13,19 @@ export function sayRefused(e: unknown, sorry: string) {
   toast(e instanceof LockedTrackError ? lockedWords(e.track) : sorry, "error");
 }
 
-let last = 0;
+let last = -Infinity;
+/** Say that a track is locked, once for a slider's drag or a color picker's,
+ * which ask again at every step. */
+export function sayLocked(track: Track) {
+  const now = performance.now();
+  if (now - last > 3000) toast(lockedWords(track), "error");
+  last = now;
+}
 
 export function installLockNotice() {
   addEventListener("error", (e) => {
     if (!(e.error instanceof LockedTrackError)) return;
     e.preventDefault();
-    // A slider's drag asks again at every step.
-    if (e.timeStamp - last > 3000) toast(lockedWords(e.error.track), "error");
-    last = e.timeStamp;
+    sayLocked(e.error.track);
   });
 }

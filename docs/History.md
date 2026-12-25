@@ -2687,8 +2687,28 @@ no end, so the round took the limits the last one had written down and set a
 finish line: six points, each done and measured, or not done.
 
 **The export queue outlives the app, and a render can be transparent**
-([[ADR-168 Masters are encoded by FFmpeg, and exports wait in one queue]]). Closing
-the window lost every waiting export.
+([[ADR-177 Queued exports outlive the app, and wait to be asked]]). Closing the
+window lost every waiting export.
+
+**A tracked mask grows and turns with its subject**
+([[ADR-174 A tracked mask grows and turns with its subject]]). It only moved, so
+a subject that came closer outgrew it. On a clip that moves, doubles in size and
+turns, the mask's edge was up to 215 px off and is 2.7 now.
+
+- **A quarter of a frame shows.** The render plan looks frames up a little late,
+  so as to land inside them, and every tracked path ran that far ahead: 2 px at
+  7.5 px a frame.
+- **Check the ruler too.** An exported mask looked 1% too small until the test
+  picture itself was measured: it was the picture that did not follow its
+  formula.
+
+**ProRes and DNxHR export in about two thirds of the time**
+([[ADR-175 The GPU packs a master's frames as FFmpeg encodes them]]). FFmpeg was
+never the limit: moving the frames to it was. The GPU now lays them out as
+FFmpeg encodes them.
+
+- **A socket closed on unread data loses its last words.** Every failed export
+  said "FFmpeg stopped", never why. It says a full disk is full now.
 
 **Optical flow stops tearing fast things**
 ([[ADR-176 Optical flow knows what passes in front, and blends whole regions it cannot follow]]).
@@ -2730,7 +2750,7 @@ Two drives that missed real time there and never in the browser led to the find
 of the round.
 
 **The desktop app ran on the slow graphics chip**
-([[ADR-177 The desktop app asks Windows for the fast GPU]]). Exports are 1.5 times
+([[ADR-178 The desktop app asks Windows for the fast GPU]]). Exports are 1.5 times
 as fast on the other, and a background is removed 1.8 times as fast. A driver
 that stopped left the viewer black until a restart; it comes back by itself now.
 
@@ -2756,3 +2776,16 @@ times and never followed. Five of its steps failed as written.
 **A locked track holds against every control**
 ([[ADR-152 One check guards locked tracks, and set_param writes only what
 reopens]]), and a compound clip takes a clip and its matte together or neither.
+
+**What three reviews found before any of this went out.** A queued export that
+failed was deleted from the disk with the project it held. Tracking a mask over
+one clip deleted its keys over the next. An FFmpeg stuck on a drive that hangs
+held every later export. Tools that measure for a while and then edit said they
+were done when a lock had refused the edit.
+
+- **Break the real thing.** The drive for a lost GPU used the browser's own
+  extension for it, passed, and showed one canvas. Ending the GPU process showed
+  no titles, no ruler, no timeline pictures and a black source monitor, and that
+  a second loss within two minutes is never given back.
+- **A tool that edits last must say what became of the edit.** A refusal that
+  only the screen shows is a success to whoever called.

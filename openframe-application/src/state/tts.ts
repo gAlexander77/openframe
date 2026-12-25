@@ -10,9 +10,9 @@ import { useSyncExternalStore } from "react";
 import { voiceSpeedReport } from "../lib/voiceSpeed";
 import { speak, type Quality } from "../engine/tts";
 import { dips, speechActivity } from "../lib/analysis/speech";
-import { runCommand } from "../lib/commands";
+import { LockedTrackError, runCommand } from "../lib/commands";
 import { createTrack } from "../lib/project/defaults";
-import { addTrack, findClip } from "../lib/project/ops";
+import { addTrack, findClip, lockedChange } from "../lib/project/ops";
 import type { Asset, Id, Project, SpeechInfo, TextStyle } from "../lib/project/types";
 import { framesToSeconds, secondsToFrames } from "../lib/time";
 import { checkVoice, DEFAULT_VOICE, speechFileName, speechText } from "../lib/tts";
@@ -469,6 +469,7 @@ export async function retakeVoiceover(clipId: Id, o: RetakeOptions = {}) {
   const doc = store.document();
   const loc = findClip(doc, clipId);
   if (!loc || loc.clip.type !== "audio") throw new Error(`No voice line ${clipId}: describe_project lists the Voiceover track's clips`);
+  if (loc.track.locked) throw new LockedTrackError(loc.track, "retake_voiceover");
   const was = doc.assets.find((a) => a.id === (loc.clip as { assetId: Id }).assetId)?.speech;
   const text = o.text ?? was?.text;
   if (!text) throw new Error(`${clipId} was not spoken from a script (it was recorded or imported): give text to read in its place`);
@@ -505,6 +506,9 @@ export async function retakeVoiceover(clipId: Id, o: RetakeOptions = {}) {
     store.editDocument("Retake voiceover line", (q) => {
       const r = retakeLine(q, { clipId, asset, frames: secondsToFrames(take.seconds, q.fps), caption, ripple: o.ripple, ...(words ? { chunks: words.chunks } : {}) });
       answer = r;
+      // Its captions, or what a ripple moves, may be on a locked track.
+      const locked = lockedChange(q, r.project);
+      if (locked) throw new LockedTrackError(locked, "retake_voiceover");
       const finish = take.info.finish ?? "natural";
       // A new finish brings its clip settings; the line's own stay otherwise.
       return o.finish && o.finish !== was?.finish ? finishClips(r.project, [clipId], finish, undefined) : r.project;

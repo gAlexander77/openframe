@@ -20,7 +20,6 @@ export function Meter() {
     const h = cv.clientHeight;
     cv.width = w * dpr;
     cv.height = h * dpr;
-    ctx.scale(dpr, dpr);
     const held = [FLOOR, FLOOR];
     const heldAt = [0, 0];
     const level = [FLOOR, FLOOR];
@@ -29,6 +28,7 @@ export function Meter() {
     const draw = () => {
       const b = playing ? masterBus() : null;
       const now = performance.now();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       const bw = (w - 2) / 2;
       [b?.left, b?.right].forEach((a, i) => {
@@ -59,7 +59,11 @@ export function Meter() {
       if (playing || level.some((l) => l > FLOOR)) raf = requestAnimationFrame(draw);
     };
     draw();
-    return () => cancelAnimationFrame(raf);
+    cv.addEventListener("contextrestored", draw);
+    return () => {
+      cancelAnimationFrame(raf);
+      cv.removeEventListener("contextrestored", draw);
+    };
   }, [playing, muted]);
   return (
     <>

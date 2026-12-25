@@ -1,5 +1,5 @@
 import { ByteLru } from "../lib/memory";
-import { memoryOwners, MiB, trackCache } from "./memory";
+import { memoryOwners, MiB, onGpuLost, trackCache } from "./memory";
 // Filmstrips and waveforms for compound clips (ADR-037). A strip is the
 // nested timeline itself, rendered by the viewer's plan, sources and
 // compositor on a small offscreen canvas, a frame per step; a waveform is
@@ -27,7 +27,9 @@ const strips = new ByteLru<Compound, Filmstrip>(32 * MiB, strip => strip.frames.
 const peaks = new ByteLru<Compound, { version: number; peaks: Peaks }>(8 * MiB);
 trackCache("compound_filmstrips", strips); trackCache("compound_peaks", peaks);
 let generation = 0;
-memoryOwners.register("compound_jobs", () => ({ bytes: 0, count: queue.length + Number(busy) }), () => { generation++; queue.length = 0; });
+const stopJobs = () => { generation++; queue.length = 0; };
+memoryOwners.register("compound_jobs", () => ({ bytes: 0, count: queue.length + Number(busy) }), stopJobs);
+onGpuLost(() => { stopJobs(); strips.clear(); notifyThumbs(); });
 
 /** The compound's filmstrip, frames arriving as they render. Inner
  * seconds index it, like a file's. */
@@ -68,7 +70,6 @@ async function render(p: Project, k: Compound, strip: Filmstrip, session: number
   const view = compoundView(p, k.id);
   const h = THUMB_H;
   const w = Math.min(512, Math.max(2, Math.round(h * strip.aspect)));
-  if (comp?.lost) { comp.dispose(); comp = null; warm = null; }
   comp ??= new Compositor(new OffscreenCanvas(w, h));
   // Shaders compile off the main thread before the first frame needs them.
   await (warm ??= comp.warm().catch(() => undefined));

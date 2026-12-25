@@ -485,10 +485,11 @@ export async function collectProject(desktopOnly = false, folder?: string) {
   if (desktopOnly && platform.kind !== "desktop") throw new Error(`collect_project${folder !== undefined ? " (and its folder)" : ""} is desktop only: a page cannot write into a folder of your choosing. File > Collect files downloads project JSON on the web; media stays in the browser.`);
   const id = toast("Collecting project files", "progress");
   try {
-    const p = store.document(), { files, installed } = await fontsToTake(p);
+    const p = store.document(), { files, installed, missing } = await fontsToTake(p);
     const result = await platform.collectProject(p, progress => updateToast(id, { progress }), folder, files);
     if (result) toast(result);
     if (result && installed.length) toast(`${installed.join(", ")}: installed on this computer and not copied. Install ${installed.length > 1 ? "them" : "it"} on the other one, or import the font file here first.`);
+    if (result && missing.length) toast(`${missing.join(", ")}: not on this computer, so the text is shown in another font and ${missing.length > 1 ? "they were" : "it was"} not copied. Import the font file and collect again.`, "error");
     return result;
   } finally { dismiss(id); }
 }

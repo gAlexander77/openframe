@@ -12,9 +12,15 @@ the background out, though the dialog and agents could.
 ## Decision
 
 **Each queued export is a file** in the app's local data (`export-queue/`),
-from the moment it is added until it is done, canceled or failed. It holds
-what the page needs to make it: the project as it was, the worked-out plan and
-the captions. Desktop only: a browser cannot open the file it was given again.
+from the moment it is added until its file is made or a person cancels or
+removes it. It holds what the page needs to make it: the project as it was, the
+worked-out plan and the captions. It gets its name only once it is whole.
+Desktop only: a browser cannot open the file it was given again.
+
+**One that fails stays, with the reason**, to be exported again once that is put
+right: a drive plugged in, space made, a file brought back. At first a failure
+ended it, so a night's queue whose media was on a drive nobody had plugged in
+was gone after one press of Export.
 
 **The path stays in Rust** (ADR-012). The page asks for an entry by its key,
 and never sees or sends where it goes.
@@ -30,9 +36,10 @@ starts exporting by itself slows down whoever opened it to edit. Premiere's
 Media Encoder and Resolve wait too.
 
 **It starts over, and replaces only what it was meant to.** The half-made file
-is deleted when the app closes, as before. A file that has come to that name
-since the export was added is not the one the person agreed to replace: the
-export then takes a numbered name.
+is deleted when the app closes, as before. The entry holds the size and the time
+of the file that was there when it was added: any other under that name now,
+newer or older, is not the one the person agreed to replace, and the export takes
+a numbered name.
 
 **`--render` takes `--transparent`**, for ProRes 4444 and WebM; with another
 format it ends with the reason and exit code 1.
@@ -52,8 +59,8 @@ so and stays. The lock, the numbered name and the keys have Rust tests
 - An export started from the dialog and watched there is not in the queue, and
   closing the app ends it for good. The dialog is in the way of nothing else,
   and it asks before closing.
-- One that failed is not kept: it is in the list, with the reason, until the app
-  closes.
+- The reason one failed is in the list until the app closes. After that it is
+  left to export like any other, and trying says it again.
 - An agent's `job_id` does not outlive the app; the export is in the person's
   list.
 - An export of 40 s with one title is a 2 KB file. A long project is as big as

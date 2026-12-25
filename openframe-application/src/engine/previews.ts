@@ -1,5 +1,5 @@
 import { ByteLru } from "../lib/memory";
-import { memoryOwners, MiB, trackCache } from "./memory";
+import { memoryOwners, MiB, onGpuLost, trackCache } from "./memory";
 // Library card previews drawn by the app's own engine (ADR-026): a sample
 // frame — a generated landscape, or the selected clip's own frame — goes
 // through planFrame and an offscreen Compositor with the card's filter,
@@ -109,6 +109,7 @@ memoryOwners.register("preview_jobs", () => ({ bytes: 0, count: pending.size }),
   // The active job owns its context until it returns.
   if (!busy) { comp?.dispose(); comp = null; warming = null; }
 });
+onGpuLost(() => { clipScene = null; clipSceneKey = ""; });
 const closeScene = (scene: Scene) => { if (scene.image instanceof ImageBitmap) scene.image.close(); };
 
 function cached<T extends string | PreviewMotion>(key: string, make: () => Promise<T | null>): Promise<T | null> {

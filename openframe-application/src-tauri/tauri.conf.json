@@ -22,7 +22,7 @@
         "decorations": false,
         "dragDropEnabled": true,
         "backgroundColor": "#141414",
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --force_high_performance_gpu"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --force_high_performance_gpu --disable-domain-blocking-for-3d-apis"
       }
     ],
     "security": {

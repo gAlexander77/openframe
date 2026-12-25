@@ -132,9 +132,12 @@ export function pointAt(path: Path, t: number): { x: number; y: number; scale: n
 
 /** The path's point on the source frame `video` draws as `layer`, or null
  * where it draws none. The plan looks frames up a quarter of one late
- * (render/plan.ts); read there, keys ran that far ahead of the subject. */
+ * (render/plan.ts); read there, keys ran that far ahead of the subject. Slow
+ * motion drawn between two frames is read as far between them. */
 function drawnAt(p: Project, video: VideoClip, path: Path, layer: Layer | null) {
-  return layer?.source.kind === "video" ? pointAt(path, layer.source.time - 0.25 / (getAsset(p, video.assetId)?.fps || 60)) : null;
+  if (layer?.source.kind !== "video") return null;
+  const { time, next } = layer.source;
+  return pointAt(path, time + (next ? (next.time - time) * next.w : 0) - 0.25 / (getAsset(p, video.assetId)?.fps || 60));
 }
 
 /** A path with the frames the subject was not seen on (`lost`) carried
@@ -231,12 +234,13 @@ export function maskKeys(p: Project, video: VideoClip, path: Path, target: Visua
       const q = space.toMask(onCanvas(p, video, l, s.x + (x * src.h) / src.w, s.y + y));
       return { x: q.x * aspect, y: q.y };
     };
-    const o = to(0, 0);
-    return { ...o, arms: [to(c, d), to(-d, c)].map((q) => ({ x: q.x - o.x, y: q.y - o.y })) };
+    const o = to(0, 0), arms = [to(c, d), to(-d, c)].map((q) => ({ x: q.x - o.x, y: q.y - o.y }));
+    const long = arms.reduce((sum, a) => sum + a.x * a.x + a.y * a.y, 0);
+    // A picture scaled to nothing has nothing on it to follow.
+    return long > 0 && long < Infinity ? { ...o, arms, long } : null;
   };
   const ref = at(from);
   if (!ref) return none;
-  const long = ref.arms.reduce((sum, a) => sum + a.x * a.x + a.y * a.y, 0);
   const fs: number[] = [], seen: { x: number; y: number }[] = [], sizes: number[] = [], turns: number[] = [];
   for (let f = from; f < end; f++) {
     const q = at(f);
@@ -250,7 +254,7 @@ export function maskKeys(p: Project, video: VideoClip, path: Path, target: Visua
     const last = turns.at(-1) ?? 0, turn = Math.atan2(im, re) - last;
     fs.push(f - target.start);
     seen.push(q);
-    sizes.push(Math.hypot(re, im) / long);
+    sizes.push(Math.hypot(re, im) / ref.long);
     turns.push(last + turn - 2 * Math.PI * Math.round(turn / (2 * Math.PI)));
   }
   const size = smooth(sizes), turn = smooth(turns), dx = m.x * aspect - ref.x, dy = m.y - ref.y;
@@ -259,7 +263,7 @@ export function maskKeys(p: Project, video: VideoClip, path: Path, target: Visua
   const box = boxOf(m, aspect), edge = 1 / p.height / Math.max(((box.right - box.left) * aspect) / 2, (box.bottom - box.top) / 2);
   const written = (param: "width" | "height" | "rotation", v: number[], start: number, value: (v: number) => number) => {
     const keep = v.some((x) => Math.abs(x - start) > edge) ? thin(v, edge) : [];
-    const stale = target.keyframes?.[`${maskPath(target, nth)}.${param}`]?.some((k) => k.f >= fs[0]);
+    const stale = target.keyframes?.[`${maskPath(target, nth)}.${param}`]?.some((k) => k.f >= fs[0] && k.f <= fs.at(-1)!);
     const keys = keep.map((i) => ({ f: fs[i], v: tidy(value(v[i])) }));
     return keys.length || stale ? { [param]: keys.length ? keys : [{ f: fs[0], v: tidy(value(start)) }] } : {};
   };
@@ -301,14 +305,17 @@ export function centerKeys(p: Project, video: VideoClip, path: Path, from: numbe
 }
 
 /** Write pinned keys on the target (`moved`: its transform, or a mask's
- * path): they replace its keys for the same numbers from their first frame
- * on; earlier ones stay. */
+ * path): they replace its keys for the same numbers over the frames that were
+ * tracked. Those before and after stay: a layer may go on over another clip. */
 export function pin(p: Project, targetId: Id, keys: PinKeys, moved = "transform"): Project {
   if (!keys.x.length) return p;
-  const from = keys.x[0].f;
+  const from = keys.x[0].f, to = keys.x.at(-1)!.f;
   return updateClip(p, targetId, (c) => {
     const k = { ...c.keyframes };
-    for (const [param, own] of Object.entries(keys)) k[`${moved}.${param}`] = [...(k[`${moved}.${param}`] ?? []).filter((x) => x.f < from), ...own];
+    for (const [param, own] of Object.entries(keys)) {
+      const had = k[`${moved}.${param}`] ?? [];
+      k[`${moved}.${param}`] = [...had.filter((x) => x.f < from), ...own, ...had.filter((x) => x.f > to)];
+    }
     return { ...c, keyframes: k } as Clip;
   });
 }

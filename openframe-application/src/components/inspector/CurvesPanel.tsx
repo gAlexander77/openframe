@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCanvas } from "../useCanvas";
 import { CURVE_CHANNELS, curveFn, IDENTITY_CURVE, isIdentityCurve, type CurveChannel, type CurvePoints, type Curves } from "../../lib/curves";
 import type { Clip } from "../../lib/project/types";
 import { store } from "../../state/store";
@@ -44,7 +45,6 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
     graphRef.current = el;
     setGraphEl(el);
   }, []);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<Drag | null>(null);
   const [size, setSize] = useState(0);
   const [drag, setDrag] = useState<{ index: number; removing: boolean } | null>(null);
@@ -65,10 +65,7 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
     return () => ro.disconnect();
   }, [graphEl]);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (canvas && size) drawCurves(canvas, size, curves, channel);
-  }, [size, curves, channel, graphEl]);
+  const canvasRef = useCanvas((canvas) => { if (size) drawCurves(canvas, size, curves, channel); }, [size, curves, channel, graphEl]);
 
   if (!("adjust" in clip)) return null;
 

@@ -2,6 +2,9 @@
 
 2026-12-24. Accepted. Amends [[ADR-161 The encoder is given pixels, not a GPU canvas]]
 (color tags) and [[ADR-014 Export is a deterministic frame loop]] (who encodes).
+How frames are laid out and sent has changed since:
+[[ADR-175 The GPU packs a master's frames as FFmpeg encodes them]], which also
+found that the way to FFmpeg was the limit after all.
 
 ## Context
 

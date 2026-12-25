@@ -38,16 +38,17 @@ None.
   grow with edited words, except a comment's and a message's; J and L cut
   sound is not retimed under a speed curve or a reverse.
 - **Left from the 2026-12-24 round**, each with its measure in its ADR:
-  - ProRes and DNxHR export at a quarter of H.264's speed: packing 10-bit
-    pixels on the GPU is the next thing to try; the queue is not kept between
-    runs, and `--render` writes no transparency (ADR-168, ADR-169);
+  - ProRes and DNxHR take up to two and a half times as long as H.264: most of
+    it is moving the frames to FFmpeg, and WebView2's shared buffers are the next
+    thing to try (ADR-175);
   - optical flow blends, so ghosts, what it cannot follow: thin lines that jump,
     and a limb faster than about a tenth of the picture a frame (ADR-176);
   - auto reframe ties with a center crop on fast-cut edits: a face model is the
     next thing to try (ADR-164);
   - bars of a solo drummer, and the downbeat of a sparse intro, are guesses
     until `first_downbeat` says otherwise (ADR-165);
-  - a tracked mask moves but does not grow or turn with its subject (ADR-167);
+  - a tracked mask does not follow a subject seen from another side, or notice a
+    cut; a title pinned to a subject moves but does not grow with it (ADR-174);
   - Stabilize corrects no rolling shutter or lens (ADR-170).
 - **Not yet tried**: anything in Safari (Playwright's WebKit for Windows lacks
   OffscreenCanvas, so it takes a Mac); ProRes, DNxHR and alpha files

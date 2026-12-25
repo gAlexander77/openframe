@@ -1,3 +1,4 @@
+// Desktop only (run.mjs --cdp): it opens files by their path.
 async page => {
   await page.reload(); await page.waitForFunction(() => !!window.videoEditor);
   await page.locator(".create-card").click(); await page.locator(".timeline-panel").waitFor();

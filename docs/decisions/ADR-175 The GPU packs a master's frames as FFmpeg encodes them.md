@@ -130,6 +130,11 @@ file that both builds write now and then.
   of its own for FFmpeg's pipe, frames sent in parts, FFmpeg at a lower
   priority, 12 threads: no gain beyond the noise.
 
+- A new read-back buffer for every frame, oldest or newest first, another usage
+  hint, 15 ms of extra waiting: 5 to 7 ms a 1080p RGBA frame every time, on both
+  GPUs. Chromium warns that a "shadow copy" was discarded whenever a buffer is
+  used again; without the warning it is no faster, and no frame came back wrong.
+
 ## Found on the way
 
 **The reason for a failure was lost.** When FFmpeg stopped, `master.rs` told the
@@ -138,6 +143,18 @@ the connection, and the browser drops what it had not delivered: with a
 stand-in FFmpeg that reports a full disk, 24 of 24 exports said only "FFmpeg
 stopped before the file was finished". What is on its way is now read before
 the socket goes, and 24 of 24 give the reason.
+
+**An FFmpeg that stopped listening held the queue for good.** On a drive that
+hangs it neither writes nor ends, so the socket's goodbye waited behind frames
+nobody took, Cancel did nothing and no later export started. The page now waits
+three seconds, and dropping an export ends its FFmpeg.
+
+**A frame wider or taller than the GPU can draw came out black**, in masters
+only, as nothing else is packed there. Drawing at such a size is refused now,
+with the limit.
+
+**An FFmpeg older than 5.1 was offered masters it cannot make**: it has the
+encoders, and not every option. The dialog now has it make one frame of each.
 
 ## Consequences
 

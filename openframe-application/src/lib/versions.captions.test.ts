@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { runCommand } from "./commands";
 import { createProject } from "./project/defaults";
-import { findClip } from "./project/ops";
+import { findClip, lockedChange } from "./project/ops";
 import { minTextSize } from "./brandKit";
 import { captionMax } from "./captionLooks";
 import type { Project, TextClip, VisualClip } from "./project/types";
@@ -214,6 +214,9 @@ describe("the open project's canvas at another shape (withCanvas)", () => {
   it("leaves them, and every other clip, alone when the shape stays", () => {
     const p = runCommand(captioned(1920, 1080), "add_text", { text: "Title", start: 0, duration: 2, y: 0.3 });
     expect(withCanvas(p, 1280, 720)).toEqual({ ...p, width: 1280, height: 720, canvasFixed: true });
+    // A locked track's stay too, or the lock would refuse the new canvas.
+    const locked = { ...p, tracks: p.tracks.map((t) => ({ ...t, locked: true })) };
+    expect(lockedChange(locked, withCanvas(locked, 1080, 1920))).toBeUndefined();
     expect(withCanvas(p, 1080, 1920).tracks.flatMap((t) => t.clips).find((c) => c.type === "text" && !c.caption)).toEqual(p.tracks.flatMap((t) => t.clips).find((c) => c.type === "text" && !c.caption));
   });
 });

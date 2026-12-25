@@ -1421,13 +1421,14 @@ function placeOpenCaption(m: Project, q: Project, c: TextClip, k: number, placed
 /** The open project's canvas at another size (Ratio, the export dialog's
  * preset shape). Clips keep their places, and captions take the new
  * shape's as a version's do: made on 16:9 they sat, at nearly twice their
- * size, under the bottom 35% the apps cover once the canvas was 9:16. */
+ * size, under the bottom 35% the apps cover once the canvas was 9:16. A
+ * locked track's stay as they are, or its lock would refuse the canvas. */
 export function withCanvas(p: Project, width: number, height: number): Project {
   const q: Project = { ...p, width, height, canvasFixed: true };
   const place = height > width && p.width >= p.height ? "tall" : captionPlace({ w: p.width, h: p.height }, { w: width, h: height });
   if (!place) return q;
   const k = place === "open" ? captionScale(p, q) : 1;
-  return { ...q, tracks: q.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.type !== "text" || !c.caption ? c : place === "tall" ? placeCaption(p, q, c) : placeOpenCaption(p, q, c, k, true))) })) };
+  return { ...q, tracks: q.tracks.map((t) => t.locked ? t : ({ ...t, clips: t.clips.map((c) => (c.type !== "text" || !c.caption ? c : place === "tall" ? placeCaption(p, q, c) : placeOpenCaption(p, q, c, k, true))) })) };
 }
 
 /** The master in another shape. Compound timelines first, since a

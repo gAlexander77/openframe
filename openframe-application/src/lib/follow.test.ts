@@ -211,6 +211,36 @@ it("writes only what a shape has, and replaces the keys that were there", () => 
   expect(names(c, path, 30)).toEqual(["width"]);
 });
 
+it("leaves the keys of a layer that goes on over another clip", () => {
+  const { p, video } = setup();
+  video.duration = 60;
+  const c = { ...createAdjustmentClip(0, 120), mask: newMask("circle", 16 / 9), keyframes: { "mask.width": [0, 70, 110].map((f) => ({ f, v: 0.2 + f / 200 })), "mask.x": [{ f: 90, v: 0.4 }] } };
+  const q = { ...p, tracks: [p.tracks[0], { ...p.tracks[1], clips: [c] }] };
+  const k = pin(q, c.id, maskKeys(q, video, path, c, 0, 0), "mask").tracks[1].clips[0].keyframes!;
+  expect(k["mask.width"].map((x) => x.f)).toEqual([0, 70, 110]);
+  expect(k["mask.x"].slice(-2).map((x) => x.f)).toEqual([59, 90]);
+});
+
+it("follows a picture that is scaled to nothing for as long as there is one", () => {
+  const { p, video } = setup();
+  Object.assign(video, { mask: newMask("circle", 1), keyframes: { "transform.scale": [{ f: 0, v: 1 }, { f: 60, v: 0 }] } });
+  const x = maskKeys(p, video, path, video, 0, 0).x;
+  expect(x.at(-1)).toEqual({ f: 59, v: expect.closeTo(0.5 * (59 / 60), 2) });
+  // Nothing is drawn there, on the frame it starts from.
+  const over = { ...createAdjustmentClip(0, 60), mask: newMask("circle", 16 / 9) };
+  video.keyframes = { "transform.scale": [{ f: 0, v: 0 }, { f: 60, v: 1 }] };
+  expect(maskKeys(p, video, path, over, 0, 0)).toEqual({ x: [], y: [] });
+});
+
+it("follows slow motion drawn between two frames as far between them", () => {
+  const { p, video } = setup();
+  Object.assign(video, { speed: 0.25, duration: 120, frameBlend: "blend", mask: newMask("circle", 1) });
+  const x = maskKeys(p, video, path, video, 0, 0).x;
+  // A steady move at a steady speed is two keys, not one on every frame.
+  expect(x.map((k) => k.f)).toEqual([0, 119]);
+  expect(x[1].v).toBeCloseTo((0.25 * 119) / 120, 3);
+});
+
 it("takes the middle of a mask as the subject, in the picture under it", () => {
   const { p, video } = setup();
   const near = (r: object | null, want: Record<string, number>) => expect(r).toEqual(Object.fromEntries(Object.entries(want).map(([k, v]) => [k, expect.closeTo(v, 5)])));

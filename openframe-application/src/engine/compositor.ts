@@ -208,6 +208,30 @@ function hexToRgb(hex: string): [number, number, number] {
 
 const liveCompositors = new Set<Compositor>();
 memoryOwners.register("compositor_textures", () => ({ bytes: [...liveCompositors].reduce((n, c) => n + c.memoryBytes, 0), count: liveCompositors.size, estimated: true, detail: "RGBA targets, source textures, curve/LUT tables; driver overhead excluded" }), () => { for (const compositor of liveCompositors) compositor.releaseProject(); });
+/** Answer the loss of a canvas's context, or the browser never gives it
+ * back, and call `back` once it is there again. A browser gives a page none
+ * after two losses in two minutes, until it is loaded again: `gone` is called
+ * then. Returns the way to stop. */
+export function onContextBack(canvas: HTMLCanvasElement, back: () => void, gone: () => void = () => {}): () => void {
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  const lost = (e: Event) => {
+    e.preventDefault();
+    clearTimeout(wait);
+    wait = setTimeout(gone, 10_000);
+  };
+  const restored = () => {
+    clearTimeout(wait);
+    back();
+  };
+  canvas.addEventListener("webglcontextlost", lost);
+  canvas.addEventListener("webglcontextrestored", restored);
+  return () => {
+    clearTimeout(wait);
+    canvas.removeEventListener("webglcontextlost", lost);
+    canvas.removeEventListener("webglcontextrestored", restored);
+  };
+}
+
 export class Compositor {
   private disposed = false;
   private usedPathMasks = new Set<string>();
@@ -327,6 +351,7 @@ export class Compositor {
   /** Check a started program (blocking until it is done) and cache it. */
   private finishProgram(key: string, { prog, shaders }: { prog: WebGLProgram; shaders: WebGLShader[] }): Program {
     const gl = this.gl;
+    this.throwIfLost();
     for (const sh of shaders) {
       if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(`shader ${key}: ${gl.getShaderInfoLog(sh)}`);
     }
@@ -442,6 +467,9 @@ export class Compositor {
     width = Math.max(2, Math.round(width));
     height = Math.max(2, Math.round(height));
     if (width === this.width && height === this.height) return;
+    // Past it no picture can be made, and black ones came out in their place.
+    const most = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number | null;
+    if (most && Math.max(width, height) > most) throw new Error(`${width}×${height} is more than this computer's graphics can draw (${most} on a side). Try a lower resolution.`);
     this.width = width;
     this.height = height;
     this.canvas.width = width;
@@ -1265,6 +1293,13 @@ export class Compositor {
     this.bindTex(0, accum.tex, u("u_tex"));
     gl.uniform3fv(u("u_background"), hexToRgb(background));
     this.draw();
+    this.throwIfLost();
+  }
+
+  /** A lost context draws nothing and says nothing: the picture before it, or
+   * an empty one, would pass for this frame. */
+  private throwIfLost() {
+    if (this.lost) throw new Error("The graphics driver stopped while drawing a frame");
   }
 
   /** The composite of one whole frame; path masks and motions it did not use are dropped. */
@@ -1282,8 +1317,7 @@ export class Compositor {
    * first, alpha straight. The canvas has no alpha, so this goes past it. */
   renderTransparent(plan: PlanItem[], sources: (l: Layer) => SourceImage | null): Uint8Array {
     const pixels = this.readTarget(this.drawStraight(plan, sources).fb);
-    // A lost context reads as an empty picture, which here looks like a frame.
-    if (this.gl.isContextLost()) throw new Error("The graphics driver stopped while drawing a frame");
+    this.throwIfLost();
     return pixels;
   }
 

@@ -97,10 +97,10 @@ async function masterWriter(id: number, spec: MasterSpec): Promise<MasterWriter>
     over ??= e;
     for (const w of waiting.splice(0)) w.reject(over);
   };
-  let opened!: () => void;
+  let opened!: () => void, close!: () => void;
   const open = new Promise<void>((resolve) => (opened = resolve));
   const closed = new Promise<void>((resolve) => {
-    const close = () => {
+    close = () => {
       end(new Error("FFmpeg stopped before the file was finished"));
       socket.terminate(); // closes a socket the worker failed to
       resolve();
@@ -131,6 +131,9 @@ async function masterWriter(id: number, spec: MasterSpec): Promise<MasterWriter>
     },
     stop: () => {
       tell({ close: true });
+      // Its goodbye waits behind the frames, and FFmpeg may have stopped taking
+      // them (a drive that hangs). Dropping the export ends FFmpeg then.
+      setTimeout(close, 3000);
       return closed;
     },
   };
@@ -144,7 +147,7 @@ const exportTarget = ({ id, displayName, replaced }: { id: number; displayName: 
   displayName,
   reveal: () => invoke<void>("export_reveal", { id }),
   sidecar: (extension, text) => invoke<string>("export_sidecar", { id, extension, text }),
-  keep: (name, detail, job) => invoke<void>("export_keep", { id, name, detail, job }),
+  keep: (name, detail, job) => invoke<string>("export_keep", { id, name, detail, job }),
 });
 
 /** Run a job shotlog_cancel ends, telling `onProgress` how far it is. */
@@ -435,7 +438,7 @@ export const desktop: Platform = {
     list: () => invoke("export_kept"),
     async open(key) {
       const { job, ...begun } = await invoke<{ id: number; displayName: string; job: string }>("export_reopen", { key });
-      return { target: { ...exportTarget(begun), keep: undefined }, job };
+      return { target: { ...exportTarget(begun), keep: async () => key }, job };
     },
     forget: (key) => invoke("export_forget", { key }),
   },

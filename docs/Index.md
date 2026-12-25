@@ -630,5 +630,8 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-171 An audio visualizer is a shape that reads its sound from the project]] - bars, lines, rings and dots that move with the sound.
 - [[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its color]] - backups thinned by age, and the .cube export.
 - [[ADR-173 Nothing in the background competes with playback]] - why the viewer dropped frames after opening a project, and what waits for it now.
+- [[ADR-174 A tracked mask grows and turns with its subject]] - how the size and the angle are read, and when a mask is left as it was.
+- [[ADR-175 The GPU packs a master's frames as FFmpeg encodes them]] - faster ProRes and DNxHR, and what still limits them.
 - [[ADR-176 Optical flow knows what passes in front, and blends whole regions it cannot follow]] - why fast limbs and thin lines tore, and what is drawn where the motion is a guess.
-- [[ADR-177 The desktop app asks Windows for the fast GPU]] - which chip a laptop gives the app, what the fast one is worth, and what happens when it stops.
+- [[ADR-177 Queued exports outlive the app, and wait to be asked]] - what a queued export is on disk, when it goes, and what it may replace.
+- [[ADR-178 The desktop app asks Windows for the fast GPU]] - which chip a laptop gives the app, what the fast one is worth, and what happens when it stops.

@@ -1,5 +1,5 @@
 import { ByteLru } from "../lib/memory";
-import { MiB, trackCache } from "./memory";
+import { MiB, onGpuLost, trackCache } from "./memory";
 import { baselineShifts, lineScale, measureRuns, runBoxes, runSegments } from "../lib/textRuns";
 import { arcOf, bentWidth, breakable, columnForm, columnRuns, graphemes, neighbor, outline } from "../lib/textShape";
 // Text clips rasterized with Canvas2D at render resolution, then drawn by
@@ -61,6 +61,7 @@ export type TextRaster = SourceImage & { layout: TextLayout };
 
 const cache = new ByteLru<string, TextRaster>(32 * MiB);
 trackCache("text_rasters", cache);
+onGpuLost(() => cache.clear());
 
 /** How many times fonts arrived since the start: part of every raster's
  * key, so a title drawn before its font was here is drawn again in it. */

@@ -52,7 +52,8 @@ The same one-minute edit, 3,570 frames, with other work on the machine:
   fewer full-frame passes shorten an export, and the read-back no longer does.
 - Files exported before this are full range. They are correct in players that
   read the tag; export again where one looks too dark.
-- Masters (ADR-168) are read back the same way, as RGBA. They gain little:
+- Masters (ADR-168) were read back the same way, as RGBA, and gained little:
   8 MB a frame cost 29 ms to read and as long to hand to FFmpeg in a timed
-  export. Sending 10-bit 4:2:2 packed on the GPU would be a third less.
+  export. They are packed on the GPU as well since
+  [[ADR-175 The GPU packs a master's frames as FFmpeg encodes them]].
 - GIF export and the removed-background video read RGB as before.

@@ -11,14 +11,21 @@
 //! taken, which is the page's backpressure. A socket that closes before "end"
 //! (a cancel, a reload) ends FFmpeg.
 
-use crate::{export::Exports, ffmpeg, mcp};
+use crate::{
+    export::{Encoder, Exports},
+    ffmpeg, mcp,
+};
 use serde::Deserialize;
 use std::{
     fs::File,
     io::{BufReader, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, Stdio},
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::Manager;
@@ -340,7 +347,7 @@ fn encode(
     ffmpeg: &Path,
     spec: &Spec,
     out: &Path,
-    adopt: &dyn Fn(&Child),
+    adopt: &dyn Fn(&Encoder),
 ) -> Result<(), Stop> {
     let sound = sound_beside(out);
     let done = encode_with(s, ffmpeg, spec, out, &sound, adopt);
@@ -356,7 +363,7 @@ fn encode_with(
     spec: &Spec,
     out: &Path,
     sound: &Path,
-    adopt: &dyn Fn(&Child),
+    adopt: &dyn Fn(&Encoder),
 ) -> Result<(), Stop> {
     let failed = |e: std::io::Error| Stop::Failed(e.to_string());
     // A multiple of the mask's four bytes, so each read starts where it does.
@@ -378,10 +385,11 @@ fn encode_with(
         .stdout(Stdio::null())
         .spawn()
         .map_err(|e| Stop::Failed(ffmpeg::spawn_error(ffmpeg, e)))?;
-    adopt(&child);
-    say(s, "");
     let mut frames = child.stdin.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
+    let child = Arc::new(Mutex::new(child));
+    adopt(&child);
+    say(s, "");
     // Drained on its own thread, or a chatty ffmpeg fills the pipe and stops.
     let errors = std::thread::spawn(move || {
         let mut text = String::new();
@@ -397,9 +405,15 @@ fn encode_with(
     };
     drop(frames); // the end of the picture
     if fed == Err(Stop::Gone) {
-        let _ = child.kill();
+        let _ = child.lock().unwrap().kill();
     }
-    let status = child.wait().map_err(failed)?;
+    // Never held while waiting: the export may be dropped meanwhile.
+    let status = loop {
+        if let Some(status) = child.lock().unwrap().try_wait().map_err(failed)? {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
     let errors = errors.join().unwrap_or_default();
     if fed == Err(Stop::Gone) {
         return fed;
@@ -440,8 +454,11 @@ pub async fn master_begin(
             return;
         };
         drop(listener);
-        let state = app.state::<ffmpeg::Ffmpeg>();
-        match encode(&s, &ffmpeg, &spec, &out, &|c| state.adopt(c)) {
+        let adopt = |c: &Encoder| {
+            app.state::<ffmpeg::Ffmpeg>().adopt(&c.lock().unwrap());
+            app.state::<Exports>().encoded_by(id, c);
+        };
+        match encode(&s, &ffmpeg, &spec, &out, &adopt) {
             Ok(()) => say(
                 &s,
                 &std::fs::metadata(&out).map_or(0, |m| m.len()).to_string(),
@@ -454,22 +471,54 @@ pub async fn master_begin(
     Ok(url)
 }
 
-/// Whether this FFmpeg can make the masters: missing, or built without them,
-/// the export dialog says so instead of offering them.
+/// Whether this FFmpeg can make the masters: missing, too old or built without
+/// them, the export dialog says so instead of offering them.
 #[tauri::command]
 pub async fn master_ready(app: tauri::AppHandle) -> bool {
+    static READY: AtomicBool = AtomicBool::new(false);
+    if READY.load(Ordering::Relaxed) {
+        return true;
+    }
     let ffmpeg = ffmpeg::tool(&app, "ffmpeg");
-    tauri::async_runtime::spawn_blocking(move || {
-        ffmpeg::command(&ffmpeg)
-            .args(["-hide_banner", "-encoders"])
-            .output()
-            .is_ok_and(|o| {
-                let list = String::from_utf8_lossy(&o.stdout).into_owned();
-                ["prores_aw", "dnxhd"].iter().all(|e| list.contains(e))
-            })
+    let ready = tauri::async_runtime::spawn_blocking(move || {
+        [Codec::Prores, Codec::Dnxhr]
+            .iter()
+            .all(|&codec| makes(&ffmpeg, codec).unwrap_or(false))
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(false);
+    READY.store(ready, Ordering::Relaxed);
+    ready
+}
+
+/// One black frame, by the arguments an export has: the list of encoders does
+/// not say whether the rest is understood (`-fps_mode` came with FFmpeg 5.1).
+fn makes(ffmpeg: &Path, codec: Codec) -> std::io::Result<bool> {
+    let spec = Spec {
+        codec,
+        width: 256,
+        height: 128,
+        fps: (30, 1),
+        sound: false,
+        alpha: false,
+    };
+    let name = format!("openframe-master-{}-{codec:?}.mov", std::process::id());
+    let out = std::env::temp_dir().join(name);
+    let mut child = ffmpeg::command(ffmpeg)
+        .args(args(&spec, Path::new(""), &out))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // v210: 128 bytes for each 48 pixels of a row.
+    let fed = child
+        .stdin
+        .take()
+        .expect("piped")
+        .write_all(&vec![0; 256usize.div_ceil(48) * 128 * 128]);
+    let made = child.wait()?.success() && fed.is_ok();
+    let _ = std::fs::remove_file(&out);
+    Ok(made)
 }
 
 #[cfg(test)]
@@ -720,6 +769,17 @@ mod tests {
         assert!(left
             .map(|e| e.file_name().into_string().unwrap())
             .all(|n| !n.ends_with(".sound")));
+    }
+
+    #[test]
+    fn masters_are_offered_by_an_ffmpeg_that_makes_them() {
+        assert!(makes(Path::new("no-such-ffmpeg"), Codec::Prores).is_err());
+        let Some((ffmpeg, _)) = ffmpeg::test_tools() else {
+            return;
+        };
+        for codec in [Codec::Prores, Codec::Dnxhr] {
+            assert!(makes(&ffmpeg, codec).unwrap(), "{codec:?}");
+        }
     }
 
     #[test]

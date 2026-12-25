@@ -1,3 +1,4 @@
+// Desktop only (run.mjs --cdp): it opens files by their path.
 async page => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.reload(); await page.waitForFunction(() => !!window.videoEditor);

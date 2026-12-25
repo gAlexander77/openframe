@@ -51,6 +51,7 @@ import { MenuList, type MenuItem } from "./Menu";
 import { rangeGesture } from "./inspector/controls";
 import { timelineDisplay, useTimelineDisplay } from "../state/timelineDisplay";
 import { Mixer } from "./Mixer";
+import { useCanvas } from "./useCanvas";
 import { TimelineToolbar } from "./TimelineToolbar";
 import "./timeline.css";
 
@@ -1326,9 +1327,7 @@ function TrackHeader({ track, openMenu }: { track: Track; openMenu: OpenMenu }) 
 
 function Ruler({ zoom, left, width, onDown }: { zoom: number; left: number; width: number; onDown: (e: React.PointerEvent) => void }) {
   const fps = useEditor((s) => s.project.fps);
-  const ref = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    const cv = ref.current!;
+  const ref = useCanvas((cv) => {
     const dpr = window.devicePixelRatio || 1;
     const w = Math.max(1, width - HEADER_W);
     cv.width = Math.ceil(w * dpr);

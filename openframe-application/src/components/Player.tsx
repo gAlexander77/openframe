@@ -1,8 +1,11 @@
 import { usePrefs } from "../state/prefs";
 import { CompareControl, CompareOverlay } from "./ViewerCompare";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { onContextBack } from "../engine/compositor";
+import { gpuLost } from "../engine/memory";
 import { player } from "../engine/player";
 import { Files, ChartColumnBig, ChevronLeft, ChevronRight, ImageDown, Maximize2, Pause, Play, Repeat, SkipBack, SkipForward } from "../icons";
+import { saveNow } from "../state/project";
 import { toast } from "../state/toast";
 import { boxesAt, hitClipAt, nudgeClips } from "../lib/align";
 import { canvasSize, ratioOf, RATIOS } from "../lib/canvas";
@@ -75,18 +78,19 @@ export function PlayerPanel() {
     const canvas = canvasRef.current!;
     // The graphics driver stopped (a reset, an update, its memory full): what
     // was on the GPU is gone, and the viewer starts again once it is back.
-    // Unless the loss is answered here, the browser never gives it back.
-    const lost = (e: Event) => e.preventDefault();
-    const back = () => {
-      player.attach(null);
+    const stop = onContextBack(canvas, () => {
+      gpuLost();
+      // The still it is compared with is gone too.
+      const { compare } = store.get();
+      if (compare.mode === "reference") store.set({ compare: { ...compare, mode: "off" } });
       player.attach(canvas);
-    };
-    canvas.addEventListener("webglcontextlost", lost);
-    canvas.addEventListener("webglcontextrestored", back);
+    }, () => toast("The graphics driver stopped, and the picture has not come back. Reload to go on: your project is saved first.", "error", 600_000, {
+      label: "Reload",
+      run: () => void saveNow().finally(() => location.reload()),
+    }));
     player.attach(canvas);
     return () => {
-      canvas.removeEventListener("webglcontextlost", lost);
-      canvas.removeEventListener("webglcontextrestored", back);
+      stop();
       player.attach(null);
     };
   }, []);

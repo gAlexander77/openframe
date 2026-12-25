@@ -9,6 +9,7 @@ import { retainedBytes } from "../lib/memory";
 
 import { useSyncExternalStore } from "react";
 import { projectWork } from "./projectWork";
+import { sayLocked } from "./lockNotice";
 import { toast } from "./toast";
 import { closePath, compoundView, innerFrameAt, nestsItself, openPath, pruneCompounds, withCompoundView, type NestLevel } from "../lib/project/compound";
 import { createProject } from "../lib/project/defaults";
@@ -312,7 +313,7 @@ export const store = {
     const made = fn(state.project);
     const locked = lockedChange(state.project, made);
     if (locked) {
-      toast(lockedWords(locked), "error");
+      sayLocked(locked);
       return;
     }
     let next = followAnchors(state.project, made);

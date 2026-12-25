@@ -80,6 +80,8 @@ async (page) => {
     await page.locator(".composer textarea").focus();
     await page.mouse.move(w / 2, h / 2); // off the button: no hover style
     await page.waitForTimeout(200);
+    await page.mouse.move(at === "1600" ? 800 : 500, 5); // off the button: hovered, it is lighter
+    await page.waitForTimeout(200);
     const pressed = await page.evaluate(() => {
       const b = document.querySelector(".assistant-btn");
       return { aria: b.getAttribute("aria-pressed"), bg: getComputedStyle(b).backgroundColor, focusInPanel: !!document.activeElement.closest("aside.assistant") };

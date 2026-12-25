@@ -39,7 +39,9 @@ it("an edit, an undo or a redo that shortens the timeline takes the playhead to 
 it("no control changes a locked track's clips: the edit is refused and says why, once a drag", () => {
   store.edit("Lock", (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, locked: true })) }));
   vi.mocked(toast).mockClear();
+  // A color picker's drag is an edit at every step.
   store.edit("Trim", length(50));
+  store.edit("Trim", length(45));
   store.beginGesture();
   store.previewGesture(length(40));
   store.previewGesture(length(30));

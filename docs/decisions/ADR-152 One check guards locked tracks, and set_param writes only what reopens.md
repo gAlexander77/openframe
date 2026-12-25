@@ -17,7 +17,10 @@ not done. The app shows one notice for them (`state/lockNotice.ts`). Since
 edit and drag the interface makes, so the inspector's controls, which edit
 through `ops` and run no command, are refused with the same words. An agent's
 commands reach the document by `editDocument` and stay with the first check: a
-batch may unlock, edit and lock again.
+batch may unlock, edit and lock again. Tools that listen or measure before they
+edit (captions, a voice line read again, auto adjust, match color, tracking) ask
+before that work and answer with the refusal; a new canvas size leaves a locked
+track's captions as they are, or their lock would refuse the size.
 
 **set_param.** Fields that move other clips are refused with their command's
 name. Ranges come from the catalog and the title schema; for the rest the

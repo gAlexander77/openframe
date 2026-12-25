@@ -1,47 +1,72 @@
-// The graphics driver stops and comes back (ADR-177), as a reset, an update or
-// a full graphics memory makes it: the viewer shows the picture again and goes
-// on following the playhead. It used to stay black until the app was restarted.
+// The graphics driver stops and comes back (ADR-178), as a reset, an update or
+// a full graphics memory makes it: the browser's GPU process is ended for real,
+// and everything drawn is on the screen again by itself. The viewer used to
+// stay black until the app was restarted, and then titles, the timeline's
+// pictures and its ruler stayed away. (WEBGL_lose_context shows none of that:
+// it takes one canvas's context and leaves the pictures alone.)
 async (page) => {
   page.setDefaultTimeout(60000);
   await page.reload();
   await page.waitForFunction(() => !!window.videoEditor);
   await page.locator(".create-card").click();
   await page.locator(".timeline-panel").waitFor();
-  await page.evaluate(() => {
+  const photo = await page.evaluate(async () => {
     const ve = window.videoEditor;
-    ve.exec("add_color_clip", { color: "#30c060", start: 0, duration: 2 });
-    ve.exec("add_color_clip", { color: "#c03060", start: 2, duration: 2 });
+    const call = async (name, args) => JSON.parse((await ve.mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).result.content[0].text);
+    const [film, photo] = await call("import_media", { files: ["person-pan.mp4", "photo.jpg"].map((f) => ({ src: `http://localhost:1420/fixtures/media/${f}`, name: f })) });
+    await call("add_media_clip", { asset_id: film.id, start: 0 });
+    await call("add_text", { text: "A TITLE", start: 0, duration: 4, style: { size: 160 } });
+    return (await call("add_media_clip", { asset_id: photo.id, start: 6 })).added_clips[0].id;
   });
-  /** The color in the middle of the viewer, as it is on the screen, after a
-   * seek when a frame is given. */
-  const middle = async (frame) => {
-    if (frame !== undefined) await page.evaluate((f) => window.videoEditor.seek(f), frame);
-    await page.waitForTimeout(800);
-    const png = await page.locator(".player-canvas").screenshot();
+  // A compound's strip is drawn by the app, where a file's is decoded.
+  await page.evaluate((id) => window.videoEditor.exec("create_compound_clip", { clip_ids: [id] }), photo);
+  await page.evaluate(() => window.videoEditor.seek(30));
+  await page.locator(".player-scopes").click();
+
+  /** The part of the screen this is on, small. */
+  const look = async (locator) => {
+    const png = (await locator.screenshot()).toString("base64");
     return page.evaluate(async (data) => {
       const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-      const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
-      c.drawImage(img, 0, 0);
-      return [...c.getImageData(img.width >> 1, img.height >> 1, 1, 1).data].slice(0, 3);
-    }, png.toString("base64"));
+      const c = new OffscreenCanvas(Math.min(img.width, 400), Math.min(img.height, 200)).getContext("2d");
+      c.drawImage(img, 0, 0, c.canvas.width, c.canvas.height);
+      return [...c.getImageData(0, 0, c.canvas.width, c.canvas.height).data];
+    }, png);
   };
-  // Against the same screen before the loss: a window's colors go through the
-  // monitor's profile, so the clips' own values are not what is shown.
-  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 4);
+  /** Mean difference in levels. */
+  const far = (a, b) => +(a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length).toFixed(2);
+  const browser = await page.context().browser().newBrowserCDPSession();
   const details = {};
-  const red = await middle(75), green = await middle(10);
-  details.before = { ok: green[1] > green[0] + 40 && red[0] > red[1] + 40, green, red };
-  await page.evaluate(() => {
-    const gl = document.querySelector(".player-canvas").getContext("webgl2");
-    window.__lose = gl.getExtension("WEBGL_lose_context");
-    window.__lose.loseContext();
+  const crash = async (places) => {
+    await page.waitForTimeout(3000);
+    const before = {};
+    for (const [name, at] of Object.entries(places)) before[name] = await look(at);
+    await browser.send("Browser.crashGpuProcess");
+    await page.waitForTimeout(5000);
+    for (const [name, at] of Object.entries(places)) {
+      const colors = before[name].filter((_, i) => i % 4 < 3), spread = colors.reduce((a, b) => Math.max(a, b)) - colors.reduce((a, b) => Math.min(a, b)), off = far(before[name], await look(at));
+      // Made again from the JPEG kept on disk, a file's strip is not the same
+      // to the bit; a title gone from the viewer is about 1.
+      details[name] = { ok: spread > 20 && off < (name === "strip" ? 8 : 0.5), spread, off };
+    }
+  };
+  await crash({
+    viewer: page.locator(".player-canvas"),
+    ruler: page.locator(".tl-ruler"),
+    strip: page.locator(".clip-strip").first(),
+    otherStrip: page.locator(".clip-strip").last(),
+    meter: page.locator(".meter"),
+    scope: page.locator(".scope canvas").first(),
   });
-  await page.waitForTimeout(300);
-  await page.evaluate(() => window.__lose.restoreContext());
+  // It goes on following the playhead.
+  const still = await look(page.locator(".player-canvas"));
+  await page.evaluate(() => window.videoEditor.seek(200));
   await page.waitForTimeout(1500);
-  // Without a seek first: the picture comes back by itself.
-  const after = await middle(), moved = await middle(75);
-  details.after = { ok: near(after, green), after };
-  details.follows = { ok: near(moved, red), moved };
+  const moved = far(still, await look(page.locator(".player-canvas")));
+  details.follows = { ok: moved > 10, moved };
+
+  await page.locator(".scopes-close").click();
+  await page.locator('[aria-label="Preview person-pan.mp4"]').click();
+  await crash({ sourceMonitor: page.locator(".source-monitor canvas") });
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

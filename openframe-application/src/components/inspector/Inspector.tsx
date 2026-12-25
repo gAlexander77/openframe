@@ -64,6 +64,7 @@ import { AttributeClipboard } from "./AttributeClipboard";
 import { AlignBar, useMovable } from "./AlignBar";
 import { stretchClip } from "../../lib/project/stretch";
 import { autoAdjustClip } from "../../state/autoColor";
+import { sayRefused } from "../../state/lockNotice";
 import { toast } from "../../state/toast";
 import { cancelSpeech, textToSpeech, useSpeaking } from "../../state/tts";
 import { DEFAULT_VOICE, VOICES } from "../../lib/tts";
@@ -1255,7 +1256,7 @@ function AdjustTab({ clip }: { clip: Clip }) {
       <div className="grade-pane" key={sub}>
         {sub === "basic" && (clip.type === "video" || clip.type === "image") && (
           <div className="insp-actions auto-adjust">
-            <button className="btn" data-tip="Correct exposure, white balance and levels from the frame at the playhead" onClick={() => void autoAdjustClip(clip.id).catch((e) => toast((e as Error).message, "error"))}>
+            <button className="btn" data-tip="Correct exposure, white balance and levels from the frame at the playhead" onClick={() => void autoAdjustClip(clip.id).catch((e) => sayRefused(e, (e as Error).message))}>
               <WandSparkles size={13} /> Auto adjust
             </button>
           </div>

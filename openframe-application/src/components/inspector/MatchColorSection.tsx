@@ -5,7 +5,7 @@ import { findClip, getAsset } from "../../lib/project/ops";
 import { cancelColorMatch, matchColor } from "../../state/colorMatch";
 import { tipFor } from "../../state/actions";
 import { store, useEditor } from "../../state/store";
-import { toast } from "../../state/toast";
+import { sayRefused } from "../../state/lockNotice";
 import { Row, Section, Toggle } from "./controls";
 
 export function MatchColorSection() {
@@ -47,7 +47,7 @@ export function MatchColorSection() {
     <div className="insp-actions">
       <button className="btn" disabled={busy || !clip || !targets.length} onClick={() => {
         void matchColor(targets, { referenceClipId: reference!, strength, matchSaturation: saturation }).catch(e => {
-          if (e instanceof Error && e.name !== "AbortError") toast(e.message, "error");
+          if (e instanceof Error && e.name !== "AbortError") sayRefused(e, e.message);
         });
       }}>{busy ? "Matching…" : "Match"}</button>
       {busy && <button className="btn ghost" onClick={cancelColorMatch}>Cancel match</button>}

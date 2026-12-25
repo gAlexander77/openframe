@@ -115,10 +115,11 @@ async (page, opts = {}) => {
   // The page's responsiveness while it works: the longest gap between
   // animation frames and the main thread's long tasks.
   await page.evaluate(() => {
-    const w = (window.__busy = { maxGap: 0, longTasks: 0, longest: 0, on: true });
+    const w = (window.__busy = { maxGap: 0, freezes: 0, longTasks: 0, longest: 0, on: true });
     let last = performance.now();
     const tick = (t) => {
       w.maxGap = Math.max(w.maxGap, t - last);
+      if (t - last >= 250) w.freezes++;
       last = t;
       if (w.on) requestAnimationFrame(tick);
     };
@@ -157,7 +158,7 @@ async (page, opts = {}) => {
     const w = window.__busy;
     w.on = false;
     w.observer.disconnect();
-    return { maxFrameGapMs: Math.round(w.maxGap), longTasks: w.longTasks, longestTaskMs: Math.round(w.longest) };
+    return { maxFrameGapMs: Math.round(w.maxGap), freezes: w.freezes, longTasks: w.longTasks, longestTaskMs: Math.round(w.longest) };
   });
   await page.waitForFunction(() => /Background removed/.test(document.body.textContent));
   const state = await page.evaluate(() => window.videoEditor.state());
@@ -186,9 +187,9 @@ async (page, opts = {}) => {
     byStage(processing).length >= 3 &&
     rising(byStage(processing)) &&
     byStage(processing).at(-1) >= 80 &&
-    // The page keeps drawing while the model works: no frame gap long
-    // enough to read as a freeze.
-    busy.maxFrameGapMs < 250 &&
+    // The page keeps drawing while the model works: no gap long enough to
+    // read as a freeze, but one of Windows' own (Driving the app).
+    busy.freezes <= 1 && busy.longestTaskMs < 250 &&
     state.undoLabel === "Remove background";
 
   // ---- 2. the viewer: magenta where the background was ------------------------

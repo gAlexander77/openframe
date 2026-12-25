@@ -91,6 +91,14 @@ what it had tracked before, and grew where the subject came closer.
 
 ## Consequences
 
+- Keys are replaced over the frames that were tracked. Those after them stay, on
+  an adjustment layer that goes on over other clips; they were deleted with the
+  rest.
+- Slow motion drawn between two source frames is followed as far between them. It
+  was read at the first, so a pin, a mask or a reframe trailed a fast subject by
+  up to a source frame's move and had a key on every frame.
+- Where the video is scaled to nothing there is nothing to follow, and those
+  frames are left out. Dividing by that scale used to collapse the whole track.
 - One size and one angle: a subject seen from another side changes shape in a
   way neither describes. A head that turned to the side pulled the mask off the
   face by about 50 px in one real shot, as it did before. A ball spinning under a
