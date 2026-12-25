@@ -1,0 +1,248 @@
+// Optical flow drive (ADR-163). Makes a small file in the page: a figure
+// held for three frames a picture walks over a still
+// background, a hard cut, then a panning shot that moves on every frame.
+// Slowed to a quarter with Optical flow (Speed > Playback):
+// - the figure moves a little on every timeline frame, one figure, not two;
+// - the cut stays a cut, no frame mixes the shots;
+// - backward, a freeze, the file's last frame and a compound clip behave;
+// - the viewer shows what the export writes;
+// - 1080p at a quarter speed plays as smoothly as with nothing in between.
+async (page) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.reload();
+  await page.waitForFunction(() => !!window.videoEditor);
+  await page.locator(".create-card").click();
+  await page.locator(".timeline-panel").waitFor();
+  const details = {};
+
+  await page.evaluate(async () => {
+    const loaded = performance.getEntriesByType("resource").map((e) => e.name);
+    const mod = (path) => import(loaded.find((n) => new URL(n).pathname === path) ?? path);
+    const mb = await import(loaded.find((n) => /\/mediabunny\.js/.test(n)));
+    const W = 640, H = 360;
+    const canvas = new OffscreenCanvas(W, H), g = canvas.getContext("2d");
+    let seed = 1;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const wall = (hue) => {
+      const c = new OffscreenCanvas(W * 2, H), x = c.getContext("2d");
+      x.fillStyle = `hsl(${hue} 35% 55%)`;
+      x.fillRect(0, 0, W * 2, H);
+      for (let i = 0; i < 260; i++) {
+        x.fillStyle = `hsl(${hue + rnd() * 50 - 25} ${25 + rnd() * 30}% ${40 + rnd() * 35}%)`;
+        x.beginPath();
+        x.ellipse(rnd() * W * 2, rnd() * H, 6 + rnd() * 34, 6 + rnd() * 24, rnd() * 3, 0, 7);
+        x.fill();
+      }
+      return c;
+    };
+    const one = wall(210), two = wall(30);
+    // Frames 0..44: each picture held for three, 18 px apart. 45..89: a 6 px pan.
+    // `matte`: the same figure white on black, as a removed background has it.
+    const paint = (n, matte) => {
+      if (matte) {
+        g.fillStyle = "#000";
+        g.fillRect(0, 0, W, H);
+        g.fillStyle = "#fff";
+        if (n < 45) g.fillRect(94 + Math.floor(n / 3) * 18, 120, 52, 120);
+      } else if (n < 45) {
+        g.drawImage(one, 0, 0);
+        const x = 120 + Math.floor(n / 3) * 18, y = 180;
+        g.lineWidth = 4;
+        g.strokeStyle = "#1a1020";
+        g.fillStyle = "#ff2010";
+        g.beginPath();
+        g.roundRect(x - 26, y - 60, 52, 120, 12);
+        g.fill();
+        g.stroke();
+      } else g.drawImage(two, -(n - 45) * 6, 0);
+    };
+    const { platform } = await mod("/src/platform/index.ts");
+    const film = async (name, matte) => {
+      const out = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: "in-memory" }), target: new mb.BufferTarget() });
+      const src = new mb.CanvasSource(canvas, { codec: "avc", bitrate: 4e6, keyFrameInterval: 1 });
+      out.addVideoTrack(src, { frameRate: 30 });
+      await out.start();
+      for (let n = 0; n < 90; n++) {
+        paint(n, matte);
+        await src.add(n / 30, 1 / 30);
+      }
+      await out.finalize();
+      return (await platform.adoptFiles([new File([out.target.buffer], name, { type: "video/mp4" })]))[0];
+    };
+    const file = await film("threes.mp4"), matte = await film("matte.mp4", true);
+    const { exportStill } = await mod("/src/engine/export.ts");
+    window.flowDrive = {
+      file, matte: matte.src, W, H,
+      async still(f) {
+        const bmp = await createImageBitmap(await exportStill(window.videoEditor.project(), f, W, H));
+        const c = new OffscreenCanvas(W, H).getContext("2d");
+        c.drawImage(bmp, 0, 0);
+        return c.getImageData(0, 0, W, H).data;
+      },
+      diff(a, b) {
+        let s = 0;
+        for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+        return s / (a.length * 0.75);
+      },
+      /** The red figure: its middle and its area, solid red only. */
+      figure(d) {
+        let n = 0, x = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] > 180 && d[i + 1] < 90 && d[i + 2] < 90) { n++; x += (i / 4) % W; }
+        return { area: n, x: n ? x / n : -1 };
+      },
+    };
+  });
+
+  // The control.
+  const id = await page.evaluate(async () => {
+    const api = window.videoEditor;
+    const [a] = await api.import([window.flowDrive.file]);
+    api.exec("add_media_clip", { asset_id: a.id, start: 0, duration: 3 });
+    const c = api.project().tracks.find((t) => t.main).clips[0];
+    api.select([c.id]);
+    return c.id;
+  });
+  await page.getByRole("tab", { name: "Speed", exact: true }).click();
+  await page.getByRole("radio", { name: "Optical flow", exact: true }).click();
+  const hint = page.locator(".insp-hint", { hasText: "Nothing to fill in" });
+  details.saysWhenNotSlowed = { ok: await hint.isVisible() };
+  await page.evaluate((id) => window.videoEditor.exec("set_speed", { clip_id: id, speed: 0.25 }), id);
+  await page.locator(".insp-hint", { hasText: "along its motion" }).waitFor();
+  details.control = { ok: !(await hint.isVisible()) && (await page.evaluate((id) => window.videoEditor.project().tracks.flatMap((t) => t.clips).find((c) => c.id === id).frameBlend, id)) === "flow" };
+  await page.screenshot({ path: "scripts/drive/shots/optical-flow-control.png" });
+
+  // Pictures 3 to 6 stand at source frames 9..20, timeline frames 36..84:
+  // 18 px every 12 frames.
+  details.heldPictures = await page.evaluate(async () => {
+    const { still, figure } = window.flowDrive;
+    const at = [];
+    for (let f = 36; f <= 72; f += 2) at.push(figure(await still(f)));
+    const steps = at.slice(1).map((a, i) => +(a.x - at[i].x).toFixed(2));
+    const areas = at.map((a) => a.area);
+    const off = Math.max(...at.map((a, i) => Math.abs(a.x - (120 + 18 * (3 + (i * 2) / 12)))));
+    return { ok: Math.max(...steps) < 5 && Math.min(...steps) > 1 && off < 1.5 && Math.min(...areas) > 0.93 * Math.max(...areas), steps, off: +off.toFixed(2), areas };
+  });
+
+  // The cut lies at source frame 45, timeline frame 180.
+  details.cut = await page.evaluate(async () => {
+    const { still, diff } = window.flowDrive;
+    const before = await still(168), after = await still(180), d = [];
+    for (const f of [172, 174, 176, 178, 179]) d.push(+diff(await still(f), before).toFixed(2));
+    return { ok: Math.max(...d) < 2 && diff(before, after) > 20, d, shots: +diff(before, after).toFixed(1) };
+  });
+  details.pan = await page.evaluate(async () => {
+    // Halfway between two frames of a 6 px pan: 3 px along, sharp. The still
+    // of a whole frame, shifted, is what it should be.
+    const { still, W, H } = window.flowDrive;
+    const a = await still(220), m = await still(222);
+    let err = 0, n = 0, own = 0;
+    for (let y = 20; y < H - 20; y++) for (let x = 20; x < W - 40; x++) { const i = (y * W + x) * 4; err += Math.abs(m[i] - a[i + 12]); own += Math.abs(m[i] - a[i]); n++; }
+    return { ok: err / n < 3 && own / n > 1.5 * (err / n), shifted: +(err / n).toFixed(2), still: +(own / n).toFixed(2) };
+  });
+
+  // The file's last frame is held; past its middle there is nothing to go to.
+  details.lastFrame = await page.evaluate(async () => {
+    const { still, diff } = window.flowDrive;
+    const end = window.videoEditor.project().tracks.find((t) => t.main).clips[0].duration;
+    const d = diff(await still(end - 4), await still(end - 1));
+    return { ok: end === 360 && d < 1, end, d };
+  });
+
+  // Viewer against export, on frames between frames.
+  details.viewerIsExport = await page.evaluate(async () => {
+    const { diff } = window.flowDrive, api = window.videoEditor;
+    const loaded = performance.getEntriesByType("resource").map((e) => e.name);
+    const mod = (path) => import(loaded.find((n) => new URL(n).pathname === path) ?? path);
+    const { player } = await mod("/src/engine/player.ts");
+    const { exportStill } = await mod("/src/engine/export.ts");
+    const d = [];
+    for (const f of [41, 46, 67, 222, 175]) {
+      api.seek(f);
+      await api.rendered();
+      const v = player.pixels();
+      const bmp = await createImageBitmap(await exportStill(api.project(), f, v.width, v.height));
+      const c = new OffscreenCanvas(v.width, v.height).getContext("2d");
+      c.drawImage(bmp, 0, 0);
+      d.push(+diff(v.data, c.getImageData(0, 0, v.width, v.height).data).toFixed(3));
+    }
+    return { ok: Math.max(...d) < 0.5, d };
+  });
+
+  // Backward: the same pictures in the other order. Reversed frame r shows
+  // what covers (r+1)/4 before the out point: forward frame 359 - r.
+  details.reverse = await page.evaluate(async (id) => {
+    const { still, diff, figure } = window.flowDrive, api = window.videoEditor;
+    const frames = [40, 46, 53, 66, 222];
+    const forward = [];
+    for (const f of frames) forward.push(await still(f));
+    api.exec("set_reverse", { clip_id: id, reverse: true });
+    const back = [];
+    for (const f of frames) back.push(await still(359 - f));
+    const d = frames.map((_, i) => +diff(forward[i], back[i]).toFixed(2));
+    api.exec("set_reverse", { clip_id: id, reverse: false });
+    return { ok: Math.max(...d) < 2, d, x: frames.slice(0, 4).map((_, i) => [figure(forward[i]).x, figure(back[i]).x].map((x) => +x.toFixed(1))) };
+  }, id);
+
+  // Remove BG: its matte moves with the picture, so the figure keeps its size.
+  details.matte = await page.evaluate(async (id) => {
+    const { still, figure, matte } = window.flowDrive, api = window.videoEditor;
+    const loaded = performance.getEntriesByType("resource").map((e) => e.name);
+    const { store } = await import(loaded.find((n) => new URL(n).pathname === "/src/state/store.ts") ?? "/src/state/store.ts");
+    store.edit("Matte", (p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.id === id ? { ...c, cutout: { enabled: true, src: matte, from: 0, to: 3, model: "drive" } } : c)) })) }));
+    const mid = await still(42), whole = await still(36);
+    let lit = 0;
+    for (let i = 0; i < mid.length; i += 4) if (mid[i] + mid[i + 1] + mid[i + 2] > 60) lit++;
+    const a = figure(whole), b = figure(mid);
+    api.action("undo");
+    return { ok: b.area > 0.93 * a.area && Math.abs(b.x - a.x - 9) < 1.5 && lit < 1.25 * b.area, held: a, between: b, lit };
+  }, id);
+
+  // A speed curve, and the clip inside a compound one.
+  details.compound = await page.evaluate(async (id) => {
+    const { still, diff } = window.flowDrive, api = window.videoEditor;
+    const plain = [await still(40), await still(222)];
+    api.exec("create_compound_clip", { clip_ids: [id] });
+    const inside = [await still(40), await still(222)];
+    const d = plain.map((p, i) => +diff(p, inside[i]).toFixed(2));
+    api.action("undo");
+    return { ok: Math.max(...d) < 1, d };
+  }, id);
+  details.curve = await page.evaluate(async (id) => {
+    const { still, figure } = window.flowDrive, api = window.videoEditor;
+    api.exec("set_speed_curve", { clip_id: id, points: [{ t: 0, speed: 0.5 }, { t: 0.5, speed: 0.2 }, { t: 1, speed: 1 }] });
+    const x = [];
+    for (let f = 20; f < 60; f += 4) x.push(+figure(await still(f)).x.toFixed(2));
+    const steps = x.slice(1).map((v, i) => +(v - x[i]).toFixed(2));
+    api.action("undo");
+    return { ok: steps.every((s) => s > 0.5 && s < 14), steps };
+  }, id);
+
+  // Real playback of 1080p at a quarter speed.
+  const drawn = await page.evaluate(async () => {
+    const api = window.videoEditor;
+    const loaded = performance.getEntriesByType("resource").map((e) => e.name);
+    const mod = (path) => import(loaded.find((n) => new URL(n).pathname === path) ?? path);
+    const { player } = await mod("/src/engine/player.ts");
+    for (const t of api.project().tracks) for (const c of t.clips) api.exec("delete_clips", { clip_ids: [c.id] });
+    const [hd] = await api.import([{ name: "h264-1080p30.mp4", src: location.origin + "/fixtures/media/h264-1080p30.mp4" }]);
+    api.exec("add_media_clip", { asset_id: hd.id, start: 0, duration: 4 });
+    const c = api.project().tracks.find((t) => t.main).clips[0];
+    api.exec("set_speed", { clip_id: c.id, speed: 0.25 });
+    // Beside the same clip with nothing between its frames, so a busy machine
+    // costs both alike; the better of two turns each.
+    const drawn = { off: [], flow: [] };
+    for (const kind of ["off", "flow", "off", "flow"]) {
+      api.exec("set_frame_blending", { clip_ids: [c.id], on: kind === "flow", method: "flow" });
+      api.seek(0);
+      await api.rendered();
+      api.action("playPause");
+      await new Promise((r) => setTimeout(r, 4000));
+      api.action("playPause");
+      drawn[kind].push({ ...player.drawn });
+    }
+    return drawn;
+  });
+  const least = (runs) => Math.min(...runs.map((r) => r.dropped));
+  details.realtime = { ok: drawn.flow.every((r) => r.frame > 80) && least(drawn.flow) <= least(drawn.off) + 4, ...drawn };
+  return { ok: Object.values(details).every((d) => d.ok), details };
+};

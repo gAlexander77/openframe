@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { clipForAsset, createProject, createTextClip, createTrack, createColorClip, createAdjustmentClip } from "../project/defaults";
 import { addClip, addTrack, setTransition } from "../project/ops";
-import type { Clip, Project } from "../project/types";
-import { animationAt, planFrame, type Layer } from "./plan";
+import type { Clip, Project, VideoClip } from "../project/types";
+import { animationAt, layerAt, planFrame, type Layer, type LayerSource } from "./plan";
 
 function twoClips(): Project {
   let p = createProject({ fps: { num: 30, den: 1 } });
@@ -127,6 +127,54 @@ describe("source time", () => {
     // Off, the clip repeats frames as before.
     p = { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, frameBlend: undefined })) })) };
     expect(src(21)?.next).toBeUndefined();
+  });
+
+  describe("optical flow", () => {
+    const asset = { id: "a", kind: "video" as const, name: "v", src: "v", duration: 2, fps: 30, width: 1920, height: 1080, hasVideo: true, hasAudio: false };
+    const at = (patch: Partial<VideoClip>, frame: number) => {
+      const p = { ...createProject({ fps: { num: 30, den: 1 } }), assets: [asset] };
+      const clip = { ...clipForAsset(asset, 0, p.fps), id: "v", speed: 0.5, frameBlend: "flow" as const, ...patch } as VideoClip;
+      const l = layerAt(p, clip, frame)!;
+      return { x: l.x, ...(l.source as LayerSource & { kind: "video" }) };
+    };
+    it("asks for the frame after on whole frames too, since a held picture is on its way", () => {
+      expect(at({}, 21).next).toMatchObject({ w: 0.5, flow: true });
+      expect(at({}, 20).next).toMatchObject({ w: 0, flow: true });
+      expect(at({}, 20).time * 30).toBeCloseTo(10.25, 3);
+    });
+    it("leaves a clip that is not slowed alone, but fills in a speed between whole frames", () => {
+      expect([20, 21].map((f) => at({ speed: 1 }, f).next)).toEqual([undefined, undefined]);
+      expect([20, 21].map((f) => at({ speed: 2 }, f).next)).toEqual([undefined, undefined]);
+      expect(at({ speed: 1.5 }, 21).next).toMatchObject({ w: 0.5, flow: true });
+    });
+    it("runs backward through the same places, between the same two frames", () => {
+      // 0.5x backward from 2 s: frame 20 covers source frames 49.5 to 50.
+      const s = at({ reverse: true, in: 2 }, 20);
+      expect(s.reverse).toBe(true);
+      expect(s.time * 30).toBeCloseTo(49.25, 3);
+      expect(s.next).toMatchObject({ w: 0.5, flow: true });
+      expect(s.next!.time * 30).toBeCloseTo(50.25, 3);
+    });
+    it("follows a file whose frames start partway through a frame", () => {
+      const shifted = { ...asset, frameShift: 0.4 / 30 }, p = { ...createProject({ fps: { num: 30, den: 1 } }), assets: [shifted] };
+      const src = (f: number) => layerAt(p, { ...clipForAsset(shifted, 0, p.fps), id: "v", speed: 0.5, frameBlend: "flow" } as VideoClip, f)!.source as LayerSource & { kind: "video" };
+      // Source time 10.5 frames is 0.1 into the file's frame 10, which starts at 10.4.
+      expect(src(21).next).toMatchObject({ w: 0.1, flow: true });
+      expect(src(21).time * 30).toBeCloseTo(10.65, 3);
+      expect(src(20).next!.w).toBeCloseTo(0.6, 3);
+      expect(src(20).time * 30).toBeCloseTo(9.65, 3);
+    });
+    it("a freeze has one frame, and the source's last frame is held", () => {
+      expect(at({ freeze: true }, 21).next).toBeUndefined();
+      expect(at({}, 117).next).toMatchObject({ w: 0.5 });
+      expect(at({}, 119).next).toBeUndefined();
+      expect(at({}, 130).next).toBeUndefined();
+    });
+    it("a stabilized picture between two frames is moved between their corrections", () => {
+      const stabilize = { level: "recommended" as const, from: 0, rate: 30, x: Array.from({ length: 60 }, (_, i) => i / 1000), y: Array(60).fill(0), zoom: 1 };
+      expect(at({ stabilize }, 21).x).toBeCloseTo(0.0105, 6);
+      expect(at({ stabilize, frameBlend: undefined }, 20).x).toBeCloseTo(0.01, 6);
+    });
   });
 });
 

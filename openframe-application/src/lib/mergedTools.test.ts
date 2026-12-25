@@ -77,6 +77,8 @@ const SAME: [Call, ...Call[]][] = [
   [["delete_clips", { start: 2, end: 5, ripple: true }], ["lift_range", { start: 2, end: 5, ripple: true }]],
   [["edit_compound", { action: "create", clip_ids: [v1, v2], name: "Open" }], ["create_compound_clip", { clip_ids: [v1, v2], name: "Open" }]],
   [["set_speed", { clip_id: v3, speed: 2, reverse: true, preserve_pitch: false, frame_blending: true, freeze: { at: 9, duration: 1 } }], ["set_speed", { clip_id: v3, speed: 2 }], ["set_reverse", { clip_id: v3, reverse: true }], ["set_preserve_pitch", { clip_id: v3, preserve: false }], ["set_frame_blending", { clip_ids: [v3], on: true }], ["freeze_frame", { clip_id: v3, at: 9, duration: 1 }]],
+  [["set_speed", { clip_id: v3, speed: 0.25, optical_flow: true }], ["set_speed", { clip_id: v3, speed: 0.25 }], ["set_frame_blending", { clip_ids: [v3], on: true, method: "flow" }]],
+  [["set_speed", { clip_id: v3, speed: 0.5, optical_flow: false }], ["set_speed", { clip_id: v3, speed: 0.5 }], ["set_frame_blending", { clip_ids: [v3], on: false }]],
   [["set_speed", { clip_id: v3, curve: { preset: "hero" } }], ["set_speed_curve", { clip_id: v3, preset: "hero" }]],
   [["set_speed", { clip_id: v3, ramp: { at: 10, moment: "slow" } }], ["set_speed_ramp", { clip_id: v3, at: 10, moment: "slow" }]],
   [["align_clips", { clip_ids: [title], frame: "fit", align: "top", margin: 0.05 }], ["frame_clips", { clip_ids: [title], mode: "fit" }], ["align_clips", { clip_ids: [title], align: "top", margin: 0.05 }]],

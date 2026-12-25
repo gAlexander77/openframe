@@ -947,6 +947,24 @@ excluded so the cut is clear. Release to keep the edit; cancel the gesture to
 restore it. The whole drag is one Undo step. In a short player the frames
 shrink so the preview's title and note stay in view.
 
+## Smooth a slowed clip
+
+Slow a clip down in **Speed**, then choose what stands between its frames
+under **Playback**, **Slow motion**:
+
+- **Off** repeats each frame.
+- **Blending** mixes neighboring frames: soft, and fast motion looks double.
+- **Optical flow** moves the picture along its motion, so it stays sharp.
+  Footage that repeats frames, such as a screen recording or a file
+  converted to another rate, glides from each picture to the next one.
+
+Optical flow keeps a cut inside the clip as a cut, and works backward and
+with a speed curve. Where something moves too far or too fast to follow,
+that part of the picture blends. If it looks wrong on a shot, choose
+Blending or a less extreme speed. A frozen frame has nothing between its
+frames, so the choice is not shown there. For a compound clip, open it and
+set the clips inside.
+
 ## Nest clips in a compound clip
 
 Select the clips (any tracks: video, titles, sound), then choose **Create

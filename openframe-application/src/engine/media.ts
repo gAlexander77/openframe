@@ -23,6 +23,7 @@ import type { Asset, AssetKind } from "../lib/project/types";
 import { borrowAnimation, closeAnimation } from "./animatedImage";
 import { platform } from "../platform";
 import { AUDIO_EXT, IMAGE_EXT, SNIFF_BYTES, sniffFormat, sourceName } from "../lib/mediaKind";
+import { exactRate, frameShift } from "../lib/frameGrid";
 import { id3v2Size, mp3Trim, MP3_TRIM_BYTES } from "../lib/gapless";
 
 export interface MediaFile {
@@ -62,6 +63,7 @@ export interface Probe {
   decodable: boolean;
   /** An MP3's encoder delay and padding, left out of `duration`. */
   gapless?: { start: number; end: number };
+  frameShift?: number;
 }
 
 export { isImageName } from "../lib/mediaKind";
@@ -267,10 +269,11 @@ export async function probe(src: string, name: string): Promise<Probe> {
     const gapless = (await gaplessTrim(input, src)) ?? undefined;
     const duration = (await input.computeDuration()) - (gapless ? gapless.start + gapless.end : 0);
     const kind: AssetKind = video && !AUDIO_EXT.test(name) ? "video" : "audio";
-    let fps: number | undefined;
+    let fps: number | undefined, shift: number | undefined;
     if (video) {
       const stats = await video.computePacketStats(120);
-      fps = stats.averagePacketRate > 0 ? Math.round(stats.averagePacketRate * 1000) / 1000 : undefined;
+      fps = stats.averagePacketRate > 0 ? Math.round(exactRate(stats.averagePacketRate) * 1000) / 1000 : undefined;
+      if (fps) shift = frameShift((await video.getFirstTimestamp()) - (await mediaOrigin(video, audio)), fps);
     }
     const rotation = video ? await video.getRotation() : 0;
     return {
@@ -279,6 +282,7 @@ export async function probe(src: string, name: string): Promise<Probe> {
       width: video ? await video.getDisplayWidth() : undefined,
       height: video ? await video.getDisplayHeight() : undefined,
       fps,
+      ...(shift ? { frameShift: shift } : {}),
       hasVideo: !!video,
       hasAudio: !!audio,
       videoCodec: (await video?.getCodec()) ?? undefined,

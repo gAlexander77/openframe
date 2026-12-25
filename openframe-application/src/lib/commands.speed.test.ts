@@ -82,6 +82,8 @@ describe("describe_project", () => {
     const d = describeProject(p).tracks[0];
     expect(d).toMatchObject({ pan: -0.5 });
     expect(d.clips[0]).toMatchObject({ label: "blue", fill: "left", frame_blend: true, adjust: { exposure: 20 } });
+    expect(describeProject(runCommand(p, "set_frame_blending", { clip_ids: [id], on: true, method: "flow" })).tracks[0].clips[0]).toMatchObject({ frame_blend: "flow" });
+    expect(clip(runCommand(p, "set_frame_blending", { clip_ids: [id], on: false }), id)).not.toHaveProperty("frameBlend");
     // The other clip, untouched, gains none of these keys.
     expect(Object.keys(d.clips[1])).not.toContain("label");
     expect(Object.keys(d.clips[1])).not.toContain("adjust");

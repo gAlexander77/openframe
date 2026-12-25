@@ -1595,8 +1595,8 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_frame_blending",
-    description: "Frame blending (Premiere's): a slowed video clip, or one whose source rate differs from the project's, mixes neighboring source frames instead of repeating them, so slow motion looks smoother.",
-    input: S.obj({ clip_ids: S.ids("Video clips"), on: S.bool("Blend frames") }, ["clip_ids", "on"]),
+    description: "Fill in slow motion: a slowed video clip, or one whose source rate differs from the project's, shows pictures between its source frames instead of repeating them. method blend (default) mixes the two neighbors, cheap and soft, with a double image on fast motion; flow (optical flow) moves the pixels along the motion between them, which stays sharp, also in footage that holds each picture for a few frames. flow changes nothing on a clip that is not slowed, and holds the frame at a cut inside the clip; on: false repeats frames again.",
+    input: S.obj({ clip_ids: S.ids("Video clips"), on: S.bool("Fill in between frames"), method: S.str("How: default blend", { enum: ["blend", "flow"] }) }, ["clip_ids", "on"]),
     run: (p, a) => {
       const ids = a.clip_ids as Id[];
       ids.forEach((id) => clipOrThrow(p, id));
@@ -1604,7 +1604,7 @@ export const COMMANDS: Command[] = [
         (q, id) =>
           ops.updateClip(q, id, (c) => {
             if (c.type !== "video") return c;
-            if (a.on) return { ...c, frameBlend: true };
+            if (a.on) return { ...c, frameBlend: a.method === "flow" ? ("flow" as const) : true };
             const { frameBlend: _, ...rest } = c;
             return rest as Clip;
           }),
@@ -4219,7 +4219,7 @@ export function describeProject(p: Project) {
         ...("fadeInCurve" in c && c.fadeInCurve ? { fade_in_curve: c.fadeInCurve } : {}),
         ...("fadeOutCurve" in c && c.fadeOutCurve ? { fade_out_curve: c.fadeOutCurve } : {}),
         ...("crossfadeCurve" in c && c.crossfadeCurve ? { crossfade_curve: c.crossfadeCurve } : {}),
-        ...(c.type === "video" && c.frameBlend ? { frame_blend: true } : {}),
+        ...(c.type === "video" && c.frameBlend ? { frame_blend: c.frameBlend } : {}),
         ...(c.type === "video" && c.punch ? { punch_in: c.punch.scale } : {}),
         ...("blend" in c && c.blend !== "normal" ? { blend: c.blend } : {}),
         ...((c.type === "video" || c.type === "image") && c.chromaKey?.enabled ? { chroma_key: c.chromaKey.color } : {}),

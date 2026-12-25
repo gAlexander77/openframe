@@ -636,7 +636,11 @@ Epic edits ([[Features]], Epic edits), music-synced montages in a few calls:
   letterbox bars (2.39 by default) under the titles.
 - `set_speed` `{clip_id, ramp: {at?, moment?, speed?, base?, hold?, ease?,
   preset?}}`: the slow (or fast) moment of a ramp on a beat; the clip keeps
-  its place and length.
+  its place and length. `optical_flow: true` on any slowed clip (`frame_blending`
+  mixes instead) draws the pictures between its frames along the motion;
+  the plain command is `set_frame_blending {clip_ids, on, method: "flow"}`,
+  and `describe_project` answers `"frame_blend": "flow"`
+  ([[ADR-163 Optical flow is measured on the GPU, between the frames that differ]]).
 - `fit_music` `{clip_id, drop_at?, drop?, end?, end_at?, fade_out?,
   fade_in?, trim_picture?}`: the drop where it belongs, the end with the
   picture or on a bar, faded.

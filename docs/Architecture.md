@@ -76,6 +76,7 @@ a clock, so no frame is ever dropped
 | `lib/paramInfo.ts` | A parameter path's name and display units (Scale %, Position px, Volume dB) |
 | `lib/catalog.ts` | Animations, effects, transitions, filters as data |
 | `engine/compositor.ts` | WebGL2 passes, nested compound plans one framebuffer level deeper; `shaders.ts` holds the GLSL |
+| `engine/flow.ts`, `engine/flowShaders.ts`, `engine/heldFrames.ts`, `lib/render/inBetween.ts` | Optical flow: the motion between two frames and the picture on the way, in passes the compositor runs before the layer's; which frames of a file repeat, and so which two to draw between (ADR-163) |
 | `engine/cursor.ts` | One decoder per clip; scrub and play; reversed clips in backward windows |
 | `engine/player.ts` | Preview loop, transport, shuttle, a silent bounded run (`preview`) |
 | `engine/audio.ts` | Web Audio scheduling and the audible clock; retimed sound in blocks (`lib/stretch.ts`) |

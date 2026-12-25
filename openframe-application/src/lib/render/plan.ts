@@ -16,6 +16,7 @@ import { fittedSize, sourceSize } from "./size";
 import { spokenAt, type SpokenMove } from "../spoken";
 import { countedClip } from "../counter";
 import { isKinetic, kineticAt, unitOf, type KineticFrame } from "../kinetic";
+import { frameGrid } from "../frameGrid";
 import { frameAt, framesToSeconds } from "../time";
 import { MOTION_SAMPLES, MOVING_TRANSITIONS, samplesFor, shutterOffsets, travel, type Placement } from "../motionBlur";
 import { resolveShape, type ResolvedShape } from "../shapes";
@@ -41,6 +42,7 @@ import type {
   Mask,
   MatteMode,
   Project,
+  Stabilize,
   TextClip,
   Track,
   VisualClip,
@@ -62,8 +64,12 @@ export type LayerSource =
       /** Successive frames walk backward through the source: the engine
        * decodes GOP windows forward and hands them out in reverse. */
       reverse?: true;
-      /** Frame blending: the following source frame and its share, 0..1. */
-      next?: { time: number; w: number };
+      /** The following source frame and its share, 0..1: frame blending
+       * mixes it in; with `flow`, optical flow moves the picture that far
+       * toward it. With `flow` the engine may pair two other frames, since a
+       * picture held for several has its motion between it and the next one
+       * (inBetween.ts). */
+      next?: { time: number; w: number; flow?: true };
     }
   | { kind: "image"; assetId: Id; time?: number }
   /** `kinetic`: the animations its letters, words or lines play now;
@@ -298,14 +304,19 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
     // Frame blending: frame i, and i + 1 by the fraction past i. The look-up
     // then lands a quarter into frame i itself, since past three quarters the
     // usual lookahead would already reach i + 1.
-    let next: { time: number; w: number } | undefined;
-    if (clip.frameBlend && !clip.reverse && !clip.freeze && asset?.fps) {
-      const pos = raw * asset.fps;
+    let next: { time: number; w: number; flow?: true } | undefined;
+    const flow = clip.frameBlend === "flow";
+    const grid = clip.frameBlend && (flow || !clip.reverse) && !clip.freeze && asset ? frameGrid(asset) : null;
+    if (grid) {
+      const pos = grid.at(raw);
       const i = Math.floor(pos + 1e-6);
-      const w = pos - i;
-      if (w > 0.01 && w < 0.99 && (i + 1.25) / asset.fps < max) {
-        t = (i + 0.25) / asset.fps;
-        next = { time: (i + 1.25) / asset.fps, w: +w.toFixed(4) };
+      const w = Math.max(0, pos - i);
+      // Slowed footage flows on whole frames too: inside a held picture the
+      // picture is on its way there as well.
+      const slowed = flow && Math.abs(sourceTimeAt(clip, f + 1, p.fps) - raw) * grid.rate < 0.99;
+      if (i >= 0 && ((w > 0.01 && w < 0.99) || slowed) && grid.time(i + 1) < max) {
+        t = grid.time(i);
+        next = { time: grid.time(i + 1), w: +w.toFixed(4), ...(flow ? { flow: true as const } : {}) };
       }
     }
     source = { kind: "video", assetId: clip.assetId, time: Math.min(Math.max(t, 0), max), ...(clip.reverse && !clip.freeze ? { reverse: true as const } : {}), ...(next ? { next } : {}) };
@@ -336,7 +347,14 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
   const fps = p.fps.num / p.fps.den;
   // Stabilization's correction for this source frame, applied to every
   // shutter sample alike: it undoes the camera's shake, not a move.
-  const stab = clip.type === "video" && clip.stabilize && source.kind === "video" ? { s: clip.stabilize, c: correctionAt(clip.stabilize, source.time), a: getAsset(p, clip.assetId) } : null;
+  // A picture between two frames gets the correction between theirs.
+  const steady = (s: Stabilize, v: LayerSource & { kind: "video" }) => {
+    const a = correctionAt(s, v.time), w = v.next?.flow ? v.next.w : 0;
+    if (!w) return a;
+    const b = correctionAt(s, v.next!.time);
+    return { x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w };
+  };
+  const stab = clip.type === "video" && clip.stabilize && source.kind === "video" ? { s: clip.stabilize, c: steady(clip.stabilize, source), a: getAsset(p, clip.assetId) } : null;
   // A keyed title that is not centered: its width at rest (a vertical one's
   // height; a bent one's longest line stays centered), and which way its
   // growth goes.

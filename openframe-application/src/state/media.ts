@@ -187,6 +187,7 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asse
         width: info.width,
         height: info.height,
         fps: info.fps,
+        ...(info.frameShift ? { frameShift: info.frameShift } : {}),
         hasVideo: info.hasVideo,
         hasAudio: info.hasAudio,
         size: f.size,

@@ -42,7 +42,7 @@ async (page) => {
   const [a, b, plain] = await stills([20, 22, 21]);
   details.sourceDiffers = { ok: diff(a, b) > 5, d: diff(a, b) };
   await page.getByRole("tab", { name: "Speed", exact: true }).click();
-  await page.getByRole("switch", { name: "Frame blending" }).click();
+  await page.getByRole("radio", { name: "Blending", exact: true }).click();
   details.on = { ok: await page.evaluate((id) => window.videoEditor.project().tracks.flatMap((t) => t.clips).find((c) => c.id === id).frameBlend === true, id) };
   const [mixed, a2] = await stills([21, 20]);
   const avg = a.map((v, i) => (v + b[i]) / 2);

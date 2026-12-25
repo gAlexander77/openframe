@@ -1370,6 +1370,7 @@ Change a clip's speed: constant, a curve, a slow or fast moment, a held frame, o
 | `reverse` | boolean |  | true plays it backward, false forward |
 | `preserve_pitch` | boolean |  | Keep the pitch as the speed changes (default); false lets it rise and fall like tape |
 | `frame_blending` | boolean |  | Mix neighboring frames so slow motion looks smoother |
+| `optical_flow` | boolean |  | Draw the pictures between frames by moving pixels along the motion: the smoothest slow motion, sharp where frame_blending doubles, also in footage that holds each picture for a few frames. Slower to export |
 
 Example:
 
@@ -3424,7 +3425,7 @@ Tools a listed one does now. Each still works, called directly, through `call_to
 | `set_speed_ramp` | set_speed ramp |
 | `set_reverse` | set_speed reverse |
 | `set_preserve_pitch` | set_speed preserve_pitch |
-| `set_frame_blending` | set_speed frame_blending |
+| `set_frame_blending` | set_speed frame_blending or optical_flow |
 | `freeze_frame` | set_speed freeze |
 | `add_counter` | add_text counter |
 | `set_counter` | set_text counter |

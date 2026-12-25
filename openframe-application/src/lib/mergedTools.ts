@@ -232,15 +232,16 @@ function definitions(old: (name: string) => JsonSchema): Merged[] {
         reverse: { ...old("set_reverse").properties!.reverse, description: "true plays it backward, false forward" },
         preserve_pitch: { ...old("set_preserve_pitch").properties!.preserve, description: "Keep the pitch as the speed changes (default); false lets it rise and fall like tape" },
         frame_blending: { ...old("set_frame_blending").properties!.on, description: "Mix neighboring frames so slow motion looks smoother" },
+        optical_flow: { ...old("set_frame_blending").properties!.on, description: "Draw the pictures between frames by moving pixels along the motion: the smoothest slow motion, sharp where frame_blending doubles, also in footage that holds each picture for a few frames. Slower to export" },
       }, ["clip_id"]),
       steps: (a) => {
-        if (!has(a, "curve", "ramp", "freeze", "reverse", "preserve_pitch", "frame_blending")) return null;
+        if (!has(a, "curve", "ramp", "freeze", "reverse", "preserve_pitch", "frame_blending", "optical_flow")) return null;
         const { clip_id } = a;
         const one = (k: string, command: string, args: Args): Step[] => (a[k] === undefined ? [] : [[k, command, { clip_id, ...args }]]);
         return [
           ...one("speed", "set_speed", { speed: a.speed }), ...one("curve", "set_speed_curve", a.curve as Args), ...one("ramp", "set_speed_ramp", a.ramp as Args),
           ...one("reverse", "set_reverse", { reverse: a.reverse }), ...one("preserve_pitch", "set_preserve_pitch", { preserve: a.preserve_pitch }),
-          ...(a.frame_blending === undefined ? [] : [["frame_blending", "set_frame_blending", { clip_ids: [clip_id], on: a.frame_blending }] as Step]),
+          ...(a.frame_blending === undefined && a.optical_flow === undefined ? [] : [[a.optical_flow === undefined ? "frame_blending" : "optical_flow", "set_frame_blending", { clip_ids: [clip_id], on: !!(a.optical_flow || a.frame_blending), ...(a.optical_flow ? { method: "flow" } : {}) }] as Step]),
           // Last: it cuts the clip in two.
           ...one("freeze", "freeze_frame", a.freeze as Args),
         ];

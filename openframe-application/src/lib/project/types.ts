@@ -118,6 +118,10 @@ export interface Asset {
   height?: number;
   /** Average source frame rate; absent for audio and images. */
   fps?: number;
+  /** Seconds the video's frames sit past whole frames (n / fps), when they do:
+   * a file cut without encoding it again starts anywhere in a frame
+   * (lib/frameGrid.ts). Absent on files imported before it was measured. */
+  frameShift?: number;
   hasVideo: boolean;
   hasAudio: boolean;
   /** Bytes on disk, for the media panel. */
@@ -1057,10 +1061,12 @@ export type VideoClip = ClipBase &
     type: "video";
     stabilize?: Stabilize;
     cutout?: Cutout;
-    /** Premiere's Frame Blending: between two source frames (slow motion,
-     * or a source rate unlike the project's), mix them by where the frame
-     * falls instead of repeating one. */
-    frameBlend?: boolean;
+    /** What stands between two source frames (slow motion, or a source rate
+     * unlike the project's). true: the two mixed by where the frame falls,
+     * Premiere's Frame Blending. "flow": a picture made by moving pixels
+     * along the motion between them, Optical Flow (ADR-163). Absent: the
+     * nearer frame again. */
+    frameBlend?: boolean | "flow";
     /** The punch-in punch_in_cuts gave this piece of a cut-up shot
      * (lib/punchIn.ts, ADR-148): already in `transform`, kept so punching
      * in again starts from the piece's own framing. */

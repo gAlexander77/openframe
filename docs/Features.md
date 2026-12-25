@@ -820,10 +820,18 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   its source and later clips move with the new length. Or type the
   **Duration** (CapCut's) and the speed follows, the same source filling it.
   A video's extracted sound takes the same speed.
-- **Frame blending** (Speed > Playback; `set_frame_blending`; Premiere's
-  Time Interpolation): slow motion, or a source rate unlike the project's,
-  mixes neighboring source frames instead of repeating them, in preview
-  and export ([[ADR-051 Frame blending draws the layer twice from two cursors]]).
+- **Slow motion** (Speed > Playback; `set_frame_blending`; CapCut's Smooth
+  slow-mo, Premiere's Time Interpolation): what a slowed clip, or one whose
+  source rate is unlike the project's, shows between its frames. The same in
+  preview and export.
+  - **Blending** mixes the two neighbors
+    ([[ADR-051 Frame blending draws the layer twice from two cursors]]).
+  - **Optical flow** moves the pixels along the motion between them, so fast
+    motion stays single and sharp. Footage that holds each picture
+    for a few frames moves from one to the next, a cut inside the clip stays a cut, and reversed
+    clips and speed curves work. Where the motion cannot be followed (something
+    that crosses the frame in one step, a thin line whipping past), that part blends
+    ([[ADR-163 Optical flow is measured on the GPU, between the frames that differ]]).
 - **Curve** (CapCut's curve speed): None, Custom, Montage, Hero time,
   Bullet time, Jump cut, Flash in, Flash out, and a graph editor. The graph
   has a log speed axis from 0.1x to 10x, draggable points, add at the

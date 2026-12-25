@@ -63,7 +63,7 @@ Brand   { name?, colors: { primary, secondary, accent, background, text },
           fonts: { heading, body }, logos?: { main?, light?, dark?, icon? } (image asset ids),
           url?, tagline? }   (set_brand; a logo whose asset is gone is dropped on load)
 Asset   { id, kind: video|audio|image, name, src, proxy?, playbackProxy?, duration,
-          width?, height?, fps?, hasVideo, hasAudio, rotation?,
+          width?, height?, fps?, frameShift?, hasVideo, hasAudio, rotation?,
           sticker?, folder?, favorite?, speech?, role?, sound?, musicGrid? }   (sticker: the library sticker an image was drawn from;
           role: dialog|music|effects|ambience, what a file the app made is;
           sound: { id, seed? }, the built-in effect or ambience bed it was made from;
@@ -130,8 +130,10 @@ Clip    = video | audio | image | text | color | adjustment | compound   (see ty
             stagger?: 0..1 and order?: forward | backward | center | random:
             on a text clip the animation then plays per unit (src/lib/kinetic.ts)
           video clips may carry stabilize?: { level, from, rate, x[], y[], zoom }
-          video clips may carry frameBlend?: true (mix neighboring source frames)
             (per-source-frame moves onto the smooth path; src/lib/analysis/stabilize.ts)
+          video clips may carry frameBlend?: true | "flow" (between two source
+            frames, mix them, or move the picture along the motion between
+            them; a reader that predates "flow" mixes)
           visual clips may carry trackMatte?, motionBlur?, edge?, wiggle?,
             shadow?, border? and color clips shape? (see Graphics)
 ```

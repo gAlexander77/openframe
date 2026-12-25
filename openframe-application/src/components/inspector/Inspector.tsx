@@ -9,6 +9,7 @@ import { EQ_BANDS, fromDb, soundingClips, toDb } from "../../lib/audio";
 import { COMPRESSOR_PRESETS, compressorPreset } from "../../lib/compressor";
 import { crossfadeJoin } from "../../lib/crossfadeJoin";
 import { MATTE_MODELS } from "../../engine/cutout";
+import { player } from "../../engine/player";
 import { clipWindow, covers } from "../../lib/matte";
 import { ANIMATIONS, BLEND_MODES, EFFECTS, FILTERS, FONTS, TRANSITIONS } from "../../lib/catalog";
 import { DEFAULT_STAGGER, KINETIC_ORDERS, type KineticOrder } from "../../lib/kinetic";
@@ -792,7 +793,7 @@ function SpeedTab({ clip }: { clip: ops.TimedClip }) {
               <Toggle label="Change pitch" on={!!clip.changePitch} onChange={(v) => edit(v ? "Change pitch with speed" : "Keep pitch", (p) => ops.setChangePitch(p, [clip.id], v))} />
             </Row>
           )}
-          <p className="insp-hint">Speed curves and reverse work inside the compound clip: open it and set them on its clips.</p>
+          <p className="insp-hint">Speed curves, reverse and smooth slow motion work inside the compound clip: open it and set them on its clips.</p>
         </Section>
       </>
     );
@@ -808,15 +809,7 @@ function SpeedTab({ clip }: { clip: ops.TimedClip }) {
           <Row label="Reverse">
             <Toggle label="Reverse" on={!!clip.reverse} onChange={(v) => edit(v ? "Reverse" : "Play forward", (p) => retimeWithSound(p, clip.id, (q) => ops.setReverse(q, clip.id, v)))} />
           </Row>
-          {clip.type === "video" && !clip.reverse && (
-            <Row label="Frame blending">
-              <Toggle
-                label="Frame blending"
-                on={!!clip.frameBlend}
-                onChange={(v) => edit(v ? "Frame blending" : "No frame blending", (p) => runCommand(p, "set_frame_blending", { clip_ids: [clip.id], on: v }))}
-              />
-            </Row>
-          )}
+          {clip.type === "video" && <SmoothSlowMotion clip={clip} />}
           {hasSound && (
             <Row label="Change pitch">
               <Toggle label="Change pitch" on={!!clip.changePitch} onChange={(v) => edit(v ? "Change pitch with speed" : "Keep pitch", (p) => ops.setChangePitch(p, [clip.id], v))} />
@@ -825,6 +818,28 @@ function SpeedTab({ clip }: { clip: ops.TimedClip }) {
           <p className="insp-hint">{clip.changePitch ? "Pitch follows speed, like tape. The Audio tab’s Pitch adds a separate shift." : "Voices keep their pitch at any speed. Set a separate Pitch shift in Audio."}</p>
         </Section>
       )}
+    </>
+  );
+}
+
+/** What stands between a slowed clip's frames (CapCut's Smooth slow-mo). */
+function SmoothSlowMotion({ clip }: { clip: VideoClip }) {
+  const step = useEditor((s) => (clip.speed * (ops.getAsset(s.project, clip.assetId)?.fps ?? 0) * s.project.fps.den) / s.project.fps.num);
+  const value = clip.frameBlend === "flow" ? "flow" : clip.frameBlend && !clip.reverse ? "blend" : "off";
+  // Whole source frames on every frame: there is nothing between to show.
+  const whole = !clip.speedCurve && step > 0.99 && Math.abs(step - Math.round(step)) < 0.01;
+  const hint = value === "off" ? null
+    : whole ? "Nothing to fill in at this speed: every frame shown is one of the file’s own. Slow the clip down."
+      : value === "flow" && !player.drawsFlow ? "This graphics driver cannot follow motion, so frames are blended instead."
+        : value === "flow" ? "Moves the picture along its motion. Where it cannot follow, frames blend." : null;
+  const set = (v: string) =>
+    edit(v === "flow" ? "Optical flow" : v === "blend" ? "Frame blending" : "No smooth slow motion", (p) => runCommand(p, "set_frame_blending", { clip_ids: [clip.id], on: v !== "off", method: v === "flow" ? "flow" : "blend" }));
+  return (
+    <>
+      <Row label="Slow motion">
+        <Segmented value={value} onChange={set} options={[{ value: "off", label: "Off" }, ...(clip.reverse ? [] : [{ value: "blend", label: "Blending" }]), { value: "flow", label: "Optical flow" }]} />
+      </Row>
+      {hint && <p className="insp-hint">{hint}</p>}
     </>
   );
 }

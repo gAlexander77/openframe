@@ -57,8 +57,10 @@ export function upcomingEntries(p: Project, f: number, horizon: number): Entry[]
 }
 
 /** One decoder to prepare: a clip's picture (lane 1 is frame blending's
- * second cursor), or its background matte. `time` is the source time the
- * renderer will ask for first; `pixels` sizes its frames. */
+ * and optical flow's second cursor), or its background matte. `time` is the
+ * source time the renderer will ask for first; `pixels` sizes its frames.
+ * `flow`: the plan's two times, which the engine moves to the pictures
+ * either side of a held one. */
 export interface Target {
   kind: "video" | "matte";
   clipId: Id;
@@ -69,6 +71,7 @@ export interface Target {
   src?: string;
   pixels: number;
   fps: number;
+  flow?: { time: number; next: { time: number; w: number } };
 }
 
 /** The decoders an entry needs on its first frame: its own picture, or for
@@ -89,10 +92,11 @@ export function layerTargets(p: Project, layer: Layer): Target[] {
       const pixels = (a?.width ?? 1920) * (a?.height ?? 1080);
       const fps = a?.fps || 30;
       const reverse = !!s.reverse;
-      const base = { clipId: l.clipId, assetId: s.assetId, reverse, pixels, fps, src: a?.proxy ?? a?.src };
+      const base = { clipId: l.clipId, assetId: s.assetId, reverse, pixels, fps, src: a?.proxy ?? a?.src, ...(s.next?.flow ? { flow: { time: s.time, next: s.next } } : {}) };
       out.push({ ...base, kind: "video", lane: 0, time: s.time });
       if (s.next) out.push({ ...base, kind: "video", lane: 1, time: s.next.time });
       if (l.matte) out.push({ ...base, kind: "matte", lane: 0, time: l.matte.time, src: l.matte.src });
+      if (l.matte && s.next?.flow) out.push({ ...base, kind: "matte", lane: 1, time: l.matte.time + s.next.time - s.time, src: l.matte.src });
     }
   }
   return out;

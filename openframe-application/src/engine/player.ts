@@ -18,6 +18,7 @@ import { projectWork } from "../state/projectWork";
 import type { VideoSample } from "mediabunny";
 import { cropClips, NO_CROP } from "../lib/crop";
 import { exportRange } from "../lib/export";
+import { frameGrid } from "../lib/frameGrid";
 import { MOTION_SAMPLES } from "../lib/motionBlur";
 import { getAsset, projectDuration } from "../lib/project/ops";
 import type { Id, Project, VisualClip } from "../lib/project/types";
@@ -29,6 +30,7 @@ import { store, type EditorState } from "../state/store";
 import { audibleTime, audioContext, masterBus, setMonitorMuted, scheduleAudio, type Schedule } from "./audio";
 import { Compositor, type SourceImage } from "./compositor";
 import { ReverseCursor, VideoCursor, type HeldFrame, type ReverseOptions } from "./cursor";
+import { HeldFrames } from "./heldFrames";
 import { loadPlanLuts } from "./luts";
 import { borrowImage, mediaForSrc, type MediaFile } from "./media";
 import { rasterizeText } from "./text";
@@ -42,7 +44,11 @@ interface CursorEntry {
 /** Resolved pixels for one plan, ready for a synchronous compositor pass.
  * `matte` is the clip's background matte frame (Remove BG, ADR-033): a
  * borrowed sample, or a held frame for a reversed clip. */
-export type Resolved = Map<Id, { sample?: VideoSample; frame?: HeldFrame; matte?: VideoSample | HeldFrame; bitmap?: ImageBitmap; key?: string; next?: { sample: VideoSample; w: number } }>;
+export type Resolved = Map<Id, { sample?: VideoSample; frame?: HeldFrame; matte?: VideoSample | HeldFrame; bitmap?: ImageBitmap; key?: string; next?: { picture: VideoSample | HeldFrame; w: number; flow?: true; matte?: VideoSample | HeldFrame } }>;
+
+/** Bytes one window of a reversed clip's second cursor may hold: half the
+ * first's, since it runs a frame or a held picture beside it. */
+const SECOND_BUDGET = 96 * 2 ** 20;
 
 /** Decode cursors keyed by clip, shared shape for preview and export.
  * Reversed clips get a ReverseCursor; `reverse` sets the size it holds
@@ -53,6 +59,7 @@ export class CursorPool {
   get size() { return this.map.size; }
   get memoryBytes() { return [...this.map.values()].reduce((n, e) => n + (e.resolved?.memoryBytes ?? 0), 0); }
   private map = new Map<string, CursorEntry>();
+  private held = new Map<string, HeldFrames>();
   private imageReleases: (() => void)[] = [];
   private imageGeneration = 0;
   private generation = 0;
@@ -70,23 +77,35 @@ export class CursorPool {
 
   constructor(private reverse: ReverseOptions = {}, private purpose: SourcePurpose | (() => SourcePurpose) = "export", private playbackOn: () => boolean = () => true) {}
 
-  /** `lane` 1 is a clip's second cursor, for frame blending's next frame:
-   * one cursor holds one sample, so two frames need two. */
+  /** `lane` 1 is a clip's second cursor, for frame blending's and optical
+   * flow's next frame: one cursor holds one sample, so two frames need two. */
   get(p: Project, clipId: Id, assetId: Id, lane = 0): Promise<VideoCursor | null> {
-    return this.forAsset(p, lane ? `${clipId}#${lane}` : clipId, assetId, false) as Promise<VideoCursor | null>;
+    return this.forAsset(p, clipId, assetId, false, lane) as Promise<VideoCursor | null>;
   }
 
-  getReverse(p: Project, clipId: Id, assetId: Id): Promise<ReverseCursor | null> {
-    return this.forAsset(p, clipId, assetId, true) as Promise<ReverseCursor | null>;
+  getReverse(p: Project, clipId: Id, assetId: Id, lane = 0): Promise<ReverseCursor | null> {
+    return this.forAsset(p, clipId, assetId, true, lane) as Promise<ReverseCursor | null>;
+  }
+
+  /** The frames optical flow draws between at a plan's source: its own two,
+   * or the pictures either side of a held one. */
+  async pair(p: Project, src: { assetId: Id; time: number; reverse?: true }, next: { time: number; w: number }) {
+    const asset = getAsset(p, src.assetId);
+    const grid = asset && frameGrid(asset);
+    if (!grid) return { from: src.time, to: next.time, w: next.w };
+    let held = this.held.get(asset.src);
+    if (!held) this.held.set(asset.src, (held = new HeldFrames(asset)));
+    livePools.add(this);
+    return held.pair(Math.floor(grid.at(src.time)) + next.w, !!src.reverse);
   }
 
   /** The cursor over a clip's background matte, read backward for a
    * reversed clip; a matte made again (a new file) gets a new cursor. */
-  matte(clipId: Id, src: string, reverse: boolean): Promise<VideoCursor | ReverseCursor | null> {
-    return this.open(JSON.stringify([clipId, "matte", src, reverse]), () => mediaForSrc(src), reverse);
+  matte(clipId: Id, src: string, reverse: boolean, lane = 0): Promise<VideoCursor | ReverseCursor | null> {
+    return this.open(JSON.stringify([clipId, "matte", src, reverse, lane]), () => mediaForSrc(src), reverse, lane);
   }
 
-  private async forAsset(p: Project, clipId: Id, assetId: Id, reverse: boolean) {
+  private async forAsset(p: Project, clipId: Id, assetId: Id, reverse: boolean, lane: number) {
     const generation = this.generation;
     const asset = getAsset(p, assetId);
     if (asset) await checkPlaybackProxy(asset);
@@ -95,14 +114,14 @@ export class CursorPool {
     const purpose = typeof this.purpose === "function" ? this.purpose() : this.purpose;
     const src = asset ? sourceForPurpose(asset, purpose, this.playbackOn()) : undefined;
     const fingerprint = asset && src === asset.src ? originalFingerprint(asset) : undefined;
-    return this.open(JSON.stringify([clipId, src, fingerprint, reverse]), () => asset && src ? mediaForSrc(src, fingerprint).catch((e) => {
+    return this.open(JSON.stringify([clipId, src, fingerprint, reverse, lane]), () => asset && src ? mediaForSrc(src, fingerprint).catch((e) => {
       if (generation !== this.generation || src !== asset.playbackProxy?.src) throw e;
       missingPlaybackProxy(asset);
       return mediaForSrc(asset.proxy ?? asset.src, asset.proxy ? undefined : originalFingerprint(asset));
-    }) : null, reverse);
+    }) : null, reverse, lane);
   }
 
-  private open(key: string, media: () => Promise<MediaFile> | null, reverse: boolean) {
+  private open(key: string, media: () => Promise<MediaFile> | null, reverse: boolean, lane: number) {
     let e = this.map.get(key);
     if (!e) {
       const m = media();
@@ -110,7 +129,7 @@ export class CursorPool {
         ? m.then((f) => {
             if (!f.videoSink || !f.keySink) { f.release(); return null; }
             if (!reverse) return new VideoCursor(f.videoSink, f.keySink, f.videoStart, f.release);
-            return new ReverseCursor(f.videoSink, f.keySink, f.videoStart, { width: f.width, height: f.height }, this.reverse, f.release);
+            return new ReverseCursor(f.videoSink, f.keySink, f.videoStart, { width: f.width, height: f.height }, lane ? { ...this.reverse, budget: SECOND_BUDGET } : this.reverse, f.release);
           })
         : Promise.resolve(null);
       e = { cursor: cursor.catch(() => null), used: 0 };
@@ -141,6 +160,8 @@ export class CursorPool {
     this.releaseImages();
     for (const e of this.map.values()) void e.cursor.then((c) => c?.dispose());
     this.map.clear();
+    for (const h of this.held.values()) h.dispose();
+    this.held.clear();
   }
 }
 
@@ -157,19 +178,25 @@ export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorP
       if (src.kind === "video") {
         const m = l.matte;
         const reverse = !!src.reverse;
-        const n = src.next;
-        const [picture, matte, next] = await Promise.all([
-          reverse
-            ? pool.getReverse(p, l.clipId, src.assetId).then((c) => c?.frameAt(src.time) ?? null)
-            : pool.get(p, l.clipId, src.assetId).then((c) => c?.frameAt(src.time) ?? null),
-          m ? pool.matte(l.clipId, m.src, reverse).then((c): Promise<VideoSample | HeldFrame | null> | null => c?.frameAt(m.time) ?? null) : null,
-          n ? pool.get(p, l.clipId, src.assetId, 1).then((c) => c?.frameAt(n.time) ?? null) : null,
+        const flow = src.next?.flow;
+        const n = !src.next ? null : flow ? await pool.pair(p, src, src.next) : { from: src.time, to: src.next.time, w: src.next.w };
+        type Frame = VideoSample | HeldFrame | null;
+        const frame = (time: number, lane: number) =>
+          (reverse ? pool.getReverse(p, l.clipId, src.assetId, lane) : pool.get(p, l.clipId, src.assetId, lane)).then((c): Promise<Frame> | null => c?.frameAt(time) ?? null);
+        // Matte frames lie at their picture's time less where the matte starts.
+        const matteAt = (time: number, lane: number) =>
+          m ? pool.matte(l.clipId, m.src, reverse, lane).then((c): Promise<Frame> | null => c?.frameAt(m.time + time - src.time) ?? null) : null;
+        const [picture, matte, next, nextMatte] = await Promise.all([
+          frame(n?.from ?? src.time, 0),
+          matteAt(n?.from ?? src.time, 0),
+          n ? frame(n.to, 1) : null,
+          n && flow ? matteAt(n.to, 1) : null,
         ]);
         if (picture)
           out.set(l.clipId, {
             ...(reverse ? { frame: picture as HeldFrame } : { sample: picture as VideoSample }),
             matte: matte ?? undefined,
-            ...(next && n ? { next: { sample: next, w: n.w } } : {}),
+            ...(next && n ? { next: { picture: next, w: n.w, ...(flow ? { flow, matte: nextMatte ?? undefined } : {}) } } : {}),
           });
       } else if (src.kind === "image") {
         const asset = getAsset(p, src.assetId);
@@ -194,16 +221,20 @@ export function sourceImages(resolved: Resolved, width: number, height: number) 
     const r = resolved.get(l.clipId);
     if (!r) return null;
     if (r.bitmap) return { image: r.bitmap, width: r.bitmap.width, height: r.bitmap.height, rotation: 0, key: r.key };
-    const matte = r.matte && ("image" in r.matte ? r.matte.image : r.matte.toCanvasImageSource());
-    if (r.frame) return { image: r.frame.image, width: r.frame.width, height: r.frame.height, rotation: r.frame.rotation, matte };
+    const pixels = (f: VideoSample | HeldFrame) => ("image" in f ? f.image : f.toCanvasImageSource());
+    const matte = r.matte && pixels(r.matte);
+    const n = r.next;
+    // The two frames themselves name the pair: a cursor hands out the same
+    // one for as long as it shows.
+    const next = n && { next: { image: pixels(n.picture), w: n.w, ...(n.flow ? { flow: [r.frame?.image ?? r.sample!, "image" in n.picture ? n.picture.image : n.picture] as [object, object], matte: n.matte && pixels(n.matte) } : {}) } };
+    if (r.frame) return { image: r.frame.image, width: r.frame.width, height: r.frame.height, rotation: r.frame.rotation, matte, ...next };
     const s = r.sample!;
     const image = s.toCanvasImageSource();
     // A raw VideoFrame is in coded orientation: rotate it in the quad. A
     // canvas from mediabunny already has rotation applied.
     const raw = typeof VideoFrame !== "undefined" && image instanceof VideoFrame;
     const turns = raw ? (((s.rotation / 90) % 4) as 0 | 1 | 2 | 3) : 0;
-    const next = r.next ? { image: r.next.sample.toCanvasImageSource(), w: r.next.w } : undefined;
-    return { image, width: s.displayWidth, height: s.displayHeight, rotation: turns, matte, ...(next ? { next } : {}) };
+    return { image, width: s.displayWidth, height: s.displayHeight, rotation: turns, matte, ...next };
   };
 }
 
@@ -364,7 +395,7 @@ export class Player {
     // use otherwise compiled inside a playback frame (about 0.4 s on
     // ANGLE/D3D11), long enough to skip a short transition at its cut.
     const comp = this.compositor!;
-    void comp.warm().catch((e) => console.warn("viewer shaders:", e));
+    void comp.warm(true).catch((e) => console.warn("viewer shaders:", e));
   }
 
   /** The canvas's on-screen size changed (device pixels). */
@@ -376,6 +407,11 @@ export class Player {
 
   get playing() {
     return this.rate !== 0;
+  }
+
+  /** Whether this machine can draw optical flow (true until a viewer says). */
+  get drawsFlow() {
+    return this.compositor?.drawsFlow ?? true;
   }
 
   /** Resolves when no frame is pending or drawing. */
@@ -533,8 +569,8 @@ export class Player {
   }
 
   private cursorFor(p: Project, t: Target): Promise<VideoCursor | ReverseCursor | null> {
-    if (t.kind === "matte") return this.pool.matte(t.clipId, t.src!, t.reverse);
-    return t.reverse ? this.pool.getReverse(p, t.clipId, t.assetId) : this.pool.get(p, t.clipId, t.assetId, t.lane);
+    if (t.kind === "matte") return this.pool.matte(t.clipId, t.src!, t.reverse, t.lane);
+    return t.reverse ? this.pool.getReverse(p, t.clipId, t.assetId, t.lane) : this.pool.get(p, t.clipId, t.assetId, t.lane);
   }
 
   /** Look up how far each target's first frame is from its key frame. */
@@ -557,7 +593,16 @@ export class Player {
     const cursors = prep.targets.map((t) => this.cursorFor(p, t));
     prep.state = "running";
     const t0 = performance.now();
-    void Promise.all(cursors.map((c, i) => c.then((cur): Promise<unknown> | undefined => cur?.frameAt(prep.targets[i].time)))).then(
+    // Optical flow may start at another frame than the plan's: the picture held there.
+    const timeOf = async (t: Target) => {
+      if (!t.flow) return t.time;
+      const { from, to } = await this.pool.pair(p, { assetId: t.assetId, time: t.flow.time, ...(t.reverse ? { reverse: true as const } : {}) }, t.flow.next);
+      return t.time + (t.lane ? to - t.flow.next.time : from - t.flow.time);
+    };
+    void Promise.all(cursors.map(async (c, i) => {
+      const [cur, time] = await Promise.all([c, timeOf(prep.targets[i])]);
+      await cur?.frameAt(time);
+    })).then(
       () => {
         prep.state = "ready";
         const ms = performance.now() - t0;

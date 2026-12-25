@@ -31,6 +31,8 @@ import { blurPlan, blurSigma, glowSigma, usesGlowPyramid, usesPyramid } from "..
 import { bakeCurves } from "../lib/curves";
 import type { GradeParams } from "../lib/grade";
 import { fit1d, type Lut } from "../lib/lut";
+import { FrameFlow } from "./flow";
+import { FLOW_PROGRAMS } from "./flowShaders";
 import { lutFor } from "./luts";
 import type { Placement } from "../lib/motionBlur";
 import type { BlendMode, Border, DropShadow, MatteMode, Mask } from "../lib/project/types";
@@ -85,9 +87,12 @@ export interface SourceImage {
   /** Remove background: this frame's matte (luma = alpha), covering the
    * whole source in display orientation (ADR-033). */
   matte?: TexImageSource;
-  /** Frame blending: the following frame (same size and turn) and its
-   * share, drawn over this one as (1 - w) * this + w * next. */
-  next?: { image: TexImageSource; w: number };
+  /** The following frame (same size and turn) and its share. Frame
+   * blending draws it over this one as (1 - w) * this + w * next; with
+   * `flow`, optical flow draws the picture w of the way between the two
+   * (ADR-163). `flow` stands for the pair, so its motion is measured once;
+   * `matte` is the next frame's. */
+  next?: { image: TexImageSource; w: number; flow?: [object, object]; matte?: TexImageSource };
 }
 
 type Program = { prog: WebGLProgram; loc: Map<string, WebGLUniformLocation | null> };
@@ -216,6 +221,9 @@ export class Compositor {
    * size; level 0 is full size, each next one half the last. One set for
    * every nesting level: a blur finishes before anything else draws. */
   private pyramid: { w: number; h: number; a: Target; b: Target }[] = [];
+  /** Optical flow, made on first use; null where the platform cannot
+   * render to half floats, which blends the two frames instead. */
+  private flow: FrameFlow | null | undefined;
   /** The border's jump flood ping-pongs between these (ADR-099), made on first use. */
   private flood: [Target, Target] | null = null;
   /** startRead's copy of the shown frame, on first use, and its I420 bytes. */
@@ -273,7 +281,7 @@ export class Compositor {
     const targets = (fullTargets * 4 + (this.accum ? 8 : 0) + (this.shown ? 4 : 0) + (this.i420 ? 1.5 : 0)) * this.width * this.height;
     const pyramid = this.pyramid.reduce((n, lv) => n + lv.w * lv.h * 8, 0);
     const luts = [...this.lutTextures.values()].reduce((n, l) => n + (l.lut.size ** 3) * 6, 0);
-    return targets + pyramid + luts + this.sourceTextures.bytes + this.slotBytes.reduce((n, b) => n + b, 0) + this.curveTextures.size * 1024
+    return targets + pyramid + luts + (this.flow?.memoryBytes ?? 0) + this.sourceTextures.bytes + this.slotBytes.reduce((n, b) => n + b, 0) + this.curveTextures.size * 1024
       + (this.small ? this.small.w * this.small.h * 4 : 0) + (this.compareBitmap ? this.compareBitmap.width * this.compareBitmap.height * 4 : 0);
   }
 
@@ -322,9 +330,10 @@ export class Compositor {
    * its first render: ~300 ms of main thread on ANGLE/D3D11 (measured with
    * the library previews). With KHR_parallel_shader_compile the driver
    * compiles them off this thread and this only polls between frames;
-   * without it, each still gets its own macrotask.
+   * without it, each still gets its own macrotask. `flow`: optical flow's
+   * programs too, half a second of compiling.
    */
-  async warm(): Promise<void> {
+  async warm(flow = false): Promise<void> {
     if (this.disposed) return;
     const gl = this.gl;
     const ext = gl.getExtension("KHR_parallel_shader_compile") as { COMPLETION_STATUS_KHR: number } | null;
@@ -347,6 +356,7 @@ export class Compositor {
       ["border:step", FULLSCREEN_VS, FLOOD_STEP_FS],
       ["border", FULLSCREEN_VS, BORDER_FS],
       ...Object.entries(EFFECT_SHADERS).map(([k, fs]): [string, string, string] => [`fx:${k}`, FULLSCREEN_VS, fs]),
+      ...(flow ? Object.entries(FLOW_PROGRAMS) : []).map(([k, [vs, fs]]): [string, string, string] => [`flow:${k}`, vs, fs]),
     ];
     const pending = all.filter(([k]) => !this.programs.has(k)).map(([key, vs, fs]) => ({ key, ...this.startProgram(vs, fs) }));
     const frame = () => new Promise((r) => setTimeout(r, 16));
@@ -876,6 +886,23 @@ export class Compositor {
     return tex;
   }
 
+  /** Whether optical flow can be drawn here. */
+  get drawsFlow() { return FrameFlow.works(this.gl); }
+
+  /** The picture between `src` and its next frame, moved along the motion
+   * between them; null when there is none to make. */
+  private flowed(src: SourceImage) {
+    const { next } = src, gl = this.gl;
+    if (!next?.flow || next.w < 0.005) return null;
+    if (this.flow === undefined) {
+      this.flow = this.drawsFlow ? new FrameFlow(gl, this.quad, (k) => this.use(this.program(`flow:${k}`, FLOW_PROGRAMS[k][0], FLOW_PROGRAMS[k][1]))) : null;
+    }
+    const [a, b] = next.flow;
+    const got = this.flow?.draw({ a, b, images: [src.image, next.image], ...(src.matte && next.matte ? { mattes: [src.matte, next.matte] } : {}) }, next.w);
+    gl.bindVertexArray(this.vao);
+    return got ?? null;
+  }
+
   /** Draw one layer's source into `out` (cleared first). With motion
    * blur, it is drawn at each shutter placement into the half-float target
    * at its share of the opacity, and the sum copied into `out` (ADR-058). */
@@ -887,8 +914,11 @@ export class Compositor {
     // the layer's own textures are bound.
     const samples = layer.motion && layer.motion.length > 1 ? layer.motion : null;
     const acc = samples ? this.accumTarget() : null;
+    // Optical flow makes the in-between picture first, in passes of its own;
+    // it is then the layer's only source.
+    const flowed = src && !isRendered(src) ? this.flowed(src) : null;
     // Frame blending's next frame uploads first, while unit 0 is free.
-    const next = src && !isRendered(src) ? src.next : undefined;
+    const next = src && !isRendered(src) && !flowed && (src.next?.w ?? 0) >= 0.005 ? src.next : undefined;
     gl.activeTexture(gl.TEXTURE0);
     const nextTex = next && src && !isRendered(src) ? this.sourceTexture({ ...src, image: next.image, key: undefined, next: undefined } as SourceImage, slot + NEXT_SLOTS, fresh) : null;
     const shape = layer.source.kind === "shape" ? layer.source.shape : undefined;
@@ -991,7 +1021,7 @@ export class Compositor {
       this.bindTex(0, mainTex, u("u_tex"));
       gl.uniform2f(u("u_texel"), 1 / W, 1 / H);
     } else if (src && !solid && !shape) {
-      mainTex = this.sourceTexture(src, slot, fresh);
+      mainTex = flowed?.picture ?? this.sourceTexture(src, slot, fresh);
       this.bindTex(0, mainTex, u("u_tex"));
       const tw = src.rotation % 2 ? src.height : src.width;
       const th = src.rotation % 2 ? src.width : src.height;
@@ -1002,7 +1032,8 @@ export class Compositor {
     const matte = src && !isRendered(src) ? src.matte : undefined;
     gl.uniform1i(u("u_matteOn"), matte ? 1 : 0);
     gl.activeTexture(gl.TEXTURE4);
-    if (matte) {
+    if (flowed?.matte) gl.bindTexture(gl.TEXTURE_2D, flowed.matte);
+    else if (matte) {
       gl.bindTexture(gl.TEXTURE_2D, (this.matteTextures[slot] ??= this.makeTexture()));
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, matte);
     } else gl.bindTexture(gl.TEXTURE_2D, this.blank());
@@ -1180,13 +1211,14 @@ export class Compositor {
     this.draw();
   }
 
-  /** The composite of one whole frame; path masks it did not use are dropped. */
+  /** The composite of one whole frame; path masks and motions it did not use are dropped. */
   private compositeFrame(plan: PlanItem[], sources: (l: Layer) => SourceImage | null): Target {
     this.usedPathMasks.clear();
     const accum = this.composite(plan, sources, 0, { n: 0 });
     for (const [id, cached] of this.pathMasks) if (!this.usedPathMasks.has(id)) {
       this.gl.deleteTexture(cached.tex); this.pathMasks.delete(id);
     }
+    this.flow?.sweep();
     return accum;
   }
 
@@ -1507,6 +1539,7 @@ export class Compositor {
    * programs usable for the next project. */
   releaseProject() {
     this.freeTargets(); this.clearCompare(); this.sourceTextures.clear();
+    this.flow?.dispose(); this.flow = undefined;
     for (const tex of [...this.slotTextures, ...this.matteTextures, ...this.curveTextures.values()]) this.gl.deleteTexture(tex);
     for (const { tex } of this.lutTextures.values()) this.gl.deleteTexture(tex);
     for (const { tex } of this.pathMasks.values()) this.gl.deleteTexture(tex);
@@ -1530,6 +1563,7 @@ export class Compositor {
     liveCompositors.delete(this);
     const gl = this.gl;
     this.freeTargets();
+    this.flow?.dispose(); this.flow = undefined;
     this.clearCompare();
     for (const tex of [...this.slotTextures, ...this.matteTextures, ...this.curveTextures.values()]) gl.deleteTexture(tex);
     for (const { tex } of this.lutTextures.values()) gl.deleteTexture(tex);
