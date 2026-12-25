@@ -1,0 +1,77 @@
+# ADR-173: Nothing in the background competes with playback
+
+- **Date**: 2026-12-24 · **Status**: accepted
+
+## Context
+
+A one-minute 1080x1920 edit at 60 fps, 104 clips from 27 files, dropped 14 to
+30% of its frames in the desktop app's viewer. Drawing was not the reason: a
+frame took 0.9 ms of the page's time, waiting for its pictures included. The
+GPU process was busy for 3.9 of every 4 seconds, and not with the viewer:
+
+- **Timeline thumbnails.** Two files at a time were decoded for their strips,
+  while playing as well as paused, and again each time the project was opened,
+  since strips lasted for the session. Opening this one decoded 52,000 frames
+  over 80 seconds. The strips' budget (64 MiB) held 8 files at full detail; past
+  that, each strip made dropped another that the timeline asked for again, so a
+  larger project never settled. 31 files held 8 strips and were still decoding
+  after 160,000 frames.
+- **Retimed sound** ([[ADR-028 Reverse and retimed sound are made in the engine]]).
+  Half a second of it is made at a time, 45 ms of work on the thread that draws:
+  slowed, ramped, reversed and pitched clips missed two or three refreshes twice
+  a second.
+
+## Decision
+
+- **A strip's pictures are decoded only while nothing plays** (`quiet` in
+  `engine/thumbs.ts`). Waveforms are not held back, and go before the strips:
+  they are quick, and a cut to the sound needs them.
+- **A finished strip and waveform are kept on this computer**, in the browser's
+  Cache storage under `timeline-thumbs`: a strip as one JPEG sheet (about 300
+  KB), a waveform as its numbers. The key is the file's place, size and length,
+  so a file replaced under its name is made again. Past 600 entries the oldest
+  go. Where there is no such storage they last for the session, as before.
+- **Every file of a project gets its share of the strips' budget** (now 192
+  MiB): past 24 files each holds one picture in two, then in three (`oneIn`),
+  and none pushes another out.
+- **Retimed sound is made in a worker** (`lib/retime.ts`, run by
+  `engine/retime.worker.ts`), from the clip's own values, so its samples are the
+  ones the page made. A clip that starts sounding before the worker is up stays
+  on the page, as does one the worker fails.
+
+## Measured
+
+Frames dropped in 4 seconds (228 frames) of that edit, in the desktop app on a
+57 Hz screen, which cannot show 12 of them:
+
+| | Before | After |
+|---|---|---|
+| Seconds after opening | 34 to 73 | 27 to 45 |
+| Half a minute later | 46 to 78 | 15 to 19 |
+| Frames decoded for thumbnails, opened again | 52,231 | 0 |
+| Waveforms there after | 80 s | 5 s, then at once |
+
+In a headless browser at 1080p30, dropped in 3 seconds of a speed ramp and of
+the same ramp reversed: 3 to 13 and 5 to 27 before, 0 and 1 to 3 after (five
+runs).
+
+## Considered and left out
+
+- **Rust for the stretch.** The web build needs it too, and the cost was the
+  thread it ran on: 45 ms in every 500 is nothing on another one.
+- **Strips from key frames only**, some fifty times less decoding: a strip would
+  show the shot before a cut for up to 4 seconds. Worth it once files are kept
+  anyway only for the first look at a very long file.
+- Holding exports or analyses back during playback: a person started those.
+
+## Consequences
+
+- A file imported while something plays has no strip or card picture until it
+  stops.
+- The first play of a session still starts about 0.3 s late, while the sound
+  device opens; the picture waits for it. Just after the app starts, its first
+  second can also lose frames to the browser compiling shaders of its own.
+- Reversed footage waits up to 0.2 s if played the instant it is reversed: the
+  stretch below is still being decoded.
+- `scripts/drive/thumbs.js` holds the rules, and `speed.js` and `frame-blend.js`
+  now judge the second play, not the browser's first.

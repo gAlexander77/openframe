@@ -729,7 +729,9 @@ running jobs and releases cached answers. `elapsed_seconds` and
 `quiet_seconds` show total time and time since the last progress update.
 
 **Long editing sessions:** thumbnails and analysis features are cached within
-byte budgets. Older entries regenerate when needed. Speech and background
+byte budgets. Older entries regenerate when needed. The timeline's thumbnails
+and waveforms are also kept on this computer, so a project opened again shows
+them at once; for a new file they are made while nothing plays. Speech and background
 models unload after two idle minutes, so the next use may take a little
 longer to start; downloaded weights remain available offline. Back to home
 or opening another project releases the previous project's working caches

@@ -316,6 +316,8 @@ export async function pickAndImport(): Promise<Asset[]> {
   return files.length ? importFiles(files, signal) : [];
 }
 
+platform.onNotKept?.((name) => toast(`${name} could not be kept in this browser: its storage is full, or this is a private window. It works until you leave this page; after that, import it again.`, "error", 12_000));
+
 /** Capture ownership before copying/adopting browser files, too. */
 export async function adoptAndImport(files: File[], signal = projectWork.capture()): Promise<Asset[]> {
   return importFiles(await platform.adoptFiles(files), signal);

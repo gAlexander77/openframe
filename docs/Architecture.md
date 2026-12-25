@@ -79,13 +79,13 @@ a clock, so no frame is ever dropped
 | `engine/flow.ts`, `engine/flowShaders.ts`, `engine/heldFrames.ts`, `lib/render/inBetween.ts` | Optical flow: the motion between two frames and the picture on the way, in passes the compositor runs before the layer's; which frames of a file repeat, and so which two to draw between (ADR-163) |
 | `engine/cursor.ts` | One decoder per clip; scrub and play; reversed clips in backward windows |
 | `engine/player.ts` | Preview loop, transport, shuttle, a silent bounded run (`preview`) |
-| `engine/audio.ts` | Web Audio scheduling and the audible clock; retimed sound in blocks (`lib/stretch.ts`) |
+| `engine/audio.ts` | Web Audio scheduling and the audible clock; retimed sound in blocks, made in a worker (`lib/retime.ts`, `lib/stretch.ts`, `engine/retime.ts`) |
 | `lib/soundFx.ts`, `engine/soundFx.ts` | A clip's filters, echo, reverb and tape stop: values, impulse responses, time warp; the nodes (ADR-060) |
 | `engine/mixdown.ts` | The mix rendered offline in pre-rolled windows, for export and `measure_loudness` |
 | `lib/soundGraphic.ts`, `lib/analysis/spectrum.ts`, `engine/soundLevels.ts`, `engine/soundLevels.worker.ts` | Audio visualizers: the looks and what each listens to, the spectrum and loudness of a stretch of the mix, measured once in a worker and kept until the sound changes; `resolveSources` puts the heights in the plan (ADR-171) |
 | `lib/analysis/truePeak.ts`, `lib/analysis/delivery.ts`, `state/delivery.ts` | True peak, loudness range, delivery specs, the export limiter's plan, the loudness report (ADR-061) |
 | `lib/music/*`, `engine/music.worker.ts`, `state/music.ts` | generate_music: theory, styles, the arranger (form, fit, chords, hook, events), instruments, the mix and master, measurements, the cue sheet; rendered in a worker, imported and placed (ADR-085, ADR-086) |
-| `engine/thumbs.ts` | Filmstrips and waveform peaks |
+| `engine/thumbs.ts` | Filmstrips and waveform peaks: made while nothing plays, kept between sessions (ADR-173) |
 | `engine/compoundThumbs.ts` | Compound clips' filmstrips (the nested timeline rendered offscreen) and mixed peaks |
 | `engine/export.ts` | The export loop, codec choice, audio windows; stills (`exportStills`: the frames `preview_frame` and the contact sheets show, at the size asked) |
 | `lib/brandKit.ts`, `lib/ads.ts`, `lib/versions.ts` | Ads: the brand kit and text roles, the readable text floor; ad elements laid out in the safe area; an ad's other shapes, cut-downs and textless master, groups fitted as one (ADR-063) |

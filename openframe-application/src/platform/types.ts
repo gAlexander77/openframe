@@ -111,6 +111,9 @@ export interface Platform {
    * going offline. Null when it is over URL_COPY_LIMIT (it stays linked);
    * throws when the address or the storage fails. */
   adoptUrl?(url: string, name: string, onProgress?: (fraction: number) => void): Promise<ImportedFile | null>;
+  /** Web: a picked file could not be copied into the browser's storage (it
+   * is full, or the window is private), so it is there until the page goes. */
+  onNotKept?(cb: (name: string) => void): void;
   /** Web: delete the copy kept of a file that turned out not to be media.
    * Only a copy made this session goes: anything else may be a project's. */
   discard?(src: string): Promise<void>;

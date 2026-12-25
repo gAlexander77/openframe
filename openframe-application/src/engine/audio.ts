@@ -7,7 +7,7 @@
 //
 // Ramps, reverse and pitch-kept speed changes cannot be a node's
 // playbackRate: the engine renders those clips itself in short blocks
-// (lib/stretch.ts) and schedules each block at rate 1 (ADR-028), as it
+// (lib/retime.ts) and schedules each block at rate 1 (ADR-028), as it
 // does a tape stop's slowing tail. A clip's sound design (filters, echo,
 // reverb) is built by engine/soundFx.ts into the same chain (ADR-060).
 
@@ -17,12 +17,13 @@ import { meterLevels } from "../lib/mixer";
 import type { AudioBufferSink } from "mediabunny";
 import { busEnvelope, continuousSoundRuns, EQ_BANDS, panEnvelope, sharedChains, soundBuses, soundEnvelope, soundingClips, soundPanAt, soundSpan, type BusHop } from "../lib/audio";
 import { kWeighting } from "../lib/analysis/loudness";
-import { getAsset, sourceOffset } from "../lib/project/ops";
+import { getAsset } from "../lib/project/ops";
 import type { AudioClip, Compressor, CompoundClip, Project, Sound, Track, VideoClip } from "../lib/project/types";
-import { fxCurve, switchAt, tapeStopMap, type TapeStopMap } from "../lib/soundFx";
-import { pitchShift, varispeed, wsola } from "../lib/stretch";
+import { fxCurve, tapeStopMap } from "../lib/soundFx";
+import { needsRetime } from "../lib/retime";
 import { framesToSeconds } from "../lib/time";
 import { DECODE_PREROLL, mediaFor } from "./media";
+import { retimeStream, warmRetimer } from "./retime";
 import { postFaderFx, preFaderFx } from "./soundFx";
 
 export interface Schedule {
@@ -34,11 +35,6 @@ export interface Schedule {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Does this clip's sound need the engine's retiming? Only plain forward
- * playback at 1x, or tape-style constant speed, can use playbackRate. */
-export const needsRetime = (c: VideoClip | AudioClip) =>
-  !!c.pitch || !!c.speedCurve || !!c.reverse || (c.speed !== 1 && !c.changePitch);
 
 interface Pcm {
   rate: number;
@@ -81,6 +77,7 @@ async function decodeRange(sink: AudioBufferSink, a: number, b: number, off: num
  * once; offline contexts schedule everything immediately.
  */
 export function scheduleAudio(ctx: BaseAudioContext, dest: AudioNode, p: Project, from: number, to: number, at: number): Schedule {
+  warmRetimer();
   let stopped = false;
   let active: Schedule | undefined;
   const done = prepareInserts(ctx, p).then(async () => {
@@ -371,7 +368,7 @@ function scheduleReady(
 
       const tape = clip.tapeStop ? tapeStopMap(framesToSeconds(clip.duration, p.fps), clip.tapeStop) : null;
       if (needsRetime(clip)) {
-        await retimed(clip, clipStart, lo, hi, media.audioSink, media.audioStart, asset.duration, input, tape);
+        await retimed(clip, clipStart, lo, hi, media.audioSink, media.audioStart, asset.duration, input);
         return;
       }
       // A tape stop's slowing tail is made by the engine; the rest plays as is.
@@ -413,16 +410,12 @@ function scheduleReady(
           while (!stopped && when - ctx.currentTime > 1.5) await sleep(100);
         }
       }
-      if (tape && !stopped && hi > Math.max(lo, stopAt)) await retimed(clip, clipStart, Math.max(lo, stopAt), hi, media.audioSink, media.audioStart, asset.duration, input, tape);
+      if (tape && !stopped && hi > Math.max(lo, stopAt)) await retimed(clip, clipStart, Math.max(lo, stopAt), hi, media.audioSink, media.audioStart, asset.duration, input);
     } finally { media.release(); }
   });
 
-  /**
-   * Render a retimed clip's sound in blocks and schedule each at rate 1.
-   * Output sample n (timeline, at the context rate) plays the source
-   * sourceOffset() seconds from `in`, forward or backward, so sound follows
-   * exactly the time map the picture uses.
-   */
+  /** Make a retimed clip's sound in blocks (lib/retime.ts) and schedule each
+   * at rate 1. */
   async function retimed(
     clip: VideoClip | AudioClip,
     clipStart: number,
@@ -432,18 +425,8 @@ function scheduleReady(
     off: number,
     srcDuration: number,
     gain: AudioNode,
-    tape: TapeStopMap | null,
   ) {
-    const fpsRate = p.fps.num / p.fps.den;
-    const dir = clip.reverse ? -1 : 1;
-    // A tape stop reads the clip's own time map at a slowing clock.
-    const warp = tape ? tape.warp : (u: number) => u;
-    const pos = (n: number) => sourceOffset(clip, warp(n / sr - clipStart) * fpsRate, p.fps) * sr;
-    // Pitch kept (WSOLA) only where the clip asks and no tape stop runs:
-    // a stopping tape's pitch falls with it.
-    const tapeLike = clip.changePitch || !needsRetime(clip);
-    const base = clip.pitch ? pitchShift(pos, sr, clip.pitch, !!clip.changePitch) : tapeLike ? varispeed(pos) : wsola(pos, sr);
-    const retimer = tape && !tapeLike ? switchAt(base, clip.pitch ? pitchShift(pos, sr, clip.pitch, true) : varispeed(pos), Math.round((clipStart + tape.start) * sr)) : base;
+    const stream = retimeStream({ clip, start: clipStart, fps: p.fps, sr });
     const nLo = Math.round(lo * sr);
     const nHi = Math.round(hi * sr);
     // ponytail: each block decodes its own source range (overlaps decode
@@ -456,53 +439,36 @@ function scheduleReady(
     // ponytail: long pitched seeks replay earlier grains; retimer state
     // checkpoints would bound this work without changing the samples.
     const first = clip.pitch ? Math.min(nLo, Math.round(clipStart * sr)) : nLo;
-    for (let n = first; n < nHi && !stopped; n += block) {
-      const len = Math.min(block, nHi - n);
-      const [yLo, yHi] = retimer.inputSpan(n, n + len);
-      // Source seconds those positions read, low to high.
-      const a = Math.max(0, dir > 0 ? clip.in + yLo / sr : clip.in - yHi / sr);
-      const b = Math.min(maxSrc, dir > 0 ? clip.in + yHi / sr : clip.in - yLo / sr);
-      const pcm = b > a ? await decodeRange(sink, a, b, off, () => stopped) : null;
-      if (stopped) return;
-      const channels = pcm?.data.length ?? 1;
-      // The input on the retimer's axis: position i is source in + dir*i/sr.
-      const input = Array.from({ length: channels }, () => new Float32Array(Math.max(0, yHi - yLo)));
-      if (pcm) {
-        for (let i = 0; i < yHi - yLo; i++) {
-          const x = (clip.in + (dir * (yLo + i)) / sr - pcm.start) * pcm.rate;
-          const k = Math.floor(x);
-          if (k < 0 || k + 1 >= pcm.data[0].length) continue;
-          const f = x - k;
-          for (let c = 0; c < channels; c++) input[c][i] = pcm.data[c][k] + (pcm.data[c][k + 1] - pcm.data[c][k]) * f;
+    try {
+      for (let n = first; n < nHi && !stopped; n += block) {
+        const len = Math.min(block, nHi - n);
+        const [from, to] = stream.reads(n, len), a = Math.max(0, from), b = Math.min(maxSrc, to);
+        const pcm = b > a ? await decodeRange(sink, a, b, off, () => stopped) : null;
+        if (stopped) return;
+        const out = await stream.make(pcm, n, len);
+        if (stopped) return;
+        if (n + len <= nLo) continue;
+        const buffer = ctx.createBuffer(out.length, len, sr);
+        out.forEach((ch, c) => buffer.copyToChannel(ch, c));
+        let offset = Math.max(0, lo - n / sr);
+        let when = toCtx(n / sr + offset);
+        if (realtime && when < ctx.currentTime) {
+          offset += ctx.currentTime - when;
+          when = ctx.currentTime;
+        }
+        if (offset >= len / sr) continue;
+        const node = ctx.createBufferSource();
+        node.buffer = buffer;
+        node.connect(gain);
+        node.start(grid(when), offset);
+        nodes.add(node);
+        node.onended = () => { nodes.delete(node); node.disconnect(); node.buffer = null; };
+        if (realtime) {
+          while (!stopped && when - ctx.currentTime > 1.5) await sleep(100);
         }
       }
-      const out = Array.from({ length: channels }, () => new Float32Array(len));
-      retimer.render(input, yLo, n, out);
-      if (n + len <= nLo) continue;
-      if (tape) {
-        for (let i = 0; i < len; i++) {
-          const g = tape.gain((n + i) / sr - clipStart);
-          if (g < 1) for (const ch of out) ch[i] *= g;
-        }
-      }
-      const buffer = ctx.createBuffer(channels, len, sr);
-      out.forEach((ch, c) => buffer.copyToChannel(ch, c));
-      let offset = Math.max(0, lo - n / sr);
-      let when = toCtx(n / sr + offset);
-      if (realtime && when < ctx.currentTime) {
-        offset += ctx.currentTime - when;
-        when = ctx.currentTime;
-      }
-      if (offset >= len / sr) continue;
-      const node = ctx.createBufferSource();
-      node.buffer = buffer;
-      node.connect(gain);
-      node.start(grid(when), offset);
-      nodes.add(node);
-      node.onended = () => { nodes.delete(node); node.disconnect(); node.buffer = null; };
-      if (realtime) {
-        while (!stopped && when - ctx.currentTime > 1.5) await sleep(100);
-      }
+    } finally {
+      stream.end();
     }
   }
 

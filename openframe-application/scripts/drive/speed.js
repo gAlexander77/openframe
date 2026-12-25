@@ -300,12 +300,16 @@ async (page) => {
 
     // ---- real playback: the app's own player, frames drawn vs dropped -------------
     {
+      // The second play counts: in the first a browser just started opens the
+      // sound device and compiles its own shaders (up to 0.4 s, once).
       const play = async () => {
-        ve.seek(0);
-        await ve.rendered();
-        ve.action("playPause");
-        await new Promise((r) => setTimeout(r, 3000));
-        ve.action("playPause");
+        for (const wait of [1500, 3000]) {
+          ve.seek(0);
+          await ve.rendered();
+          ve.action("playPause");
+          await new Promise((r) => setTimeout(r, wait));
+          ve.action("playPause");
+        }
         return { ...player.drawn };
       };
       id = place(tone, { duration: 10 });

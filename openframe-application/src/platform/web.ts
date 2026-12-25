@@ -51,7 +51,14 @@ async function sameBytes(a: Blob, b: Blob): Promise<boolean> {
   return true;
 }
 
+/** Files on their way into this browser's storage: until they are there, a
+ * project that uses them loses them with the page. */
+const copying = new Set<string>();
+let notKept: ((name: string) => void) | undefined;
+if (typeof window !== "undefined") window.addEventListener("beforeunload", (e) => { if (copying.size) e.preventDefault(); });
+
 async function copyToOpfs(key: string, file: File) {
+  copying.add(key);
   try {
     const handle = await (await dir("media")).getFileHandle(key, { create: true });
     const w = await handle.createWritable();
@@ -60,6 +67,10 @@ async function copyToOpfs(key: string, file: File) {
   } catch (e) {
     // Out of quota or private mode: the project still works this session.
     console.warn(`could not keep ${file.name} for next time:`, e);
+    await dir("media").then((d) => d.removeEntry(key)).catch(() => undefined); // made empty above
+    notKept?.(file.name);
+  } finally {
+    copying.delete(key);
   }
 }
 
@@ -142,6 +153,10 @@ export const web: Platform = {
 
   async pickMedia() {
     return web.adoptFiles(await pickFiles("video/*,audio/*,image/*,.mkv,.mov"));
+  },
+
+  onNotKept(cb) {
+    notKept = cb;
   },
 
   async adoptFiles(files) {

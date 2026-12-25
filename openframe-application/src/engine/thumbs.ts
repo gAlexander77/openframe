@@ -1,10 +1,12 @@
-import { ByteLru } from "../lib/memory";
+import { ByteLru, oneIn } from "../lib/memory";
 import { memoryOwners, MiB, trackCache } from "./memory";
 import { sourceForPurpose } from "./playbackProxies";
-// Thumbnails and waveforms, generated in the background after import and
-// cached for the session. A small job queue keeps at most two files
-// decoding at once so import never starves playback. Results arrive
-// progressively: the timeline repaints as each batch lands.
+// Thumbnails and waveforms, generated in the background after import, held
+// for the session and kept on this computer for the next one. At most two
+// files decode at once, and pictures only while nothing plays: two 4K files
+// took a third of the viewer's frames for minutes, every time a project
+// opened. Results arrive progressively: the timeline repaints as each batch
+// lands.
 //
 // Separate mediabunny Inputs are used here (not the playback ones), so a
 // thumbnail scan never moves a playback decoder.
@@ -12,6 +14,7 @@ import { sourceForPurpose } from "./playbackProxies";
 import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input } from "mediabunny";
 import type { Asset } from "../lib/project/types";
 import { platform } from "../platform";
+import { store } from "../state/store";
 import { borrowImage, mediaOrigin, soundOrigin } from "./media";
 
 export interface Filmstrip {
@@ -33,7 +36,9 @@ const THUMB_H = 96;
 const PEAK_RATE = 100;
 
 const started = new Set<string>();
-const strips = new ByteLru<string, Filmstrip>(64 * MiB, (strip, src) => { strip.frames.forEach(f => f?.close()); started.delete(src); });
+/** 8 MB a file at full detail; past 24 files each holds fewer pictures. */
+const STRIPS = 192 * MiB;
+const strips = new ByteLru<string, Filmstrip>(STRIPS, (strip, src) => { strip.frames.forEach(f => f?.close()); started.delete(src); });
 const peaks = new ByteLru<string, Peaks>(16 * MiB, (_peaks, src) => { started.delete(src); });
 const posters = new ByteLru<string, string>(8 * MiB, url => URL.revokeObjectURL(url));
 trackCache("filmstrips", strips); trackCache("waveform_peaks", peaks); trackCache("posters", posters);
@@ -65,8 +70,10 @@ export const thumbs = {
 
 const queue: (() => Promise<void>)[] = [];
 let active = 0;
-function enqueue(job: () => Promise<void>) {
-  queue.push(job);
+/** Waveforms go `first`: they take a moment, and pictures of a 4K file many. */
+function enqueue(job: () => Promise<void>, first = false) {
+  if (first) queue.unshift(job);
+  else queue.push(job);
   pump();
 }
 function pump() {
@@ -81,6 +88,82 @@ function pump() {
         pump();
       });
   }
+}
+
+/** Resolves once nothing plays. */
+async function quiet(signal: AbortSignal) {
+  while (store.get().playing) {
+    await new Promise((r) => setTimeout(r, 250));
+    signal.throwIfAborted();
+  }
+}
+async function* whenQuiet(times: number[], signal: AbortSignal) {
+  for (const t of times) {
+    await quiet(signal);
+    yield t;
+  }
+}
+
+// ---- kept between sessions -------------------------------------------------------
+
+/** ponytail: past this many the oldest go, whatever their size (about 300 KB
+ * a file) or use. Count bytes if someone's cache grows past a few hundred MB. */
+const KEPT = 600;
+const cache = () => caches.open("timeline-thumbs");
+/** A file replaced by another under the same name is a new file. */
+const keyOf = (a: Asset, what: "strip" | "peaks") => `https://kept.invalid/${what}?${encodeURIComponent(JSON.stringify([a.src, a.size, a.duration]))}`;
+
+async function kept<T>(a: Asset, what: "strip" | "peaks"): Promise<{ about: T; body: Response } | null> {
+  try {
+    const body = await (await cache()).match(keyOf(a, what));
+    return body ? { about: JSON.parse(body.headers.get("x-about")!) as T, body } : null;
+  } catch {
+    return null; // no such storage here (a private window): made again
+  }
+}
+async function keep(a: Asset, what: "strip" | "peaks", about: object, body: BodyInit) {
+  try {
+    const c = await cache();
+    await c.put(keyOf(a, what), new Response(body, { headers: { "x-about": JSON.stringify(about) } }));
+    for (const old of (await c.keys()).slice(0, -KEPT)) await c.delete(old);
+  } catch {
+    // Kept for this session only.
+  }
+}
+
+/** A strip as one picture: its thumbnails in rows of COLUMNS, then the poster. */
+interface Sheet { step: number; aspect: number; width: number; count: number; missing: number[] }
+const COLUMNS = 12;
+const cellOf = (i: number, width: number) => [(i % COLUMNS) * width, Math.floor(i / COLUMNS) * THUMB_H] as const;
+
+async function keepStrip(asset: Asset, strip: Filmstrip, width: number, poster: ImageBitmap) {
+  const count = strip.frames.length, c = new OffscreenCanvas(COLUMNS * width, (Math.floor(count / COLUMNS) + 1) * THUMB_H), g = c.getContext("2d")!;
+  [...strip.frames, poster].forEach((f, i) => f && g.drawImage(f, ...cellOf(i, width)));
+  const sheet: Sheet = { step: strip.step, aspect: strip.aspect, width, count, missing: strip.frames.flatMap((f, i) => (f ? [] : [i])) };
+  await keep(asset, "strip", sheet, await c.convertToBlob({ type: "image/jpeg", quality: 0.8 }));
+}
+
+/** One in how many of a file's thumbnails to hold, so every file has a strip. */
+const strideFor = (count: number, width: number) =>
+  oneIn(count, width * THUMB_H * 4, store.get().project.assets.filter((a) => a.kind === "video").length, STRIPS);
+
+/** The strip kept for a file, put back; false when there is none. */
+async function keptStrip(asset: Asset, src: string, signal: AbortSignal): Promise<boolean> {
+  const had = await kept<Sheet>(asset, "strip");
+  if (!had) return false;
+  const { step, aspect, width, count, missing } = had.about;
+  const sheet = await createImageBitmap(await had.body.blob()).catch(() => null);
+  if (!sheet) return false;
+  const cell = (i: number) => createImageBitmap(sheet, ...cellOf(i, width), width, THUMB_H);
+  const poster = await cell(count), k = strideFor(count, width);
+  await setPoster(asset.src, poster, signal);
+  poster.close();
+  const frames = await Promise.all(Array.from({ length: Math.ceil(count / k) }, (_, i) => (missing.includes(i * k) ? undefined : cell(i * k))));
+  sheet.close();
+  if (signal.aborted) { frames.forEach((f) => f?.close()); return true; }
+  strips.set(src, { step: step * k, aspect, frames }, frames.length * width * THUMB_H * 4);
+  bump();
+  return true;
 }
 
 /** Start generating everything an asset needs. Idempotent. */
@@ -111,7 +194,7 @@ export function prepare(asset: Asset) {
     return;
   }
   if (asset.hasVideo && asset.kind === "video") enqueue(() => makeStrip(asset, src, signal));
-  if (asset.hasAudio) enqueue(() => makePeaks(asset, asset.proxy ?? asset.src, signal));
+  if (asset.hasAudio) enqueue(() => makePeaks(asset, asset.proxy ?? asset.src, signal), true);
 }
 
 async function smallImage(asset: Asset, time: number, width: number, height: number, signal: AbortSignal) {
@@ -129,9 +212,12 @@ async function setPoster(src: string, bmp: ImageBitmap, signal: AbortSignal): Pr
 
 async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
   signal.throwIfAborted();
+  if (await keptStrip(asset, src, signal)) return;
+  await quiet(signal);
   const input = new Input({ source: await platform.sourceFor(src), formats: ALL_FORMATS });
   const abort = () => input.dispose();
   signal.addEventListener("abort", abort, { once: true });
+  let poster: ImageBitmap | null = null;
   try {
     signal.throwIfAborted();
     const track = await input.getPrimaryVideoTrack();
@@ -145,19 +231,20 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
     const strip: Filmstrip = { step, frames: new Array(count), aspect };
     signal.throwIfAborted();
     const width = Math.min(512, Math.max(1, Math.round(THUMB_H * aspect)));
-    strips.set(src, strip, count * width * THUMB_H * 4);
+    const k = strideFor(count, width);
+    strips.set(src, strip, Math.ceil(count / k) * width * THUMB_H * 4);
     const sink = new CanvasSink(track, { width, height: THUMB_H, fit: "contain", poolSize: 1 });
     // Poster first so the media card fills in immediately.
     const first = await sink.getCanvas(start + Math.min(duration * 0.1, 1));
     if (first) {
-      const bmp = await createImageBitmap(first.canvas);
-      try { await setPoster(asset.src, bmp, signal); } finally { bmp.close(); }
+      poster = await createImageBitmap(first.canvas);
+      await setPoster(asset.src, poster, signal);
       bump();
     }
     const times = Array.from({ length: count }, (_, i) => start + i * step);
     let i = 0;
     let lastBump = performance.now();
-    for await (const wrapped of sink.canvasesAtTimestamps(times)) {
+    for await (const wrapped of sink.canvasesAtTimestamps(whenQuiet(times, signal))) {
       signal.throwIfAborted();
       if (strips.peek(src) !== strip) return;
       if (wrapped) {
@@ -171,8 +258,14 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
         bump();
       }
     }
+    if (poster) await keepStrip(asset, strip, width, poster);
+    if (strips.peek(src) !== strip) return;
+    strip.frames.forEach((f, i) => { if (i % k) f?.close(); });
+    strip.frames = strip.frames.filter((_, i) => i % k === 0);
+    strip.step *= k;
     bump();
   } finally {
+    poster?.close();
     signal.removeEventListener("abort", abort);
     input.dispose();
   }
@@ -180,6 +273,13 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
 
 async function makePeaks(asset: Asset, src: string, signal: AbortSignal) {
   signal.throwIfAborted();
+  const had = await kept<{ rate: number }>(asset, "peaks");
+  if (had) {
+    const data = new Float32Array(await had.body.arrayBuffer());
+    if (signal.aborted) return;
+    peaks.set(src, { data, rate: had.about.rate }, data.byteLength);
+    return bump();
+  }
   const input = new Input({ source: await platform.sourceFor(src), formats: ALL_FORMATS });
   const abort = () => input.dispose();
   signal.addEventListener("abort", abort, { once: true });
@@ -220,6 +320,7 @@ async function makePeaks(asset: Asset, src: string, signal: AbortSignal) {
       }
     }
     bump();
+    await keep(asset, "peaks", { rate }, data);
   } finally {
     signal.removeEventListener("abort", abort);
     input.dispose();

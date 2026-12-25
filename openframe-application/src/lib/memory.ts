@@ -29,6 +29,13 @@ export class ByteLru<K, V> {
   clear() { for (const key of this.entries.keys()) this.delete(key); }
 }
 
+/** Of a file's `count` pictures of `bytes` each, one in how many to hold so
+ * that `files` of them fit a budget together. A cache smaller than what is
+ * on screen never settles: each one made drops another that is asked for
+ * again. */
+export const oneIn = (count: number, bytes: number, files: number, budget: number) =>
+  Math.ceil(count / Math.max(1, Math.floor(budget / Math.max(1, files) / bytes)));
+
 /** An evicted resource stays alive until its last borrower finishes. This
  * bounds reusable bytes without closing an image halfway through a render. */
 export class BorrowCache<K, V> {

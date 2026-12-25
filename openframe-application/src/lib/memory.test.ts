@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BorrowCache, ByteLru, createIdleLease, createMemoryRegistry, retainedBytes } from "./memory";
+import { BorrowCache, ByteLru, createIdleLease, createMemoryRegistry, retainedBytes, oneIn } from "./memory";
 
 it("pins borrowed resources across eviction and discards loads that finish after close", async () => {
   const closed: string[] = [];
@@ -82,4 +82,20 @@ it("unloads models between sizes and after idle time, never during inference", (
   expect(lease.expired()).toBe(false);
   lease.end(); lease.clear();
   expect(lease.begin("small")).toBe(false);
+});
+
+describe("sharing a budget between files", () => {
+  const MiB = 1024 * 1024, picture = 171 * 96 * 4;
+  it("holds every picture while they fit, then one in so many of each file", () => {
+    expect(oneIn(120, picture, 8, 192 * MiB)).toBe(1);
+    for (const files of [27, 60, 200, 1000]) {
+      const k = oneIn(120, picture, files, 192 * MiB);
+      expect(k).toBeGreaterThan(1);
+      expect(files * Math.ceil(120 / k) * picture).toBeLessThanOrEqual(192 * MiB);
+    }
+  });
+  it("leaves one when not even that fits, and takes a project with no files", () => {
+    expect(oneIn(120, picture, 1e6, MiB)).toBe(120);
+    expect(oneIn(120, picture, 0, 192 * MiB)).toBe(1);
+  });
 });

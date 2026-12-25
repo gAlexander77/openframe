@@ -49,7 +49,8 @@ async (page, base = "http://localhost:1420") => {
       ve.exec("set_project", { name: `Web check ${ve.project().id}` });
       ve.action("saveProject");
     });
-    await page.waitForFunction(async () => {
+    // A loop of its own: waitForFunction takes a promise as a yes.
+    await page.evaluate(async () => { const there = async () => {
       const p = window.videoEditor.project();
       try {
         const root = await navigator.storage.getDirectory();
@@ -58,6 +59,8 @@ async (page, base = "http://localhost:1420") => {
         const stored = JSON.parse(await file.text());
         return stored.name === p.name && stored.assets.length === p.assets.length && stored.tracks.some((t) => t.clips.length);
       } catch { return false; }
+    };
+      for (let i = 0; !(await there()); i++) { if (i > 300) throw new Error("the project was not saved"); await new Promise((r) => setTimeout(r, 100)); }
     });
     return page.evaluate(() => window.videoEditor.project().id);
   };
@@ -89,13 +92,8 @@ async (page, base = "http://localhost:1420") => {
       ve.exec("add_media_clip", { asset_id: asset.id, start: 0 });
       return asset;
     });
-    await page.waitForFunction(async (key) => {
-      try {
-        const root = await navigator.storage.getDirectory();
-        const dir = await root.getDirectoryHandle("media");
-        return (await (await dir.getFileHandle(key)).getFile()).size > 0;
-      } catch { return false; }
-    }, asset.src);
+    // Leaving is safe once the copy is whole.
+    await page.waitForFunction(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
     const id = await saved();
     // Deny fixture URL requests after reload: the local import must read OPFS.
     await page.route("**/fixtures/media/**", (route) => route.abort());
@@ -109,6 +107,33 @@ async (page, base = "http://localhost:1420") => {
       });
     } finally { await page.unroute("**/fixtures/media/**"); }
     return { ok: after.source === asset.src && after.drewFrame, projectId: id, ...after };
+  });
+
+  // Leaving while a picked file is still being copied asks first, and one
+  // that cannot be kept says so.
+  await check("keepingFiles", async () => {
+    await fresh();
+    return page.evaluate(async () => {
+      const { adoptAndImport } = await import("/src/state/media.ts");
+      const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+      const open = FileSystemFileHandle.prototype.createWritable;
+      const picture = async (name) => { const c = new OffscreenCanvas(8, 8); c.getContext("2d").fillRect(0, 0, 8, 8); return new File([await c.convertToBlob()], name, { type: "image/png" }); };
+      const settle = async (ok) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 50)); return ok(); };
+      const toasts = () => [...document.querySelectorAll(".toast")].map((t) => t.textContent).join("\n");
+      let go;
+      const gate = new Promise((r) => (go = r));
+      const before = asks();
+      FileSystemFileHandle.prototype.createWritable = async function (...a) { await gate; return open.apply(this, a); };
+      await adoptAndImport([await picture("slow.png")]);
+      const during = asks();
+      go();
+      const after = await settle(() => !asks());
+      FileSystemFileHandle.prototype.createWritable = async () => { throw new DOMException("Full", "QuotaExceededError"); };
+      await adoptAndImport([await picture("full.png")]);
+      const said = await settle(() => /full\.png could not be kept/.test(toasts()));
+      FileSystemFileHandle.prototype.createWritable = open;
+      return { ok: !before && during && after && said, before, during, after, said };
+    });
   });
 
   for (const name of ["h264-1080p30.mp4", "hevc-1080p.mp4", "vp9-opus.webm", "h264-aac.mkv", "prores-422.mov"]) {

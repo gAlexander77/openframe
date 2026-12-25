@@ -111,7 +111,9 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   expose the desktop workflow to agents, who rarely need it. Creation uses
   an installed FFmpeg with libx264; the browser clearly refuses generation
   and deletion ([[ADR-131 Playback proxies are purpose scoped and disposable cache]]).
-- Background filmstrips and waveforms, two files at a time.
+- Background filmstrips and waveforms, two files at a time: kept between
+  sessions, and pictures decoded only while nothing plays
+  ([[ADR-173 Nothing in the background competes with playback]]).
 - **Hover scrub** on video cards, as in CapCut: moving across a card shows
   the frame under the pointer, with a line, from the timeline's
   thumbnails (nothing extra decodes).
@@ -1259,7 +1261,8 @@ makes a 13 s one). Times are timeline seconds.
 
 Working through a long VOD releases decoded sound after analysis and keeps
 only reusable features and transcript words. Whole-source transcription
-hears at most 62 seconds at a time. Filmstrips, waveforms, text rasters,
+hears at most 62 seconds at a time. Filmstrips, waveforms (both also kept
+on disk for the next session), text rasters,
 library previews, images and animation loops have byte budgets and evict
 older entries; borrowed images stay alive until their renderer finishes.
 Whisper, Kokoro and background-removal workers unload after two idle minutes

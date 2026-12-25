@@ -63,13 +63,16 @@ async (page) => {
     const c = api.project().tracks.find((t) => t.main).clips[0];
     api.exec("set_speed", { clip_id: c.id, speed: 0.5 });
     api.exec("set_frame_blending", { clip_ids: [c.id], on: true });
-    api.seek(0);
-    await api.rendered();
-    const before = { ...player.drawn };
-    api.action("playPause");
-    await new Promise((r) => setTimeout(r, 3000));
-    api.action("playPause");
-    return { frame: player.drawn.frame - (before.frame ?? 0), dropped: player.drawn.dropped - (before.dropped ?? 0) };
+    // The second play counts: in the first a browser just started opens the
+    // sound device and compiles its own shaders (up to 0.4 s, once).
+    for (const wait of [1500, 3000]) {
+      api.seek(0);
+      await api.rendered();
+      api.action("playPause");
+      await new Promise((r) => setTimeout(r, wait));
+      api.action("playPause");
+    }
+    return { ...player.drawn };
   });
   details.realtime = { ok: drawn.frame > 60 && drawn.dropped <= 3, ...drawn };
   return { ok: Object.values(details).every((d) => d.ok), details };
