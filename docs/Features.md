@@ -1325,7 +1325,10 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   each side) and **Auto
   ducking** (music dips under speech as editable volume keyframes) and
   **Stabilize** (Video > Basic, as in CapCut, or the AI tools card: three
-  levels, translation only, measured on this computer) and
+  levels, measured on this computer: shift, roll and zoom shake go, a meant
+  pan, tilt or push-in stays, and the picture is steadied inside the clip,
+  whose own edges, crop and masks stand still; [[ADR-170 Stabilization
+  steadies shift, roll and zoom inside the clip's frame]]) and
   **Reduce noise** (a spectral gate for steady hiss and hum; the clip plays
   a cleaned copy, a video's sound extracted first) in the
   library's AI tools tab, one undo step each ([[AI tools]]).

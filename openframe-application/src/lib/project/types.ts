@@ -1081,6 +1081,14 @@ export interface Stabilize {
   y: number[];
   /** Scale that hides the edges the moves uncover. */
   zoom: number;
+  /** Degrees and scale onto the smooth path, about the picture's center, one
+   * per analyzed frame (ADR-170). Absent in older projects, whose pictures
+   * are only shifted, drawn as they always were. */
+  rotation?: number[];
+  scale?: number[];
+  /** Source second of each analyzed frame, when they are not evenly spaced
+   * (a phone's variable frame rate). */
+  times?: number[];
 }
 
 export type VideoClip = ClipBase &

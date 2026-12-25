@@ -1143,7 +1143,7 @@ APP_TOOLS.push(
   },
   {
     name: "stabilize_clip",
-    description: "Smooth a shaky video clip on this computer (CapCut's Stabilize): measures the camera's shake and moves each frame onto a smooth path, zooming slightly to hide the edges. level: least-crop, recommended (default), most-stable, or off to remove it.",
+    description: "Smooth a shaky video clip on this computer (CapCut's Stabilize): measures how the camera shifted, rolled and zoomed and puts each frame on a smooth path, zoomed just enough to hide the edges (the answer's zoom: 1.08 is 8%). A meant pan, tilt or push-in stays. level: least-crop, recommended (default), most-stable, or off to remove it.",
     inputSchema: obj({ clip_id: clipId, level: { type: "string", enum: ["least-crop", "recommended", "most-stable", "off"], description: "How strongly to smooth" } }, ["clip_id"]),
     call: async (h, a) => appJson(await h.ai("stabilizeClip", String(a.clip_id), given({ level: a.level }))),
   },

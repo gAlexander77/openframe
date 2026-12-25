@@ -129,8 +129,14 @@ Clip    = video | audio | image | text | color | adjustment | compound   (see ty
           animIn, animOut and animLoop may carry unit?: letter | word | line,
             stagger?: 0..1 and order?: forward | backward | center | random:
             on a text clip the animation then plays per unit (src/lib/kinetic.ts)
-          video clips may carry stabilize?: { level, from, rate, x[], y[], zoom }
-            (per-source-frame moves onto the smooth path; src/lib/analysis/stabilize.ts)
+          video clips may carry stabilize?: { level, from, rate, x[], y[], zoom,
+            rotation?[], scale?[], times?[] } (per-source-frame moves onto the
+            smooth path; src/lib/analysis/stabilize.ts, ADR-170). x and y are
+            fractions of the picture, rotation degrees, all about its center.
+            Without rotation (saved before ADR-170) the clip is shifted and
+            zoomed as a whole, as it was then; with it, the picture moves
+            inside the clip's frame. times: each frame's source second, when
+            they are not evenly spaced
           video clips may carry frameBlend?: true | "flow" (between two source
             frames, mix them, or move the picture along the motion between
             them; a reader that predates "flow" mixes)

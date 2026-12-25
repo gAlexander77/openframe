@@ -264,6 +264,7 @@ ${defines.map((d) => `#define ${d} 1`).join("\n")}
 precision highp float;
 in vec2 v_local;
 uniform vec4 u_crop;       // display-space uv rect: x0, y0, x1, y1
+uniform mat3 u_steady;     // frame uv -> the source's under it: stabilization (ADR-170)
 uniform mat3 u_uv;         // display uv -> texture uv: the container's quarter turns, a compound's flipped rows
 uniform int u_edge;        // past the picture's edges: 0 nothing, 1 mirrored, 2 repeated (ADR-059)
 // shape layers (ADR-057), in pixels of the render; see src/lib/shapes.ts
@@ -520,7 +521,8 @@ void main() {
   float aa = max(max(length(dFdx(qpx)), length(dFdy(qpx))), 1e-4);
 #endif
   vec2 local = edgeWrap(v_local);
-  vec2 v_disp = mix(u_crop.xy, u_crop.zw, local);   // display-space uv of the whole source (the matte's space)
+  // Display-space uv of the whole source (the matte's space).
+  vec2 v_disp = (u_steady * vec3(mix(u_crop.xy, u_crop.zw, local), 1.0)).xy;
   vec2 v_uv = (u_uv * vec3(v_disp, 1.0)).xy;         // source texture uv
 #ifdef SHAPE
 #ifdef SOUND

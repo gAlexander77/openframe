@@ -282,3 +282,40 @@ it("film 5: cropped transformed solid canvas fill covers the whole canvas", () =
   expect(item.layer).toMatchObject({ x: 0, y: 0, scale: 1, crop: { left: 0, right: 0, top: 0, bottom: 0 }, source: { kind: "color", color: "#071322" } });
   expect(item.layer.scaleY).toBeUndefined();
 });
+
+describe("stabilization", () => {
+  const video = (stabilize: object, over: object = {}) => {
+    let p = createProject({ fps: { num: 30, den: 1 } });
+    p = { ...p, assets: [{ id: "a", kind: "video", name: "v", src: "v", duration: 10, fps: 30, width: 1280, height: 720, hasVideo: true, hasAudio: false }] };
+    const clip = { ...clipForAsset(p.assets[0], 0, p.fps), id: "v", stabilize, ...over } as Clip;
+    p = addClip(p, p.tracks[0].id, clip);
+    return (f: number) => (planFrame(p, f)[0] as { layer: Layer }).layer;
+  };
+  const old = { level: "recommended", from: 0, rate: 30, x: [0, 0.02, -0.01], y: [0, -0.01, 0.03], zoom: 1.1 };
+
+  it("draws a clip stabilized before roll and zoom were exactly as it was", () => {
+    const l = video(old)(1);
+    expect(l).toMatchObject({ x: expect.closeTo(0.022, 12), y: expect.closeTo(-0.011, 12), scale: 1.1, rotation: 0 });
+    expect(l.source).not.toHaveProperty("steady");
+  });
+
+  it("moves the picture inside the clip's frame, not the frame, each source frame by its own correction", () => {
+    const now = { ...old, rotation: [0, 1, -2], scale: [1, 1.01, 0.99] };
+    const at = video(now), l = at(1);
+    expect(l).toMatchObject({ x: 0, y: 0, scale: 1, rotation: 0 });
+    const s = (f: number) => (at(f).source as { steady: number[] }).steady;
+    expect(s(1)).not.toEqual(s(2));
+    // The frame's middle shows the picture from where the shift came.
+    const [a, b, c, d, e, f] = s(0);
+    expect([a * 0.5 + b * 0.5 + e, c * 0.5 + d * 0.5 + f]).toEqual([0.5, 0.5]);
+    expect(a).toBeCloseTo(1 / 1.1, 9);
+    // Blending two source frames, each has its own.
+    const slow = video(now, { speed: 0.5, frameBlend: true })(1).source as { steady: number[]; next: { steady: number[] } };
+    expect(slow.steady).toEqual(s(0));
+    expect(slow.next.steady).toEqual(s(1));
+    // The one optical flow draws between them has the one between theirs.
+    const flowing = video(now, { speed: 0.5, frameBlend: "flow" })(1).source as { steady: number[]; next: { w: number } };
+    expect(flowing.next.w).toBeGreaterThan(0.2);
+    expect(flowing.steady).toEqual(s(0).map((v, i) => expect.closeTo(v + (s(1)[i] - v) * flowing.next.w, 9)));
+  });
+});

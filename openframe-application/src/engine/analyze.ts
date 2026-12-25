@@ -398,7 +398,8 @@ export interface FrameScores {
 /**
  * Every frame of source seconds [from, to) as `width` x `height` gray, for
  * motion analysis (stabilization). The picture is squeezed to that size;
- * callers scale what they measure back by the axes' own factors.
+ * callers scale what they measure back by the axes' own factors. The next
+ * frame waits for what `onFrame` answers.
  */
 export async function frameGrays(
   asset: Asset,
@@ -406,7 +407,7 @@ export async function frameGrays(
   to: number,
   width: number,
   height: number,
-  onFrame: (time: number, gray: Uint8Array) => void,
+  onFrame: (time: number, gray: Uint8Array<ArrayBuffer>) => unknown,
   onProgress?: Progress,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -419,7 +420,7 @@ export async function frameGrays(
     for await (const { timestamp, rgba } of smallFrames(track, width, height, t0 + from, t0 + to, signal)) {
       const gray = new Uint8Array(width * height);
       for (let i = 0, j = 0; i < gray.length; i++, j += 4) gray[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
-      onFrame(timestamp - t0, gray);
+      await onFrame(timestamp - t0, gray);
       report((timestamp - t0 - from) / (to - from));
     }
   } finally {

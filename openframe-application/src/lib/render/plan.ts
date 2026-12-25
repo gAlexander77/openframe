@@ -11,7 +11,7 @@ import { resolveKeys } from "../lumaKey";
 import { MASK_PARAMS, maskPath, masksOf } from "../mask";
 import { ease, paramAt } from "../keyframes";
 import { findCompound, getAsset, sourceTimeAt, timelineEnd } from "../project/ops";
-import { correctionAt } from "../analysis/stabilize";
+import { correctionAt, steadyAt, type Steady } from "../analysis/stabilize";
 import { fittedSize, sourceSize } from "./size";
 import { spokenAt, type SpokenMove } from "../spoken";
 import { countedClip } from "../counter";
@@ -67,12 +67,15 @@ export type LayerSource =
       /** Successive frames walk backward through the source: the engine
        * decodes GOP windows forward and hands them out in reverse. */
       reverse?: true;
+      /** Stabilization: what the clip's frame shows of this source frame
+       * (ADR-170). The layer's own place, crop and masks stay still. */
+      steady?: Steady;
       /** The following source frame and its share, 0..1: frame blending
        * mixes it in; with `flow`, optical flow moves the picture that far
        * toward it. With `flow` the engine may pair two other frames, since a
        * picture held for several has its motion between it and the next one
        * (inBetween.ts). */
-      next?: { time: number; w: number; flow?: true };
+      next?: { time: number; w: number; flow?: true; steady?: Steady };
     }
   | { kind: "image"; assetId: Id; time?: number }
   /** `kinetic`: the animations its letters, words or lines play now;
@@ -333,7 +336,12 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
         next = { time: grid.time(i + 1), w: +w.toFixed(4), ...(flow ? { flow: true as const } : {}) };
       }
     }
-    source = { kind: "video", assetId: clip.assetId, time: Math.min(Math.max(t, 0), max), ...(clip.reverse && !clip.freeze ? { reverse: true as const } : {}), ...(next ? { next } : {}) };
+    const time = Math.min(Math.max(t, 0), max), s = clip.stabilize;
+    const steady = (at: number) => (s?.rotation && asset?.width && asset.height ? { steady: steadyAt(s, at, asset.width, asset.height) } : {});
+    const own: { steady?: Steady } = steady(time), after: { steady?: Steady } = next ? steady(next.time) : {};
+    // Optical flow draws the picture between the two: so is its correction.
+    if (next?.flow && own.steady && after.steady) own.steady = own.steady.map((v, i) => v + (after.steady![i] - v) * next.w) as Steady;
+    source = { kind: "video", assetId: clip.assetId, time, ...own, ...(clip.reverse && !clip.freeze ? { reverse: true as const } : {}), ...(next ? { next: { ...next, ...after } } : {}) };
   } else if (clip.type === "image") source = { kind: "image", assetId: clip.assetId, time: (clip.imageIn ?? 0) + framesToSeconds(f - clip.start, p.fps) };
   else if (clip.type === "text") {
     const spoken = spokenAt(clip, r, p.fps.num / p.fps.den);
@@ -359,16 +367,17 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
 
   const { adjust, tone } = resolveAdjust(clip, r);
   const fps = p.fps.num / p.fps.den;
-  // Stabilization's correction for this source frame, applied to every
-  // shutter sample alike: it undoes the camera's shake, not a move.
   // A picture between two frames gets the correction between theirs.
-  const steady = (s: Stabilize, v: LayerSource & { kind: "video" }) => {
+  const shifted = (s: Stabilize, v: LayerSource & { kind: "video" }) => {
     const a = correctionAt(s, v.time), w = v.next?.flow ? v.next.w : 0;
     if (!w) return a;
     const b = correctionAt(s, v.next!.time);
     return { x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w };
   };
-  const stab = clip.type === "video" && clip.stabilize && source.kind === "video" ? { s: clip.stabilize, c: steady(clip.stabilize, source), a: getAsset(p, clip.assetId) } : null;
+  // Clips stabilized before ADR-170 are shifted as a whole, as they always
+  // were (newer ones: source.steady): this source frame's correction, applied
+  // to every shutter sample alike, since it undoes the shake, not a move.
+  const stab = clip.type === "video" && clip.stabilize && !clip.stabilize.rotation && source.kind === "video" ? { s: clip.stabilize, c: shifted(clip.stabilize, source), a: getAsset(p, clip.assetId) } : null;
   // A keyed title that is not centered: its width at rest (a vertical one's
   // height; a bent one's longest line stays centered), and which way its
   // growth goes.

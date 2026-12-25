@@ -299,30 +299,44 @@ speech/music classifier is the upgrade. One depth for the whole clip.
 
 ## Stabilize
 
-`src/lib/analysis/stabilize.ts`. CapCut's Stabilize (Video > Basic, or the
-AI tools card): every frame of the clip's source range is shrunk to
-128 x 64 gray and compared with the one before by phase correlation
-(windowed FFT, sub-pixel peak), which gives how far the picture moved.
-The camera's path is the sum of those moves; a Gaussian smooths it
+`src/lib/analysis/camera.ts` (measuring), `src/lib/analysis/stabilize.ts`
+(smoothing), `src/engine/camera.ts` and its worker ([[ADR-170 Stabilization
+steadies shift, roll and zoom inside the clip's frame]]). CapCut's Stabilize
+(Video > Basic, or the AI tools card).
+
+**Measuring.** Every frame of the clip's source range is read as gray, 512
+pixels on its long side. The most textured point of each 32-pixel cell is
+followed into the next frame (Lucas and Kanade, four sizes, coarse to fine),
+and the one shift, turn and zoom that most points agree on is the camera's:
+random sample consensus, then ten rounds of a fit in which each point counts
+by how exactly it can be placed, how well it agrees, how near the picture's
+edge it is (a subject stands in the middle) and how well its part of the
+picture has followed the camera so far. Where nothing
+agrees (a cut, a flash) the path breaks, and each side is smoothed alone.
+
+**Smoothing.** The camera's place, roll and zoom are smoothed over time
 (Least cropping 8, **Recommended** 20, Most stable 45 frames at 30 fps,
-scaled to the footage's rate; past the ends the path is reflected
-through its end point so a steady pan carries on straight), and each
-frame stores the move onto the smooth path with just enough zoom to hide
-the edges it uncovers, capped per level (8, 15, 30 %); past the cap a
-correction is held at the margin.
+scaled to the footage's rate), and each frame stores what puts it on the
+smooth path, with the least zoom that covers the frame at every one, capped
+per level (8, 15, 30%). A path that needs more is held at the cap and
+smoothed again, 24 times over, so it slides along the limit instead of
+bumping into it.
 
-The render plan applies the stored move in the picture's own axes (it
-turns and mirrors with the clip) to preview and export alike. Corrections
-are looked up per source frame, never blended: shake can reverse every
-frame, and the first version, which interpolated a quarter frame ahead,
-left half the shake. Measured by the drive on `shaky.mp4` (a photo behind
-a window jittering 40 x 30 px each frame): the rendered picture's
-frame-to-frame movement fell from 6.16 to 0.06 px.
+**Drawing.** The correction is part of the layer's source in the render plan:
+the shader reads another part of the source frame, so the clip's own edges,
+crop, masks, border and keyframes stand still, and preview and export agree.
+Corrections are looked up per source frame, by its own time where a phone
+varied its frame rate, never blended: shake can reverse every frame.
 
-**Gaps.** Translation only: roll and zoom wobble stay (a feature-based
-similarity fit is the upgrade). The analysis covers the clip's range;
-lengthening the clip later needs Stabilize again. Variable-frame-rate
-footage is indexed by its average rate.
+On synthesized shake of 12 px, 2 degrees and 2% (1280 x 720), what is left at
+the picture's corners fell from 13.7 px to 0.3; shifting alone left 12.4.
+`scripts/drive/stabilize.js` measures it in the rendered viewer and checks
+the edges of every exported frame.
+
+**Gaps.** One motion for the whole picture: a rolling shutter's skew and
+parallax remain. Where too little background shows to tell a turn (a face
+before a bare wall, in noise), only the shift is steadied. The analysis
+covers the clip's range; lengthening the clip later needs Stabilize again.
 
 ## Tracking
 

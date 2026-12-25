@@ -167,6 +167,15 @@ stay as they are unless you press **Reframe those too**. To choose the
 subject yourself, use **Animation > Tracking > Keep subject centered**.
 4K footage is read three times faster once it has a playback proxy.
 
+To steady a handheld shot, select it and switch on **Video > Basic >
+Stabilize**. It takes out the camera's shifts, its rolling and its zooming in
+and out, and leaves a pan, a tilt or a push-in you meant. The picture is
+zoomed just enough to hide the edges, and the section says by how much:
+**Least cropping** stays within 8%, **Recommended** within 15%, **Most
+stable** within 30%. The clip keeps its place, size, crop and masks. A clip
+stabilized in an older version looks as it did then; switch Stabilize off and
+on to measure its roll and zoom too. Do the same after making a clip longer.
+
 To soften a picture's crop, open **Video > Basic > Crop** and raise
 **Softness**, or use the Softness slider beneath the viewer in crop mode.
 Done applies the crop and softness together; Cancel drops the draft. The

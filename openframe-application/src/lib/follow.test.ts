@@ -147,3 +147,21 @@ it("takes the middle of a mask as the subject, in the picture under it", () => {
   near(maskRegion(p, video, { ...newMask("linear", 1), x: 0 }, video, 0), { x: 0.5 - (0.7 / 12) * (9 / 16), y: 0.5 - 0.7 / 12, w: (1.4 / 12) * (9 / 16), h: 1.4 / 12 });
   expect(maskRegion(q, createAdjustmentClip(0, 60), { ...m, x: 0.45 }, small, 0)).toBeNull();
 });
+
+it("carries points through a stabilized clip's picture, and keeps its masks on its frame (ADR-170)", () => {
+  const { p, video } = setup();
+  Object.assign(video.transform, { x: 0.1, scale: 0.8, rotation: 10, flipX: true });
+  const steady = { ...video, stabilize: { level: "recommended" as const, from: 0, rate: 30, x: [0.03], y: [-0.02], rotation: [2], scale: [1.01], zoom: 1.1 } };
+  const l = layerAt(p, steady, 0)!;
+  const q = onCanvas(p, steady, l, 0.3, 0.8), back = inSource(p, steady, l, q.x, q.y);
+  expect(back.u).toBeCloseTo(0.3, 6);
+  expect(back.v).toBeCloseTo(0.8, 6);
+  // Its middle has moved off the clip's own, which stays where it was put.
+  expect(onCanvas(p, steady, l, 0.5, 0.5).x).not.toBeCloseTo(onCanvas(p, steady, { ...l, source: undefined }, 0.5, 0.5).x, 0);
+  expect(onCanvas(p, steady, { ...l, source: undefined }, 0.5, 0.5)).toEqual(onCanvas(p, video, layerAt(p, video, 0)!, 0.5, 0.5));
+  // A mask on the frame's middle covers what stabilization put there.
+  const r = maskRegion(p, steady, newMask("circle", 16 / 9), steady, 0)!;
+  const mid = inSource(p, steady, l, q.x, q.y), at = onCanvas(p, steady, l, r.x + r.w / 2, r.y + r.h / 2);
+  expect(mid).toEqual(back);
+  expect(Math.hypot(at.x - p.width * 0.6, at.y - p.height * 0.5)).toBeLessThan(0.5);
+});

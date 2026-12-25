@@ -504,7 +504,7 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
     },
     {
       name: "clean_up_clip",
-      description: "Repair one clip by measuring it: steady background noise, camera shake, or exposure and white balance. fix noise takes strength, shake takes level (off removes it), exposure reads the frame at the playhead and sets the clip's basic sliders.",
+      description: "Repair one clip by measuring it: steady background noise, camera shake, or exposure and white balance. fix noise takes strength, shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), exposure reads the frame at the playhead and sets the clip's basic sliders.",
       inputSchema: obj({ clip_id: str("The clip"), fix: str("What to repair", "noise", "shake", "exposure"), strength: { ...p("reduce_noise").strength, description: "noise: 0.5 gentle, 0.75 default, 1 strong" }, level: { ...p("stabilize_clip").level, description: "shake: how strongly to smooth (default recommended)" }, wait }, ["clip_id", "fix"]),
       to: (a) => [{ noise: "reduce_noise", shake: "stabilize_clip", exposure: "auto_adjust" }[String(a.fix)]!, omit(a, "fix"), `with fix ${String(a.fix)}`],
     },

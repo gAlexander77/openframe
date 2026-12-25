@@ -1641,7 +1641,7 @@ Example:
 
 ### clean_up_clip
 
-Repair one clip by measuring it: steady background noise, camera shake, or exposure and white balance. fix noise takes strength, shake takes level (off removes it), exposure reads the frame at the playhead and sets the clip's basic sliders.
+Repair one clip by measuring it: steady background noise, camera shake, or exposure and white balance. fix noise takes strength, shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), exposure reads the frame at the playhead and sets the clip's basic sliders.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|

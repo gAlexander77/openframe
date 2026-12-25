@@ -11,8 +11,9 @@ import { memoryOwners, MiB, trackCache } from "../engine/memory";
 
 import { addedMarkerCount } from "../lib/markers";
 import { useSyncExternalStore } from "react";
-import { decodeMono, decodePcm, frameGrays, frameScores } from "../engine/analyze";
-import { AH, AW, shiftBetween, spectrum, stabilization, type StabilizeLevel } from "../lib/analysis/stabilize";
+import { decodeMono, decodePcm, frameScores } from "../engine/analyze";
+import { cameraMoves } from "../engine/camera";
+import { stabilization, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { denoiseWav } from "../engine/denoise";
 import { replaceClip } from "../lib/project/replace";
 import type { Region } from "../lib/align";
@@ -1380,20 +1381,13 @@ export async function stabilizeClip(clipId?: Id, opts: { level?: StabilizeLevel 
   const data = await job("stabilize", clip, `Stabilizing ${asset.name}`, async (progress, signal) => {
     const [a, b] = windowOf(clip);
     const from = Math.min(a, b), to = Math.max(a, b);
-    const times: number[] = [];
-    const moves: { dx: number; dy: number }[] = [];
-    let prev: ReturnType<typeof spectrum> | null = null;
-    await frameGrays(asset, from, to, AW, AH, (t, gray) => {
-      const s = spectrum(gray);
-      if (prev) moves.push(shiftBetween(prev, s));
-      prev = s;
-      times.push(t);
-    }, progress, signal);
+    const { w, h, times, moves } = await cameraMoves(asset, from, to, progress, signal);
     if (times.length < 2) throw new Error("The clip is too short to stabilize");
-    // ponytail: a constant rate; variable-frame-rate phone footage is
-    // indexed by its average rate, close enough for a smooth path.
     const rate = (times.length - 1) / (times[times.length - 1] - times[0]);
-    return { level, from: times[0], rate, ...stabilization(moves, level, rate) };
+    // Phones vary their frame rate: then each frame's own time is kept, or
+    // the corrections would go to the frames beside theirs.
+    const even = times.every((t, i) => Math.abs((t - times[0]) * rate - i) < 0.1);
+    return { level, from: times[0], rate, ...(even ? {} : { times }), ...stabilization(moves, w, h, level, rate) };
   });
   scope.throwIfAborted();
   const c = stillThere(clip.id);

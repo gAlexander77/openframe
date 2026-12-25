@@ -30,6 +30,7 @@ import { rasterMaskPath } from "./maskPath";
 import { blurPlan, blurSigma, glowSigma, usesGlowPyramid, usesPyramid } from "../lib/blur";
 import { bakeCurves } from "../lib/curves";
 import type { GradeParams } from "../lib/grade";
+import { UNMOVED, type Steady } from "../lib/analysis/stabilize";
 import { fit1d, type Lut } from "../lib/lut";
 import { FrameFlow } from "./flow";
 import { FLOW_PROGRAMS } from "./flowShaders";
@@ -1003,6 +1004,13 @@ export class Compositor {
       gl.uniform4fv(u("u_extent"), g.extent);
       gl.uniform1f(u("u_maskAspect"), Math.abs(g.visH) > 1e-6 ? Math.abs(g.visW / g.visH) : 1);
     };
+    /** Stabilization's correction of the source frame drawn next. */
+    const steady = (of?: { steady?: Steady }) => {
+      const [a, b, c, d, e, f] = of?.steady ?? UNMOVED;
+      gl.uniformMatrix3fv(u("u_steady"), false, [a, c, 0, b, d, 0, e, f, 1]);
+    };
+    const video = layer.source.kind === "video" ? layer.source : undefined;
+    steady(video);
     gl.uniform4f(u("u_crop"), left, top, 1 - right, 1 - bottom);
     gl.uniform1f(u("u_cropFeather"), (layer.crop.feather ?? 0) * H / 1080);
     gl.uniform2f(u("u_cropSize"), lw, lh);
@@ -1068,6 +1076,7 @@ export class Compositor {
       // by a constant share (alpha included, so edges and keys mix too).
       if (next && nextTex) {
         this.bindTex(0, nextTex, u("u_tex"));
+        steady(video?.next);
         gl.enable(gl.BLEND);
         gl.blendColor(0, 0, 0, next.w);
         gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
@@ -1086,9 +1095,11 @@ export class Compositor {
       place(t);
       if (next && nextTex && mainTex) {
         this.bindTex(0, mainTex, u("u_tex"));
+        steady(video);
         gl.uniform1f(u("u_opacity"), k * (1 - next.w));
         this.draw();
         this.bindTex(0, nextTex, u("u_tex"));
+        steady(video?.next);
         gl.uniform1f(u("u_opacity"), k * next.w);
       } else gl.uniform1f(u("u_opacity"), k);
       this.draw();

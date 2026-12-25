@@ -7,7 +7,7 @@
 // A mask can follow instead (ADR-167): the same path, written on the mask's
 // own x and y, in fractions of the picture it sits on.
 
-import { gaussian } from "./analysis/stabilize";
+import { gaussian, steadyPoint } from "./analysis/stabilize";
 import { thin } from "./analysis/track";
 import { pictureAspect, type Region } from "./align";
 import { paramAt } from "./keyframes";
@@ -25,15 +25,19 @@ export interface Path {
   y: number[];
 }
 
-/** Where a layer's picture is placed: what onCanvas and inSource read. */
-export type Placed = Pick<Layer, "x" | "y" | "scale" | "scaleY" | "rotation" | "flipX" | "flipY">;
+/** Where a layer's picture is placed: what onCanvas and inSource read. With
+ * its source, points are carried through its stabilization too. */
+export type Placed = Pick<Layer, "x" | "y" | "scale" | "scaleY" | "rotation" | "flipX" | "flipY"> & Partial<Pick<Layer, "source">>;
+
+const steadyOf = (l: Placed) => (l.source?.kind === "video" ? l.source.steady : undefined);
 
 /** Canvas pixels of a point of the clip's picture (fractions of its
  * uncropped source), as `layer` places it. */
 export function onCanvas(p: Project, c: VisualClip, layer: Placed, u: number, v: number) {
-  const { w, h } = fittedSize(p, c);
-  const lx = (u - 0.5) * w * layer.scale * (layer.flipX ? -1 : 1);
-  const ly = (v - 0.5) * h * (layer.scaleY ?? layer.scale) * (layer.flipY ? -1 : 1);
+  const { w, h } = fittedSize(p, c), steady = steadyOf(layer);
+  const at = steady ? steadyPoint(steady, u, v) : { x: u, y: v };
+  const lx = (at.x - 0.5) * w * layer.scale * (layer.flipX ? -1 : 1);
+  const ly = (at.y - 0.5) * h * (layer.scaleY ?? layer.scale) * (layer.flipY ? -1 : 1);
   const rad = (layer.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
   return { x: p.width * (0.5 + layer.x) + cos * lx - sin * ly, y: p.height * (0.5 + layer.y) + sin * lx + cos * ly };
 }
@@ -44,7 +48,9 @@ export function inSource(p: Project, c: VisualClip, layer: Placed, x: number, y:
   const dx = x - p.width * (0.5 + layer.x), dy = y - p.height * (0.5 + layer.y);
   const rad = (layer.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
   const lx = cos * dx + sin * dy, ly = -sin * dx + cos * dy;
-  return { u: 0.5 + lx / (w * layer.scale * (layer.flipX ? -1 : 1)), v: 0.5 + ly / (h * (layer.scaleY ?? layer.scale) * (layer.flipY ? -1 : 1)) };
+  const u = 0.5 + lx / (w * layer.scale * (layer.flipX ? -1 : 1)), v = 0.5 + ly / (h * (layer.scaleY ?? layer.scale) * (layer.flipY ? -1 : 1));
+  const s = steadyOf(layer);
+  return s ? { u: s[0] * u + s[1] * v + s[4], v: s[2] * u + s[3] * v + s[5] } : { u, v };
 }
 
 /** The picture the masks of `c` sit on at frame f (lib/mask.ts: fractions
@@ -56,7 +62,9 @@ function maskSpace(p: Project, c: VisualClip | AdjustmentClip, f: number) {
       toCanvas: (x: number, y: number) => ({ x: p.width * (0.5 + x), y: p.height * (0.5 + y) }),
       toMask: (q: { x: number; y: number }) => ({ x: q.x / p.width - 0.5, y: q.y / p.height - 0.5 }),
     };
-  const l = layerAt(p, c, f);
+  // The clip's frame, which its masks keep to, not the source stabilization
+  // moves under it.
+  const at = layerAt(p, c, f), l = at && { ...at, source: undefined };
   if (!l) return null;
   const { left, right, top, bottom } = l.crop, kw = 1 - left - right, kh = 1 - top - bottom;
   return {
