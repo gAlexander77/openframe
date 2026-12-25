@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "OpenFrame",
         "width": 1600,
         "height": 940,

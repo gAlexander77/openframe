@@ -389,7 +389,11 @@ mod tests {
                 "testsrc2=size=640x360:rate=30:duration=6,hue=h='floor(t/2)*97',\
                  select='lt(t,4)+not(mod(n,3))'",
             )
-            .args(["-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(ffmpeg::spelled(
+                &ffmpeg,
+                ["-fps_mode", "vfr"].map(Into::into),
+            ))
             .arg(&file)
             .output()
             .unwrap();

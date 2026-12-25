@@ -12,6 +12,7 @@ import { framesToSeconds } from "../lib/time";
 import { placeTake } from "../lib/voiceover";
 import { encodeWav } from "../lib/wav";
 import { adoptAndImport } from "./media";
+import { isNotAllowed, sayNotAllowed } from "./capture";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
 import { toast } from "./toast";
@@ -98,7 +99,8 @@ export async function startVoiceover(opts: { deviceId?: string; mute: boolean })
     });
   } catch (e) {
     if (now().kind === "starting") setPhase({ kind: "idle" });
-    toast(`The microphone is not available: ${(e as Error).message || e}`, "error");
+    if (isNotAllowed(e)) sayNotAllowed(e, "microphone", () => void startVoiceover(opts));
+    else toast(`The microphone is not available: ${(e as Error).message || e}`, "error");
     return;
   }
   if (session.aborted || now().kind !== "starting") {

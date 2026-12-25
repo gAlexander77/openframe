@@ -1,7 +1,7 @@
 # ADR-164: Auto reframe finds the subject by itself
 
 2026-12-24. Accepted. Amends [[ADR-054 Tracking writes position keyframes]];
-builds on [[ADR-097 Versions keep the subject in frame]].
+builds on [[ADR-097 Checks and versions judge by the picture]].
 
 ## Context
 

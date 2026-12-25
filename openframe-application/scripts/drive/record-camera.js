@@ -2,7 +2,7 @@
 // camera, about two seconds, Stop. The take (the browser's fake camera and
 // microphone, which the runner grants) is imported and placed at the
 // playhead it started from, with picture and sound. Discard throws a take
-// away and keeps nothing.
+// away and keeps nothing. A refusal says what to do about it (ADR-181).
 async (page) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.reload();
@@ -45,5 +45,24 @@ async (page) => {
   await lib.getByRole("button", { name: "Discard recording" }).click();
   await page.waitForTimeout(500);
   details.discarded = { ok: (await page.evaluate(() => window.videoEditor.project().assets.length)) === 1 && (await lib.getByRole("button", { name: "Record", exact: true }).count()) === 1 };
+
+  const refused = async (reason) => {
+    await page.evaluate((reason) => {
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException(reason, "NotAllowedError"));
+    }, reason);
+    await lib.getByRole("button", { name: "Record", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Record camera" }).click();
+    const toast = page.locator(".toast", { hasText: "camera and the microphone" }).last();
+    await toast.waitFor();
+    const text = await toast.innerText();
+    await toast.getByRole("button").last().click();
+    await toast.waitFor({ state: "detached" });
+    return text;
+  };
+  const byAnswer = await refused("Permission denied");
+  const bySystem = await refused("Permission denied by system");
+  const idle = (await lib.getByRole("button", { name: "Record", exact: true }).count()) === 1;
+  // The desktop app can ask again by itself, a browser has a page for it.
+  details.refused = { ok: idle && /not allowed to use/.test(byAnswer) && /page's settings|Ask again/.test(byAnswer) && /system's privacy settings/.test(bySystem) && !/Ask again/.test(bySystem), byAnswer, bySystem };
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

@@ -291,6 +291,8 @@ timeline, and the inner ones step a frame. Drag the playhead along the
 ruler to hear short snippets of the sound under it, to find a word or a
 beat by ear; turn this off in **Preferences** under Playback. The gear at the top right opens
 **Preferences** (also on Home); the keyboard beside it lists the shortcuts.
+On a laptop with two graphics chips the Windows app uses the fast one. **Save
+battery**, in the same place, has it use the other from the next start.
 The app's shortcut panel is the source for the current keyboard bindings.
 If your hands know another editor, pick it under **Keys of** in that panel:
 CapCut, Premiere Pro, Final Cut Pro, DaVinci Resolve or VEGAS Pro. Shortcuts

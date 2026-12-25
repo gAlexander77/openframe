@@ -13,6 +13,7 @@ import { CustomSource, UrlSource, type StreamTargetChunk } from "mediabunny";
 import type { AgentCliResult } from "../lib/agentSetup";
 import { backupOf } from "../lib/backups";
 import { FOLDER_FILES, type Folder } from "../lib/folderImport";
+import { isWindows } from "./env";
 import type { FromSocket, ToSocket } from "./master.worker";
 import type { AgentEndpoint, DescriberStatus, ExportTarget, PrepareProgress, ImportedFile, MasterSpec, MasterWriter, Platform, ProjectSummary, RenderJob } from "./types";
 
@@ -443,4 +444,9 @@ export const desktop: Platform = {
     forget: (key) => invoke("export_forget", { key }),
   },
   canMaster: () => invoke<boolean>("master_ready"),
+  // Both speak to WebView2.
+  ...(isWindows && {
+    askForDevicesAgain: () => invoke<void>("devices_ask_again"),
+    saveBattery: { get: () => invoke<boolean>("graphics_saves"), set: (on: boolean) => invoke<void>("graphics_save", { on }) },
+  }),
 };

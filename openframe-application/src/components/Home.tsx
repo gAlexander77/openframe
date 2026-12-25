@@ -177,6 +177,9 @@ export function Home() {
     <div className="home" aria-busy={transitioning}>
       {exporting && <ExportProjectsDialog ids={selected} onClose={() => setExporting(false)} />}
       {versions && <BackupsDialog id={versions.id} name={versions.name} onClose={() => setVersions(null)} />}
+      {platform.kind === "web" && typeof VideoDecoder === "undefined" && (
+        <p className="home-unsupported" role="alert">This browser can't open or export video. Use Chrome, Edge, Firefox or a current Safari, or the desktop app.</p>
+      )}
       <section className="home-hero">
         <button className="create-card" disabled={transitioning} onClick={() => void newProject()}>
           <span className="create-icon">

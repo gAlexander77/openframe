@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TRANSITIONS } from "../lib/catalog";
 import { parseTyped } from "../lib/numberInput";
+import { platform } from "../platform";
 import { DEFAULT_PREFS, prefsStore, usePrefs, type SecondsPref } from "../state/prefs";
+import { toast } from "../state/toast";
 import { Toggle, useCommitOnLeave } from "./inspector/controls";
 import { Dialog } from "./Dialog";
 
@@ -37,9 +39,36 @@ function SecondsField({ label, value, onSet }: { label: string; value: number; o
   );
 }
 
+/** Which graphics chip the app starts on (ADR-180): kept by the computer,
+ * not with the other preferences, as it is read before the page is there. */
+function BatteryRow({ choice }: { choice: NonNullable<typeof platform.saveBattery> }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => void choice.get().then(setOn, () => setOn(false)), [choice]);
+  const change = (v: boolean) => {
+    setOn(v);
+    choice.set(v).catch((e) => {
+      setOn(!v);
+      toast(`Couldn't keep this choice: ${e instanceof Error ? e.message : e}`, "error");
+    });
+  };
+  return (
+    <>
+      <h3 className="prefs-head prefs-gap">Graphics</h3>
+      <div className="prefs-row prefs-switch">
+        <span>
+          Save battery
+          <small>On a computer with two graphics chips, use the slower one. Exports and effects take longer. Applies the next time OpenFrame starts</small>
+        </span>
+        {on !== null && <Toggle label="Save battery" on={on} onChange={change} />}
+      </div>
+    </>
+  );
+}
+
 /** Premiere's Preferences > Timeline: the lengths new items start at. */
 export function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const prefs = usePrefs();
+  const [reset, setReset] = useState(0);
   return (
     <Dialog title="Preferences" onClose={onClose} className="prefs-dialog">
       <label className="prefs-row prefs-transition"><span>Default video transition</span><select className="field" aria-label="Default video transition" value={prefs.transitionType} onChange={(e) => prefsStore.set({ transitionType: e.target.value })}>{Object.entries(TRANSITIONS).map(([id, d]) => <option key={id} value={id}>{d.label}</option>)}</select></label>
@@ -62,8 +91,15 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         </span>
         <Toggle label="Audio scrubbing" on={prefs.audioScrub} onChange={(v) => prefsStore.set({ audioScrub: v })} />
       </div>
+      {platform.saveBattery && <BatteryRow key={reset} choice={platform.saveBattery} />}
       <footer>
-        <button className="btn ghost" onClick={() => prefsStore.set(DEFAULT_PREFS)}>
+        <button
+          className="btn ghost"
+          onClick={() => {
+            prefsStore.set(DEFAULT_PREFS);
+            void platform.saveBattery?.set(false).finally(() => setReset((n) => n + 1));
+          }}
+        >
           Reset to defaults
         </button>
         <button className="btn primary" onClick={onClose}>

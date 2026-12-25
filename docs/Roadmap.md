@@ -47,12 +47,15 @@ None.
     next thing to try (ADR-164);
   - bars of a solo drummer, and the downbeat of a sparse intro, are guesses
     until `first_downbeat` says otherwise (ADR-165);
-  - a tracked mask does not follow a subject seen from another side, or notice a
-    cut; a title pinned to a subject moves but does not grow with it (ADR-174);
+  - a tracked mask does not follow a subject seen from another side; a title
+    pinned to a subject moves but does not grow with it (ADR-174); a dissolve does
+    not end tracking as a cut does (ADR-179);
   - Stabilize corrects no rolling shutter or lens (ADR-170).
-- **Not yet tried**: anything in Safari (Playwright's WebKit for Windows lacks
-  OffscreenCanvas, so it takes a Mac); ProRes, DNxHR and alpha files
-  opened in Premiere, Resolve and Final Cut; the key presets beside the real
+- **Not yet tried**: anything in Safari (Playwright's WebKit for Windows has no
+  WebCodecs, so it takes a Mac); ProRes, DNxHR and alpha files opened in
+  Premiere, Resolve and Final Cut (their headers were read instead, see
+  [[ADR-175 The GPU packs a master's frames as FFmpeg encodes them]]); a real
+  camera and microphone in the desktop app (ADR-181); the key presets beside the real
   editors; anything of this round on a Mac.
 - **From the app promo of 2026-11-30** (ADR-150): an engine or onboard bed
   among the ambience sounds.

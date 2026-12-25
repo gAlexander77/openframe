@@ -155,7 +155,7 @@ impl Shotlog {
         let mut child = ffmpeg::command(exe)
             .args(args)
             .arg(path)
-            .args(output_args)
+            .args(ffmpeg::spelled(exe, output_args.iter().map(Into::into)))
             .spawn()
             .map_err(|e| format!("Could not start ffmpeg: {e}"))?;
         #[cfg(windows)]
@@ -796,11 +796,13 @@ mod tests {
             .args([
                 "-vf",
                 "select='if(lt(t,5),1,not(mod(n,3)))'",
-                "-fps_mode",
-                "vfr",
                 "-c:v",
                 "libx264",
             ])
+            .args(ffmpeg::spelled(
+                &ffmpeg,
+                ["-fps_mode", "vfr"].map(Into::into),
+            ))
             .arg(&vfr)
             .output()
             .unwrap();

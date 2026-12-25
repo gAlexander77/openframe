@@ -58,5 +58,5 @@ they showed before.
 **Limits.** Microsoft does not promise that WebView2 will keep a Chromium switch:
 if it goes, the app is as fast as before and nothing breaks. Two builds of the
 app with different arguments cannot be open at once on the same data folder, as
-WebView2 refuses the second. A switch in the settings can come when somebody
-wants the battery back.
+WebView2 refuses the second. Preferences can give the battery back
+([[ADR-180 Saving battery is a choice made before the window opens]]).

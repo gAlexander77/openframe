@@ -7,6 +7,8 @@
 // folder is the upgrade if long takes matter.
 
 import { useSyncExternalStore } from "react";
+import { platform } from "../platform";
+import { isDesktop } from "../platform/env";
 import { addToTimeline, adoptAndImport } from "./media";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
@@ -36,6 +38,20 @@ function release() {
   rec = null;
 }
 
+/** A refused camera or microphone stays refused: the browser and WebView2
+ * remember "Block", and then ask no more (ADR-181). Say so, with the way back. */
+export function sayNotAllowed(e: unknown, device: string, retry: () => void) {
+  // Chromium's words for a refusal by Windows or macOS: asking again is no help.
+  const bySystem = /by system/i.test((e as Error).message);
+  const again = bySystem ? undefined : platform.askForDevicesAgain;
+  const where = again ? "" : ` Allow it in ${bySystem || isDesktop ? "the system's privacy settings" : "this page's settings, beside its address,"} and try again.`;
+  toast(`OpenFrame is not allowed to use the ${device}.${where}`, "error", 10_000, again && {
+    label: "Ask again",
+    run: () => void again().then(retry, (e) => toast(`Couldn't ask again: ${e instanceof Error ? e.message : e}`, "error")),
+  });
+}
+export const isNotAllowed = (e: unknown) => e instanceof DOMException && e.name === "NotAllowedError";
+
 export async function startCapture(what: CaptureKind) {
   if (phase.kind !== "idle") return;
   setPhase({ kind: "starting", what });
@@ -47,14 +63,19 @@ export async function startCapture(what: CaptureKind) {
         : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
   } catch (e) {
     setPhase({ kind: "idle" });
-    // Closing the picker or denying access is a choice, not an error.
-    if (!(e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError"))) toast(`Couldn't start recording: ${e instanceof Error ? e.message : e}`, "error");
+    // Closing the picker of screens is a choice, not an error.
+    if (what === "camera" && isNotAllowed(e)) sayNotAllowed(e, "camera and the microphone", () => void startCapture(what));
+    else if (!isNotAllowed(e) && !(e instanceof DOMException && e.name === "AbortError")) toast(`Couldn't start recording: ${e instanceof Error ? e.message : e}`, "error");
     return;
   }
   // Canceled while the permission prompt was up.
   if (now().kind !== "starting") return void stream.getTracks().forEach((t) => t.stop());
   const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
-  const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 8_000_000 });
+  // Scrolling text comes out as sharp at 4K and 16 Mbit/s as at 1080p and 8
+  // (38 dB); a 4K screen at 8 was 4 dB worse (measured 2026-12-25).
+  const { width = 1920, height = 1080 } = stream.getVideoTracks()[0]?.getSettings() ?? {};
+  const videoBitsPerSecond = Math.round(8_000_000 * Math.max(1, Math.sqrt((width * height) / (1920 * 1080))));
+  const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond });
   rec = { recorder, stream, chunks: [], at: store.get().playhead, what };
   const take = rec;
   recorder.ondataavailable = (e) => e.data.size && take.chunks.push(e.data);

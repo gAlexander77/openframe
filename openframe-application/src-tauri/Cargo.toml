@@ -24,7 +24,11 @@ tauri-plugin-dialog = "2"
 # Job Objects: a crashed app must not leave ffmpeg.exe running (ffmpeg.rs),
 # and ShellExecute opens an agent CLI's install guide (agent_cli.rs).
 # Already in the tree through tauri; this only turns on API modules.
+# webview2-com and windows-core, which wry has too, undo a "Block" on the
+# camera (devices.rs): keep them at the versions wry asks for.
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Already in the tree through tauri; statvfs checks the download volume.

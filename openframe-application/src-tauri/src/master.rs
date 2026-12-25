@@ -108,7 +108,7 @@ fn args(spec: &Spec, sound: &Path, out: &Path) -> Vec<std::ffi::OsString> {
         "-vf {convert}setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
     ));
     push(encoder);
-    push("-fps_mode passthrough -f mov");
+    push("-f mov");
     a.push(out.into());
     a
 }
@@ -492,7 +492,7 @@ pub async fn master_ready(app: tauri::AppHandle) -> bool {
 }
 
 /// One black frame, by the arguments an export has: the list of encoders does
-/// not say whether the rest is understood (`-fps_mode` came with FFmpeg 5.1).
+/// not say whether the rest is understood.
 fn makes(ffmpeg: &Path, codec: Codec) -> std::io::Result<bool> {
     let spec = Spec {
         codec,

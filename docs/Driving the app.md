@@ -101,7 +101,15 @@ and Linux WebKitGTK do not, and have no equivalent of this page yet.
    ```
 
    The first two are what the webview gets by default; the setting replaces
-   them, so they are repeated.
+   them, so they are repeated. Keep the entry's `"create": false` as well: the app
+   makes the window itself, on the graphics chip Preferences asks for.
+
+   **Cameras, microphones and screens** without touching the real ones: add
+   `--use-fake-device-for-media-stream`, and `--use-fake-ui-for-media-stream` to
+   have every request allowed. Without the second WebView2 asks, in a window of its
+   own that DevTools does not see: send it mouse messages (`PostMessage`), found by
+   its process and its empty title. To record a real window without the picker,
+   `--auto-select-window-capture-source-by-title=OpenFrame`.
 
    **Beside another instance** (a worktree, a second agent), give the run its
    own Vite port, debug port and app folders with a config file in the

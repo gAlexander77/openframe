@@ -446,7 +446,9 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   Home too; Premiere's Timeline preferences): the lengths new pictures
   (5 s), titles and effect layers (3 s) and transitions (0.5 s) start at,
   and audio scrubbing. Per viewer, kept with the keymap and layout, never
-  in a project.
+  in a project. In the Windows app also **Save battery**: the slower of two
+  graphics chips, from the next start
+  ([[ADR-180 Saving battery is a choice made before the window opens]]).
 
 ## Viewer
 
@@ -1358,6 +1360,8 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   is the box, so there is none to place. It grows, shrinks and turns with
   the subject, and gets no size or rotation keys when the subject does not
   ([[ADR-174 A tracked mask grows and turns with its subject]]).
+  A cut inside the clip ends either one, and the message (`cut_at` for agents)
+  says where ([[ADR-179 Tracking ends where the shot does]]).
 - **Sync audio by waveform** (CapCut's Sync video and audio, Resolve's
   Auto Sync Audio > Based on Waveform; `sync_audio`): select a separately
   recorded sound (a lav, a recorder) and its video, right-click, and

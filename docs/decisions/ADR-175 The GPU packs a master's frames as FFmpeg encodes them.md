@@ -156,6 +156,37 @@ with the limit.
 **An FFmpeg older than 5.1 was offered masters it cannot make**: it has the
 encoders, and not every option. The dialog now has it make one frame of each.
 
+*Later the same day:* the option was `-fps_mode`, called `-vsync` before 5.1
+(Ubuntu 22.04 still has 4.4), and proxies, playback copies and shot detection
+failed on it too. A master does not need it: 42 of 42 pairs, seven frame rates and
+two codecs on three versions, are the same bytes with it and without. The others
+do, or an older FFmpeg fills a variable frame rate up with copies, so
+`ffmpeg::spelled` writes the option as the installed version knows it, by its own
+list of options: a build can call its version a date or a commit. The Rust tests
+pass on 4.4.1, 5.0.1 and 9.0.2.
+
+**Read against the published formats**, as no other editor was at hand. The boxes
+and frame headers of a 422 HQ, a 4444 with alpha and a DNxHR HQX master, byte by
+byte:
+
+- ProRes frames are as [RDD 36](https://pub.smpte.org/pub/rdd36/rdd36-2022.pdf)
+  has them: size, 4:2:2 or 4:4:4, progressive, BT.709 three times, 16-bit alpha and
+  version 1 where there is alpha.
+- DNxHR frames have the header and compression ID 1271 of
+  [ST 2019-1](https://pub.smpte.org/doc/st2019-1/20160518-pub/st2019-1-2016.pdf).
+- The sample descriptions follow Apple's
+  [QuickTime format](https://developer.apple.com/documentation/quicktime-file-format/video_sample_description):
+  depth 24, or 32 with alpha, `fiel` 1 and `colr` 1-1-1, and sound marked as
+  little-endian (`enda`).
+- Avid's range box (`ACLR`) says video range as FFmpeg understands it. No document
+  of Avid's was found that says so.
+- The vendor in the description is FFmpeg's (`FFMP`), which the format allows. A
+  few automatic checks are said to want Apple's. There is no timecode track: some
+  broadcasters ask for one.
+
+Nothing had to change. It is not the same as opening them in Premiere, Resolve or
+Final Cut, which is still to do.
+
 ## Consequences
 
 - `scripts/drive/master-frames.js` holds the packing against FFmpeg's own

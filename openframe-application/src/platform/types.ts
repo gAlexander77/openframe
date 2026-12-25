@@ -207,6 +207,12 @@ export interface Platform {
 
   /** Desktop: whether FFmpeg is here to write masters (ProRes, DNxHR). */
   canMaster?(): Promise<boolean>;
+  /** Windows desktop: keep to the slower graphics chip of a computer with two, from
+   * the next start on (ADR-180). */
+  saveBattery?: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
+  /** Windows desktop: forget a "Block" on the camera and the microphone, so the next
+   * recording asks again (ADR-181). A browser has a page of its own for it. */
+  askForDevicesAgain?(): Promise<void>;
   /** Where exports go, in a few words, for the export dialog. */
   exportLocation?: string;
   /** Ask where to save an export; null when the user cancels. */

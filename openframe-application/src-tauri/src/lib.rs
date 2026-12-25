@@ -1,9 +1,11 @@
 mod about;
 mod agent_cli;
 mod describer;
+mod devices;
 mod export;
 mod ffmpeg;
 mod files;
+mod graphics;
 mod master;
 mod mcp;
 mod media;
@@ -52,6 +54,7 @@ pub fn run() {
         })
         .setup(move |app| {
             describer::Describer::idle_timer(app.state::<Arc<describer::Describer>>().inner());
+            graphics::open_window(app)?;
             if headless {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
@@ -115,6 +118,9 @@ pub fn run() {
             export::export_forget,
             master::master_begin,
             master::master_ready,
+            devices::devices_ask_again,
+            graphics::graphics_saves,
+            graphics::graphics_save,
             ffmpeg::ffmpeg_probe,
             ffmpeg::ffmpeg_proxy,
             ffmpeg::ffmpeg_playback_proxy,

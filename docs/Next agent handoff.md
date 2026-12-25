@@ -11,7 +11,13 @@ Claude Code or Codex pickup. Read it before resuming previous tasks.
   a queue that outlives the app, transparent headless renders, faster ProRes and
   DNxHR, optical flow that stops tearing, and the desktop checks nobody had run.
 - **Firefox is a browser we now test** (`run.mjs --browser firefox`). Safari is
-  not: Playwright's WebKit for Windows cannot run the app, so it takes a Mac.
+  not: Playwright's WebKit for Windows has no WebCodecs, so nothing opens or
+  exports there. It shows the layout and the notice on Home, and no more.
+- **A second round the same day** took six more points ([[History]]): tracking
+  that ends at a cut, a battery setting, a blocked camera that can be asked for
+  again, FFmpeg 4.4 and later, and master files read against their formats.
+  FFmpeg is only started through `ffmpeg::spelled`: older versions know
+  `-fps_mode` as `-vsync`, and version 9 knows only the first.
 - **H.264 files exported in Firefox before this are faulty** (a bad header, and
   each picture one frame late). Export them again. Files from the desktop app,
   Edge and Chrome were right.

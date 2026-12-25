@@ -635,3 +635,6 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-176 Optical flow knows what passes in front, and blends whole regions it cannot follow]] - why fast limbs and thin lines tore, and what is drawn where the motion is a guess.
 - [[ADR-177 Queued exports outlive the app, and wait to be asked]] - what a queued export is on disk, when it goes, and what it may replace.
 - [[ADR-178 The desktop app asks Windows for the fast GPU]] - which chip a laptop gives the app, what the fast one is worth, and what happens when it stops.
+- [[ADR-179 Tracking ends where the shot does]] - how a cut inside a clip is told from a flash, and what happens to the keys after it.
+- [[ADR-180 Saving battery is a choice made before the window opens]] - the slower graphics chip by choice, and why that is a file.
+- [[ADR-181 A blocked camera can be asked for again]] - what a refused camera or microphone says, and how sharp a screen recording is.

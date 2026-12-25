@@ -13,7 +13,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
 };
 use tauri::{ipc::Channel, Manager};
@@ -64,6 +64,28 @@ pub(crate) fn command(program: &Path) -> Command {
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash per job
     }
     c
+}
+
+/// The arguments as this FFmpeg spells them: `-fps_mode` was `-vsync` before
+/// 5.1 (Ubuntu 22.04 has 4.4), and 9 does not know the old name.
+pub(crate) fn spelled(ffmpeg: &Path, args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    static OLD: OnceLock<bool> = OnceLock::new();
+    let old = || {
+        *OLD.get_or_init(|| {
+            // Its own list of options, as a version can be a date or a commit.
+            let out = command(ffmpeg)
+                .args(["-hide_banner", "-h", "long"])
+                .output();
+            out.is_ok_and(|o| {
+                o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("-fps_mode")
+            })
+        })
+    };
+    let one = |a: OsString| match a == "-fps_mode" && old() {
+        true => "-vsync".into(),
+        false => a,
+    };
+    args.into_iter().map(one).collect()
 }
 
 pub(crate) fn spawn_error(program: &Path, e: std::io::Error) -> String {
@@ -628,7 +650,7 @@ impl Ffmpeg {
         progress: &dyn Fn(f64),
     ) -> Result<(), Failure> {
         let mut child = command(ffmpeg)
-            .args(args)
+            .args(spelled(ffmpeg, args.iter().cloned()))
             .spawn()
             .map_err(|e| Failure::Failed(spawn_error(ffmpeg, e)))?;
         #[cfg(windows)]
@@ -1116,7 +1138,10 @@ mod tests {
             .arg(&phone)
             .status()
             .unwrap();
-        assert!(status.success());
+        if !status.success() {
+            eprintln!("skipped: this ffmpeg is too old to turn a file (-display_rotation)");
+            return;
+        }
         let info = probe(Path::new("ffprobe"), &phone).unwrap();
         let rotation = info.video.as_ref().unwrap().rotation;
         assert!(rotation == 90 || rotation == 270);

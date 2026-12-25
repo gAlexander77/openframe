@@ -2789,3 +2789,37 @@ were done when a lock had refused the edit.
   a second loss within two minutes is never given back.
 - **A tool that edits last must say what became of the edit.** A refusal that
   only the screen shows is a success to whoever called.
+
+## 2026-12-25, later - What was left untried
+
+The last round had written down what nobody had tried. This one tried it: six
+points, chosen by whoever did the work, as before.
+
+**Tracking ends at a cut** ([[ADR-179 Tracking ends where the shot does]]) instead
+of drifting onto the next shot, and says where to go on.
+
+- **Follow your own advice once.** The message said to track again from the cut.
+  That was refused, every time, until a reviewer read it.
+- **Choose a threshold on real pictures.** The rule passed its tests and missed a
+  cut under a white flash in 27 of 45 real shots. It misses 3 now.
+
+**The Windows app can save battery**
+([[ADR-180 Saving battery is a choice made before the window opens]]).
+
+- **Try the fix as well as the fault.** Changing the choice crashed the next
+  `--render` beside an open window. The obvious repair, trying again with the other
+  arguments, failed the same way.
+
+**A blocked camera can be asked for again**
+([[ADR-181 A blocked camera can be asked for again]]). One press on Block had ended
+recording in the desktop app for good, without a word. Screen recordings at 4K are
+as sharp as at 1080p now.
+
+**Old versions of FFmpeg work** ([[ADR-175 The GPU packs a master's frames as FFmpeg
+encodes them]]): from 4.4, which Ubuntu 22.04 has. Proxies, playback copies and
+shot detection had failed there. Master files were read byte by byte against their
+published formats, and nothing had to change.
+
+**WebKit on Windows cannot stand in for Safari.** It has no WebCodecs, so nothing
+opens there. Home says so now in any browser that lacks them, before somebody
+imports a file to find out.

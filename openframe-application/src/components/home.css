@@ -91,6 +91,7 @@
   color: var(--text-3); text-align: center;
 }
 .home-empty strong { color: var(--text-2); font-size: var(--fs-md); }
+.home-unsupported { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--danger); border-radius: 8px; color: var(--text-1); }
 .home-note { margin-top: 24px; font-size: var(--fs-xs); color: var(--text-3); }
 
 /* Recently deleted (ADR-078): a closed section under the projects. */
