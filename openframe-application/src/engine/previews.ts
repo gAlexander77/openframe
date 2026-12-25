@@ -16,7 +16,9 @@ import { effectDefaults } from "../lib/catalog";
 import { createProject, createTrack, DEFAULT_ADJUST, DEFAULT_CROP, DEFAULT_TRANSFORM } from "../lib/project/defaults";
 import { findClip, getAsset } from "../lib/project/ops";
 import type { Asset, Clip, ImageClip, Project, VisualClip } from "../lib/project/types";
-import { planFrame, type Layer } from "../lib/render/plan";
+import { planFrame, planLayers, type Layer } from "../lib/render/plan";
+import { bandEdge, FINE_BANDS, LOUD_RATE, type SoundAnalysis } from "../lib/analysis/spectrum";
+import { drawnLevels } from "../lib/soundGraphic";
 import { boxOf } from "../lib/versions";
 import { store, type EditorState } from "../state/store";
 import { Compositor, type SourceImage } from "./compositor";
@@ -387,6 +389,21 @@ function project(w: number, h: number, scenes: Scene[], tracks: Clip[][], backgr
   };
 }
 
+/** What an audio visualizer's card listens to: a beat made of numbers, a
+ * kick and a hi-hat by turns under a tune, two seconds of it. */
+let sound: SoundAnalysis | undefined;
+function sampleSound(): SoundAnalysis {
+  const fps = 30, frames = 60, bands = new Int16Array(frames * FINE_BANDS);
+  const hit = (f: number, every: number, from: number) => Math.exp(-((f + every - from) % every) / 5);
+  for (let f = 0; f < frames; f++) for (let i = 0; i < FINE_BANDS; i++) {
+    const hz = bandEdge(i), near = (at: number, octaves: number) => Math.exp(-((Math.log2(hz / at) / octaves) ** 2));
+    const tune = [220, 330, 440, 660, 990, 1500, 2400].reduce((v, at, k) => v + near(at * (1 + ((f >> 3) % 3) / 6), 0.22) * (0.55 + 0.35 * Math.sin(f / 3 + k * 1.9)), 0);
+    bands[f * FINE_BANDS + i] = Math.round(-2400 + 2300 * Math.min(1, Math.max(near(75, 1) * hit(f, 16, 4), near(7500, 0.9) * hit(f, 8, 0) * 0.8, tune, 0.12)));
+  }
+  const loud = Int16Array.from({ length: (frames / fps) * LOUD_RATE }, (_, j) => Math.round(-1500 * (1 - hit(j * (fps / LOUD_RATE), 8, 4))));
+  return { from: 0, frames, fps, bands, top: 0, low: 0, high: FINE_BANDS, range: 24, lift: new Float32Array(FINE_BANDS), loud, loudTop: 0, loudRange: 20 };
+}
+
 /** Draw `frames` of `p` into a strip of out x outH cells. `crop` picks the
  * part of the w x h frame each cell shows (default: all of it). */
 function draw(p: Project, scenes: Scene[], frames: number[], outW: number, outH: number, crop?: { x: number; y: number; w: number; h: number }) {
@@ -405,7 +422,9 @@ function draw(p: Project, scenes: Scene[], frames: number[], outW: number, outH:
   g.fillRect(0, 0, strip.width, outH);
   const r = crop ?? { x: 0, y: 0, w: p.width, h: p.height };
   frames.forEach((f, i) => {
-    c.render(planFrame(p, f), sources, p.background);
+    const plan = planFrame(p, f);
+    for (const { source: s } of planLayers(plan)) if (s.kind === "shape" && s.shape.sound) s.levels = drawnLevels(s.shape.sound, (sound ??= sampleSound()), f);
+    c.render(plan, sources, p.background);
     // Copy only the part of the crop that lies inside the frame.
     const x0 = Math.max(0, r.x);
     const y0 = Math.max(0, r.y);
@@ -503,7 +522,7 @@ function textPlan(spec: Extract<PreviewSpec, { kind: "text" }>, outW: number, ou
   const span = Math.min(end - 1, settle + 14);
   const n = 18;
   // Word art has no motion: no hover loop to render.
-  const moves = spec.clips.some((c) => "transform" in c && (c.animIn || c.animOut || c.animLoop));
+  const moves = spec.clips.some((c) => "transform" in c && (c.animIn || c.animOut || c.animLoop || (c.type === "color" && c.shape?.sound)));
   const motion = moves ? Array.from({ length: n }, (_, i) => Math.round((span * i) / (n - 1))) : [];
   return {
     p: project(W, H, scene ? [scene] : [], tracks, scene ? "#000000" : PLAIN),

@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { Asset } from "../lib/project/types";
+import type { SoundLook } from "../lib/shapes";
 
 export type DragPayload =
   | { kind: "asset"; asset: Asset }
@@ -18,6 +19,7 @@ export type DragPayload =
   | { kind: "adjustment"; label: string }
   | { kind: "color"; label: string }
   | { kind: "callout"; label: string }
+  | { kind: "visualizer"; look: SoundLook; label: string }
   | { kind: "sfx"; id: string; label: string }
   | { kind: "ambience"; id: string; label: string };
 

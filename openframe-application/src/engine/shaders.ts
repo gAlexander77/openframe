@@ -259,8 +259,8 @@ float maskAlpha(vec2 p) {
 }
 `;
 
-const layerShader = (shape: boolean) => `#version 300 es
-${shape ? "#define SHAPE 1" : ""}
+const layerShader = (...defines: string[]) => `#version 300 es
+${defines.map((d) => `#define ${d} 1`).join("\n")}
 precision highp float;
 in vec2 v_local;
 uniform vec4 u_crop;       // display-space uv rect: x0, y0, x1, y1
@@ -378,19 +378,91 @@ float blurredCover(vec2 q, vec2 b, vec2 c, float s) {
   return clamp(mid + capCover(q, b, c, s) + capCover(vec2(q.x, -q.y), b, c, s), 0.0, 1.0);
 }
 
+// The fill's paint at q in a box of half sizes b: a gradient across the
+// box, or one color (premultiplied).
+vec4 paintAt(vec2 q, vec2 b) {
+  float span = abs(u_gradDir.x) * b.x + abs(u_gradDir.y) * b.y;
+  float t = u_gradient ? clamp(dot(q, u_gradDir) / max(2.0 * span, 1e-3) + 0.5, 0.0, 1.0) : 0.0;
+  // Radial: elliptical with the box, from the center out to the radii.
+  if (u_gradient && u_gradKind == 1) t = clamp(length((q - u_gradCenter) / max(u_gradRadius, vec2(1e-3))), 0.0, 1.0);
+  vec4 p1 = vec4(u_fill.rgb * u_fill.a, u_fill.a), p2 = vec4(u_fill2.rgb * u_fill2.a, u_fill2.a);
+  return mix(p1, p2, t);
+}
+
+#ifdef SOUND
+// An audio visualizer (ADR-171): the box filled with u_levels, which
+// src/lib/soundGraphic.ts drawnLevels lays out in the order drawn here.
+const float TAU = 6.2831853;
+uniform int u_look;        // 0 bars, 1 line, 2 ring, 3 dots
+uniform int u_count;       // levels in use
+uniform float u_levels[128];
+uniform float u_thick;     // a bar's share of its place
+uniform float u_corner;    // 0 square .. 1 round
+uniform float u_hole;      // ring: the middle's share
+uniform float u_pitch;     // line: pixels one of its bars would take
+
+float segment(vec2 p, vec2 a, vec2 b) {
+  vec2 e = b - a;
+  return length(p - a - e * clamp(dot(p - a, e) / max(dot(e, e), 1e-6), 0.0, 1.0));
+}
+
+// The line at level t: a curve with no corners through the levels.
+float curveAt(float t) {
+  int i = int(floor(t + 0.5)), last = u_count - 1;
+  float u = t + 0.5 - float(i);
+  return 0.5 * (1.0 - u) * (1.0 - u) * u_levels[clamp(i - 1, 0, last)] + (0.75 - (u - 0.5) * (u - 0.5)) * u_levels[clamp(i, 0, last)] + 0.5 * u * u * u_levels[clamp(i + 1, 0, last)];
+}
+
+vec4 soundColor(vec2 d, float aa) {
+  vec2 q = (d - 0.5) * u_shapeQuad, b = max(u_shapeBox, vec2(1e-3));
+  float n = float(u_count), cov;
+  if (u_look == 0) {
+    // Bars up and down from the middle line; at rest, a dot.
+    float pitch = 2.0 * b.x / n, i = clamp(floor((q.x + b.x) / pitch), 0.0, n - 1.0);
+    float hw = 0.5 * pitch * u_thick;
+    vec2 h = vec2(hw, max(min(hw, b.y), u_levels[int(i)] * b.y));
+    cov = edgeCover(sdRoundBox(vec2(q.x + b.x - (i + 0.5) * pitch, q.y), h, u_corner * hw), aa);
+  } else if (u_look == 1) {
+    // A curve through the levels, and a soft fill under it.
+    float r = min(0.5 * u_pitch * u_thick, 0.25 * b.y), w = b.x - r, seg = 2.0 * w / (n - 1.0) / 4.0;
+    float top = 2.0 * (b.y - r), dist = 1e9, near = floor((q.x + w) / seg), reach = min(ceil((r + aa) / seg), 24.0), end = 4.0 * (n - 1.0);
+    for (float k = near - reach; k <= near + reach; k += 1.0) {
+      float i = clamp(k, 0.0, end - 1.0);
+      dist = min(dist, segment(q, vec2(i * seg - w, b.y - r - curveAt(i / 4.0) * top), vec2((i + 1.0) * seg - w, b.y - r - curveAt((i + 1.0) / 4.0) * top)));
+    }
+    float y = b.y - r - curveAt(clamp((q.x + w) / seg / 4.0, 0.0, n - 1.0)) * top;
+    float under = abs(q.x) <= w ? clamp((q.y - y) / aa + 0.5, 0.0, 1.0) * clamp((b.y - r - q.y) / (2.0 * b.y), 0.0, 1.0) * 0.55 : 0.0;
+    cov = max(edgeCover(dist - r, aa), under);
+  } else if (u_look == 2) {
+    // Bars outward from a circle, clockwise from the top.
+    float R = min(b.x, b.y), inner = u_hole * R;
+    float i = min(floor(fract(atan(q.x, -q.y) / TAU + 1.0) * n), n - 1.0), a = (i + 0.5) / n * TAU;
+    vec2 up = vec2(sin(a), -cos(a));
+    float hw = 0.5 * TAU * inner / n * u_thick;
+    float len = max(2.0 * hw, u_levels[int(i)] * (R - inner));
+    vec2 p = vec2(dot(q, vec2(-up.y, up.x)), dot(q, up) - inner - 0.5 * len);
+    cov = edgeCover(sdRoundBox(p, vec2(hw, 0.5 * len), u_corner * hw), aa);
+  } else {
+    // Columns of cells, square or round; the top one lit in part.
+    float pitch = 2.0 * b.x / n, rows = max(1.0, round(2.0 * b.y / pitch)), row = 2.0 * b.y / rows;
+    vec2 c = clamp(floor(vec2(q.x + b.x, b.y - q.y) / vec2(pitch, row)), vec2(0.0), vec2(n, rows) - 1.0);
+    vec2 p = vec2(q.x + b.x - (c.x + 0.5) * pitch, b.y - q.y - (c.y + 0.5) * row);
+    vec2 h = vec2(0.5 * min(pitch, row) * u_thick);
+    float lit = c.y < 0.5 ? 1.0 : clamp(u_levels[int(c.x)] * rows - c.y, 0.0, 1.0);
+    cov = edgeCover(sdRoundBox(p, h, u_corner * h.x), aa) * lit;
+  }
+  vec4 o = paintAt(q, b) * cov;
+  return o.a > 0.0 ? vec4(o.rgb / o.a, o.a) : vec4(0.0);
+}
+#endif
+
 // The shape's straight color at display uv d. aa: pixels of the shape per
 // pixel of the screen, from the unwrapped coordinates.
 vec4 shapeColor(vec2 d, float aa) {
   vec2 q = (d - 0.5) * u_shapeQuad;
   vec2 b = u_shapeBox;
   float sw = u_shapeStroke;
-  // the fill's paint: a gradient across the box, or one color (premultiplied)
-  float span = abs(u_gradDir.x) * b.x + abs(u_gradDir.y) * b.y;
-  float t = u_gradient ? clamp(dot(q, u_gradDir) / max(2.0 * span, 1e-3) + 0.5, 0.0, 1.0) : 0.0;
-  // Radial: elliptical with the box, from the center out to the radii.
-  if (u_gradient && u_gradKind == 1) t = clamp(length((q - u_gradCenter) / max(u_gradRadius, vec2(1e-3))), 0.0, 1.0);
-  vec4 p1 = vec4(u_fill.rgb * u_fill.a, u_fill.a), p2 = vec4(u_fill2.rgb * u_fill2.a, u_fill2.a);
-  vec4 paint = mix(p1, p2, t);
+  vec4 paint = paintAt(q, b);
   // A feather blurs the shape (ADR-099); sigma a quarter of it.
   bool soft = u_shapeFeather > 0.0;
   float sig = max(u_shapeFeather * 0.25, aa * 0.4);
@@ -451,7 +523,11 @@ void main() {
   vec2 v_disp = mix(u_crop.xy, u_crop.zw, local);   // display-space uv of the whole source (the matte's space)
   vec2 v_uv = (u_uv * vec3(v_disp, 1.0)).xy;         // source texture uv
 #ifdef SHAPE
+#ifdef SOUND
+  vec4 src = soundColor(v_disp, aa);
+#else
   vec4 src = shapeColor(v_disp, aa);
+#endif
 #else
   vec4 src = u_solid ? u_color : texture(u_tex, v_uv);
 #endif
@@ -493,8 +569,9 @@ void main() {
   outColor = vec4(c * a, a);
 }`;
 
-export const LAYER_FS = layerShader(false);
-export const LAYER_SHAPE_FS = layerShader(true);
+export const LAYER_FS = layerShader();
+export const LAYER_SHAPE_FS = layerShader("SHAPE");
+export const LAYER_SOUND_FS = layerShader("SHAPE", "SOUND");
 
 /** Track matte (ADR-056): the layer kept where the matte is opaque or
  * bright, or the reverse. Both premultiplied; luma of a premultiplied

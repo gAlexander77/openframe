@@ -23,6 +23,7 @@ import { showInspectorTab } from "./inspectorTab";
 import { footageUnder, underPoint } from "../lib/anchors";
 import { commandSounds, runCommand } from "../lib/commands";
 import { ELEMENT_CARDS } from "../lib/elementCards";
+import type { SoundLook } from "../lib/shapes";
 import { projectWork } from "./projectWork";
 import { soundFiles } from "./sfx";
 import { store } from "./store";
@@ -383,6 +384,34 @@ export function addCalloutLayer(at?: number) {
     return sayRefused(e, e instanceof Error ? e.message : String(e));
   }
   if (ring) store.select([ring]);
+}
+
+/** How long an audio visualizer added at `at` lasts: to the end of what is
+ * there, else as any layer. */
+export function visualizerFrames(p: Project, at: number): number {
+  const rest = ops.projectDuration(p) - at;
+  return rest > 0 ? rest : secondsToFrames(layerSeconds(), p.fps);
+}
+
+/** An audio visualizer (ADR-171) from the playhead or a drop on. A ring
+ * added from the library with one picture selected goes around it. */
+export function addVisualizer(look: SoundLook, at?: number) {
+  const s = store.get(), f = at ?? s.playhead, picked = visualSelection(s.project);
+  const picture = look === "ring" && at === undefined && picked.length === 1 && (picked[0].type === "image" || picked[0].type === "video") ? picked[0] : undefined;
+  let id = "";
+  try {
+    edit("Add audio visualizer", (p) => {
+      const when = { start: framesToSeconds(f, p.fps), duration: framesToSeconds(visualizerFrames(p, f), p.fps) };
+      const next = runCommand(p, "add_audio_visualizer", { look, ...(picture ? { around_clip_id: picture.id } : when) });
+      id = next.tracks.flatMap((t) => t.clips).find((c) => !ops.findClip(p, c.id))?.id ?? "";
+      return next;
+    });
+  } catch (e) {
+    return sayRefused(e, e instanceof Error ? e.message : String(e));
+  }
+  if (!id) return;
+  store.select([id]);
+  revealAdded([id]);
 }
 
 /** A short-form element (ADR-154) at the playhead or a drop, with its

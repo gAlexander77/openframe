@@ -637,6 +637,19 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   lower thirds, callouts, CTA buttons and end cards (`add_shape`,
   `set_shape`). `add_progress_bar` is one of them made in a call: a line
   along the bottom or top edge that fills over the video (ADR-147).
+- **Audio visualizers** (After Effects' Audio Spectrum, CapCut's audio
+  waves, ADR-171): a graphic that moves with the sound under it. Four
+  looks: thin bars mirrored about a middle line, a smooth line over a soft
+  fill, a ring for an album cover or a portrait, and dots like a level
+  meter. Each shows the spectrum or the waveform of the music and voices,
+  or of one track or one file. Number of bars, thickness, fall, corners,
+  color or gradient; and since it is a shape layer, its position, size,
+  rotation, opacity, blend, shadow, animations and keyframes too. The same
+  frame is the same picture in the viewer, scrubbed backward, in a still
+  and in the export. A ring fits around a picture in one step: the picture
+  is cut to a circle and the ring pinned to it. Library > Stickers > Audio
+  visualizers, or `add_audio_visualizer`. Told to listen to one clip, it
+  follows that clip's file, however it is cut later.
 - **Callouts** (ADR-120): a ring, box or rounded box that draws on around
   a part of a screen recording or shot, the rest of the frame dimmed
   through a hole the same shape, both pinned to that clip's picture, so
@@ -1782,6 +1795,9 @@ A quiet recording need not leave the music nearly silent.
   reuses it, and stickers stay out of the Media tab.
 - Agents: `add_sticker` by id, label or the emoji itself, with position,
   scale, duration and motion; `window.videoEditor.stickers()` lists them.
+- **Audio visualizers** are here as well, where CapCut has its own, and a
+  search for "audio wave", "spectrum" or "waveform" finds them. Their cards
+  move on hover. See Graphics and compositing.
 
 ## Keyboard
 

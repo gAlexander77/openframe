@@ -28,7 +28,7 @@ import { clampZoom, fitZoom, refitTimeline, rulerTicks, snapSpan, trackHeight } 
 import { formatTimecode, framesToSeconds, secondsToFrames } from "../lib/time";
 import { platform } from "../platform";
 import { byKeyboard, canPaste, edit, provide, settleOptions } from "../state/actions";
-import { audioCrossfadeSeconds, crossfadeInto, addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, madeText, splitEditCut, applyTransition, layerSeconds, placeTextPreset, transitionSeconds } from "../state/apply";
+import { audioCrossfadeSeconds, crossfadeInto, addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, madeText, splitEditCut, applyTransition, layerSeconds, placeTextPreset, transitionSeconds, addVisualizer, visualizerFrames } from "../state/apply";
 import { registerDropZone, useDragging, type DragPayload, type DragState } from "../state/drag";
 import { dropped, takeFolders } from "../state/folders";
 import { addToTimeline, importFiles, pickAndImport } from "../state/media";
@@ -185,6 +185,10 @@ function planDrop(payload: DragPayload, row: number, frame: number): { view: Dro
       return { view: layer, run: () => addColorLayer(frame) };
     case "callout":
       return { view: layer, run: () => addCalloutLayer(frame) };
+    case "visualizer": {
+      const c = createAdjustmentClip(frame, visualizerFrames(p, frame));
+      return { view: show(landing(p, placeOnTop(p, c, "Graphics"), c.id)), run: () => addVisualizer(payload.look, frame) };
+    }
     case "element":
       return { view: layer, run: () => void addElement(payload.id, frame) };
     case "sfx":

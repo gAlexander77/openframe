@@ -730,6 +730,35 @@ export interface Shape {
    * 1080p, centered on it, with a Gaussian's falloff, so a feathered
    * ellipse is a soft glow. Absent = 0, a crisp edge. */
   feather?: number;
+  /** An audio visualizer (ADR-171): the box holds a picture of the sound
+   * that plays at each frame, painted in the shape's color or gradient,
+   * its corners rounded by `radius`. Kind is rectangle, and the outline,
+   * `draw` and `feather` are not used; readers that predate it draw the
+   * box. */
+  sound?: SoundGraphic;
+}
+
+/** How an audio visualizer draws the sound (lib/soundGraphic.ts). */
+export interface SoundGraphic {
+  /** bars: up and down from the middle line, the lows in the middle; line:
+   * a smooth curve over a soft fill; ring: bars around a circle; dots:
+   * columns of cells, lows at the left. */
+  look: "bars" | "line" | "ring" | "dots";
+  /** Absent: the spectrum, how loud each pitch is. waveform: how loud the
+   * sound was over the last moments, now in the middle and flowing out. */
+  shows?: "waveform";
+  /** Bars across, or around the ring, 8..128. */
+  bars: number;
+  /** A bar's share of its place, 0.05..1 (a line's thickness, the same). */
+  thickness: number;
+  /** Seconds a full bar takes to fall to nothing, 0.05..2. */
+  fall: number;
+  /** Ring: the empty middle's share of the box, 0.2..0.95. */
+  hole?: number;
+  /** What it listens to: one track, or every clip of one file (which
+   * survives cutting the clip up). Absent, or no longer on the timeline:
+   * the music and voices of the whole mix. */
+  source?: { trackId: Id } | { assetId: Id };
 }
 
 /** CapCut's Remove background (ADR-032, ADR-033): a matte a segmentation

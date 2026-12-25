@@ -63,6 +63,7 @@ import { toI420A } from "../lib/yuv";
 import { Compositor, type FrameRead } from "./compositor";
 import { loadPlanLuts } from "./luts";
 import { CursorPool, resolveSources, sourceImages, type Resolved } from "./player";
+import { soundReady } from "./soundLevels";
 import type { ExportTarget, MasterWriter } from "../platform/types";
 
 export interface ExportProgress {
@@ -360,6 +361,7 @@ export async function exportProject(
     onProgress({ phase: "preparing", done: 0, total: plan.frames || Math.ceil(plan.seconds), fraction: 0, fps: 0, eta: null });
     // Titles must rasterize in their real font from the first frame.
     await guard(document.fonts.ready);
+    if (plan.video) await guard(soundReady(p));
 
     if (plan.video && isMaster(plan.video.codec)) {
       if (!target.master) throw new ExportError(`${CODEC_LABELS[plan.video.codec]} files are written by the desktop app.`);

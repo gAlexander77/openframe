@@ -37,7 +37,7 @@ import {
 import * as ops from "./project/ops";
 import { assetRole, assetsOf, roleTrack, trackRole } from "./audioRoles";
 import { TRACK_ROLES } from "./project/defaults";
-import type { Adjust, Anchor, Clip, ClipLabel, Counter, Crop, Ease, EdgeMode, Effect, Grade, HslBand, Id, Keyframe, Mask, MatteMode, Project, Shape, Sound, TextClip, TextRun, TextStyle, Track, TrackMatte, Transform, WheelName, Wiggle, WiggleTarget } from "./project/types";
+import type { Adjust, Anchor, Clip, ClipLabel, Counter, Crop, Ease, EdgeMode, Effect, Grade, HslBand, Id, Keyframe, Mask, MatteMode, Project, Shape, Sound, SoundGraphic, TextClip, TextRun, TextStyle, Track, TrackMatte, Transform, VisualClip, WheelName, Wiggle, WiggleTarget } from "./project/types";
 import { anchorOf, anchorProblem, anchorSummary, followAnchors } from "./anchors";
 import { placeSounds } from "./sfx";
 import { HIGHLIGHT_STYLES } from "./spoken";
@@ -87,7 +87,8 @@ import { creditsRoll, creditsStyle, CREDITS_BLOCK, CREDITS_LINE_SECONDS } from "
 import { cutNeighbors, retimeWithSound, soundMate, splitEdit } from "./project/splitEdit";
 import { MOMENT_SCALE, PUNCH_FOCUS, PUNCH_SCALE, punchInCuts, punchMoments } from "./punchIn";
 import { AngleError, switchAngles } from "./multicam";
-import { FEATHER_MAX, LINE_WIDTH, parseColor } from "./shapes";
+import { FEATHER_MAX, HOLE, LINE_WIDTH, MAX_LEVELS, parseColor, SOUND_LOOKS, type SoundLook } from "./shapes";
+import { heardIn, lookBox, LOOKS, ringAround, visualizerClip } from "./soundGraphic";
 import { cleanShadow, SHADOW_BLUR_MAX, SHADOW_DEFAULT, SHADOW_OFFSET_MAX, SHADOW_PARAMS } from "./shadow";
 import { BORDER_DEFAULT, BORDER_PARAMS, BORDER_WIDTH_MAX, cleanBorder } from "./border";
 import { cleanColorize, COLORIZE_DEFAULT } from "./colorize";
@@ -492,6 +493,19 @@ const RADIAL_FIELDS: Record<string, JsonSchema> = {
   x: S.num("Radial: the center's move from the box's middle, a fraction of its width (default 0)", { minimum: -2, maximum: 2 }),
   y: S.num("Radial: the center's move, a fraction of the box's height, down positive (default 0)", { minimum: -2, maximum: 2 }),
   radius: S.num("Radial: where `to` is reached, a fraction of the box's half size (default 1, its sides)", { minimum: 0.001, maximum: 10 }),
+};
+
+/** An audio visualizer's own fields (ADR-171), shared by
+ * add_audio_visualizer and set_shape. */
+const VISUALIZER_FIELDS: Record<string, JsonSchema> = {
+  look: S.str("bars: thin bars up and down from a middle line, bass in the middle; line: a smooth curve over a soft fill; ring: bars around a circle, for an album cover or a portrait; dots: columns of cells like a level meter, bass at the left", { enum: [...SOUND_LOOKS] }),
+  shows: S.str("spectrum (default): how loud each pitch is, bass to treble. waveform: how loud the sound was over the last moments, now in the middle and flowing outward; best for a voice", { enum: ["spectrum", "waveform"] }),
+  sound_from: S.str("What it listens to: a clip's id (every piece of that file, so cutting it up later changes nothing) or a track's id. Default mix: the music and voices of the whole project, without sound effects and ambience"),
+  bars: S.num(`Bars across, or around the ring; default by look, ${SOUND_LOOKS.map((l) => `${l} ${LOOKS[l].sound.bars}`).join(", ")}. For a line, how fine its curve is`, { minimum: 8, maximum: MAX_LEVELS }),
+  thickness: S.num("A bar's share of its place, 0.05 thin .. 1 touching the next", { minimum: 0.05, maximum: 1 }),
+  fall: S.num("Seconds a full bar takes to fall to nothing: 0.2 is nervous, 1 is calm. It always rises at once, on the frame of the sound", { minimum: 0.05, maximum: 2 }),
+  hole: S.num("Ring: its empty middle's share of its size", { minimum: 0.2, maximum: 0.95 }),
+  around_clip_id: S.str("Ring: fit it around this picture or video clip and pin it there. The clip is cut to a circle (unless it already has a circle mask) and made smaller if the ring would leave the frame"),
 };
 
 export const REGION_SCHEMA = S.obj(
@@ -2256,6 +2270,44 @@ export const COMMANDS: Command[] = [
     },
   },
   {
+    name: "add_audio_visualizer",
+    description:
+      "Add an audio visualizer: a graphic that moves with the sound under it, for music, lyric videos and podcast clips. Four looks: bars, line, ring (around an album cover or a portrait) and dots. It draws the same picture at a frame every time, in the preview and in the export, and follows later changes of the sound (trims, volume, speed, mute). It runs over the whole project unless start and duration say otherwise, above everything, low in the frame (a ring in the middle). Sizes are fractions of the canvas. It is a shape layer: set_picture changes it (shape, with shape.visualizer for what is below), its position, scale, rotation, opacity, blend, glow and shadow, and set_keyframes animates it, shape.width and shape.height too. Example, a ring around a cover: {look: 'ring', around_clip_id: 'c_cover', gradient: {from: '#ff5f8f', to: '#ffb35c'}}.",
+    input: S.obj(
+      {
+        ...VISUALIZER_FIELDS,
+        start: S.num("Seconds; default 0, or where around_clip_id starts", { minimum: 0 }),
+        duration: S.num("Seconds; default to the end of the project, or of around_clip_id", { minimum: 0.001 }),
+        x: S.num("Center's horizontal offset from the canvas center, fraction of its width; default 0"),
+        y: S.num("Center's vertical offset, fraction of the canvas height, down positive"),
+        width: S.num("Fraction of the canvas width", { minimum: 0.001, maximum: 4 }),
+        height: S.num("Fraction of the canvas height: a full bar's length", { minimum: 0.001, maximum: 4 }),
+        color: S.str("One color for all of it, CSS"),
+        gradient: S.obj({ from: S.str("Color at the start (radial: the center)"), to: S.str("Color at the end"), angle: S.num("Degrees: 0 left to right (default), 90 top to bottom"), ...RADIAL_FIELDS }, ["from", "to"], "Two colors across it instead of color"),
+        radius: S.num("Corners of its bars or cells: 0 square .. 1 round (default)", { minimum: 0, maximum: 1 }),
+      },
+      ["look"],
+    ),
+    run: (p, a, report) => {
+      const look = a.look as SoundLook;
+      const picture = a.around_clip_id !== undefined ? clipOrThrow(p, a.around_clip_id).clip : undefined;
+      if (picture && (a.x !== undefined || a.y !== undefined || a.width !== undefined || a.height !== undefined)) throw new CommandError("give x, y, width and height, or around_clip_id (which places it), not both");
+      const start = a.start !== undefined ? f(p, a.start) : (picture?.start ?? 0);
+      const end = a.duration !== undefined ? start + span(p, a.start ?? framesToSeconds(start, p.fps), a.duration) : picture ? picture.start + picture.duration : ops.projectDuration(p);
+      if (end <= start) throw new CommandError(ops.projectDuration(p) ? "start is past the end of the project: give duration" : "the timeline is empty: add the music or the video first, or give duration");
+      const clip = visualizerClip(look, p, start, end - start), color = colorArg(a.color, "color");
+      if (color) { clip.color = color; delete clip.shape.gradient; }
+      if (a.gradient) clip.shape.gradient = gradientArg(a.gradient as Record<string, unknown>);
+      for (const k of ["width", "height", "radius"] as const) if (a[k] !== undefined) clip.shape[k] = Number(a[k]);
+      if (a.x !== undefined) clip.transform.x = Number(a.x);
+      if (a.y !== undefined) clip.transform.y = Number(a.y);
+      p = setVisualizer(placeOnTop(p, clip, "Graphics"), clip.id, a);
+      const made = ops.findClip(p, clip.id)!.clip as typeof clip;
+      if (report && !heardIn(p, made.shape.sound!.source, start, end)) (report.notes ??= []).push("Nothing it listens to plays there yet, so it stands at rest.");
+      return p;
+    },
+  },
+  {
     name: "add_callout",
     description:
       "Point at a part of a screen recording or shot, as explainers do: a ring, box or rounded box that draws on around region, with the rest of the frame dimmed through a hole the same shape, both pinned to clip_id's picture, so they stay on the part through that clip's zooms and pans (frame_region, keys) and any later edit of them; to glides them on to other parts. region is in fractions of that clip's source picture, as frame_region takes it (x, y its top-left corner): give the part itself, the ring is drawn a few pixels clear of it. Two shape layers, the dim under the ring, grouped (they move, copy and delete together; each edits like any shape), above everything at that time. Example, the Split button of a 2560x1440 recording, then the clip's edge: {clip_id: 'c_1', region: {x: 0.102, y: 0.542, w: 0.018, h: 0.03}, at: 14.2, duration: 4.3, to: [{region: {x: 0.515, y: 0.825, w: 0.06, h: 0.095}, at: 15.83}], sound: true}.",
@@ -2341,7 +2393,7 @@ export const COMMANDS: Command[] = [
   {
     name: "set_shape",
     description:
-      "Change shape layers made with add_shape (same meanings and units). Values left out keep theirs. Numbers that are animated (have keyframes) get a keyframe at `at` instead; to start animating one, use set_keyframes on its path (shape.width, shape.height, shape.radius, shape.stroke.width, shape.draw, shape.feather, shape.gradient.angle, shape.gradient.x, shape.gradient.y, shape.gradient.radius). gradient with an empty from removes it; stroke_width 0 removes the outline; feather 0 makes the edge crisp.",
+      "Change shape layers made with add_shape or add_audio_visualizer (same meanings and units). Values left out keep theirs. Numbers that are animated (have keyframes) get a keyframe at `at` instead; to start animating one, use set_keyframes on its path (shape.width, shape.height, shape.radius, shape.stroke.width, shape.draw, shape.feather, shape.gradient.angle, shape.gradient.x, shape.gradient.y, shape.gradient.radius). gradient with an empty from removes it; stroke_width 0 removes the outline; feather 0 makes the edge crisp.",
     input: S.obj(
       {
         clip_ids: S.ids("Shape clips"),
@@ -2356,6 +2408,7 @@ export const COMMANDS: Command[] = [
         radius: S.num("Rectangle corners 0..1", { minimum: 0, maximum: 1 }),
         draw: S.num("Share drawn 0..1", { minimum: 0, maximum: 1 }),
         feather: S.num("Soft edge, pixels at 1080p; 0 crisp", { minimum: 0, maximum: FEATHER_MAX }),
+        visualizer: S.obj(VISUALIZER_FIELDS, [], "An audio visualizer's own settings (add_audio_visualizer's); another look also takes that look's size and numbers, except those given here"),
         at: S.num("Timeline seconds, for animated values"),
       },
       ["clip_ids"],
@@ -2368,6 +2421,10 @@ export const COMMANDS: Command[] = [
         if (a.stroke_width !== undefined && Number(a.stroke_width) > 0) keyedNeedsAt(clip, "shape.stroke.width", a.at);
         const color = colorArg(a.color, "color");
         const strokeColor = colorArg(a.stroke_color, "stroke_color");
+        const visualizer = a.visualizer as Record<string, unknown> | undefined;
+        if (visualizer && !clip.shape.sound) throw new CommandError(`clip ${id} is not an audio visualizer (add one with add_audio_visualizer)`);
+        const unused = clip.shape.sound && ["kind", "fill", "stroke_color", "stroke_width", "draw", "feather"].find((k) => a[k] !== undefined);
+        if (unused) throw new CommandError(`${unused} does not change an audio visualizer: its look is visualizer.look, its colors color and gradient, its corners radius`);
         let s: Shape = { ...clip.shape };
         if (a.kind !== undefined) {
           s.kind = a.kind === "rounded_rectangle" ? "rectangle" : (a.kind as Shape["kind"]);
@@ -2390,6 +2447,7 @@ export const COMMANDS: Command[] = [
         p = ops.updateClip(p, clip.id, (c) => ({ ...c, shape: s, name, ...(color ? { color } : {}) }) as Clip);
         const rel = a.at !== undefined ? f(p, a.at) - clip.start : undefined;
         const nums: [string, unknown][] = [["width", a.width], ["height", a.height], ["radius", a.radius], ["draw", a.draw], ...(s.stroke && a.stroke_width !== undefined ? [["stroke.width", a.stroke_width] as [string, unknown]] : []), ...(clip.keyframes?.["shape.feather"]?.length ? [["feather", a.feather] as [string, unknown]] : [])];
+        if (visualizer) p = setVisualizer(p, clip.id, visualizer);
         for (const [k, v] of nums) if (v !== undefined) p = ops.setParam(p, [clip.id], `shape.${k}`, Number(v), rel);
       }
       return p;
@@ -4029,6 +4087,40 @@ function gradientArg(g: Record<string, unknown>): NonNullable<Shape["gradient"]>
   return { ...out, kind: "radial", ...(Number(g.x ?? 0) ? { x: Number(g.x) } : {}), ...(Number(g.y ?? 0) ? { y: Number(g.y) } : {}), ...(g.radius !== undefined && Number(g.radius) !== 1 ? { radius: Number(g.radius) } : {}) };
 }
 
+/** An audio visualizer's fields (VISUALIZER_FIELDS) set on its clip. */
+function setVisualizer(p: Project, id: Id, a: Record<string, unknown>): Project {
+  const clip = clipOrThrow(p, id).clip as Extract<Clip, { type: "color" }>;
+  let shape = clip.shape!, sound = shape.sound!, anchor = clip.anchor;
+  if (a.look !== undefined && a.look !== sound.look) {
+    const look = a.look as SoundLook;
+    sound = { ...LOOKS[look].sound, ...(sound.shows ? { shows: sound.shows } : {}), ...(sound.source ? { source: sound.source } : {}) };
+    shape = { ...shape, ...lookBox(look, p) };
+  }
+  if (a.shows !== undefined) sound = a.shows === "waveform" ? { ...sound, shows: "waveform" } : omit(sound, "shows");
+  for (const k of ["bars", "thickness", "fall", "hole"] as const) if (a[k] !== undefined) sound = { ...sound, [k]: k === "bars" ? Math.round(Number(a[k])) : Number(a[k]) };
+  if (a.sound_from === "mix") sound = omit(sound, "source");
+  else if (a.sound_from !== undefined) sound = { ...sound, source: soundSource(p, String(a.sound_from)) };
+  if (a.around_clip_id !== undefined) {
+    if (sound.look !== "ring") throw new CommandError("around_clip_id is for the ring look");
+    const problem = anchorProblem(p, id, String(a.around_clip_id));
+    if (problem) throw new CommandError(problem);
+    const r = ringAround(p, clipOrThrow(p, a.around_clip_id).clip as VisualClip, sound.hole ?? HOLE);
+    p = r.project;
+    anchor = r.anchor;
+    shape = { ...shape, width: r.width, height: r.height };
+  }
+  const name = clip.name === `${LOOKS[clip.shape!.sound!.look].label} visualizer` ? `${LOOKS[sound.look].label} visualizer` : clip.name;
+  return ops.updateClip(p, id, (c) => ({ ...c, name, shape: { ...shape, sound }, ...(anchor ? { anchor } : {}) }) as Clip);
+}
+
+/** What a visualizer's sound_from names: a track, or a clip's file. */
+function soundSource(p: Project, id: string): NonNullable<SoundGraphic["source"]> {
+  if (p.tracks.some((t) => t.id === id)) return { trackId: id };
+  const clip = ops.findClip(p, id)?.clip;
+  const asset = ops.getAsset(p, clip ? ("assetId" in clip ? clip.assetId : "") : id);
+  if (asset?.hasAudio) return { assetId: asset.id };
+  throw new CommandError(clip || asset ? `${id} has no sound of its own to listen to${clip?.type === "compound" ? ": give its track" : ""}` : `sound_from ${id} is not a clip, a track, or mix`);
+}
 
 /** A copy of `o` without the optional field `key`. */
 function omit<T extends object>(o: T, key: keyof T): T {
@@ -4349,6 +4441,11 @@ function maskSummary(c: Clip) {
   return { ...(first ? { mask: one(first) } : {}), ...(more.length ? { more_masks: more.map((m, i) => ({ mask: i + 2, ...one(m) })) } : {}) };
 }
 
+/** An audio visualizer in the words its command takes. */
+function visualizerSummary({ source: s, shows, ...rest }: SoundGraphic) {
+  return { ...rest, shows: shows ?? "spectrum", sound_from: !s ? "mix" : "trackId" in s ? s.trackId : s.assetId };
+}
+
 /** Shapes, mattes, motion blur, edges and wiggles, for describeProject
  * (ADR-056 to ADR-059, ADR-062): what an agent needs to check its graphics. */
 function graphicsSummary(c: Clip) {
@@ -4370,6 +4467,7 @@ function graphicsSummary(c: Clip) {
             ...(s.stroke ? { stroke: s.stroke } : {}),
             ...(s.draw !== undefined ? { draw: s.draw } : {}),
             ...(s.feather ? { feather: s.feather } : {}),
+            ...(s.sound ? { visualizer: visualizerSummary(s.sound) } : {}),
           },
         }
       : {}),

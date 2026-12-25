@@ -104,7 +104,7 @@ export function calloutPart(p: Project, c: Clip): "shape" | "mask" | undefined {
   if (k.left + k.right + k.top + k.bottom > 1e-3) return undefined;
   const s = spans(p, c);
   if (c.mask && CLOSED.has(c.mask.shape) && s.x && s.y) return "mask";
-  if (c.shape && c.shape.kind !== "line" && !s.x && !s.y) return "shape";
+  if (c.shape && c.shape.kind !== "line" && !c.shape.sound && !s.x && !s.y) return "shape";
   return undefined;
 }
 

@@ -48,7 +48,7 @@ import { createProject } from "../lib/project/defaults";
 import { addTemplate, TEXT_TEMPLATES, templateClips } from "../lib/templates";
 import { ELEMENT_CARDS, elementPreview } from "../lib/elementCards";
 import { addAdjustmentLayer, addCalloutLayer, addColorLayer, addElement, addTextPreset, applyEffect, applyFilter, applyTemplate, applyTransition, MADE_TEXT, madeText, presetClip, TEXT_PRESETS } from "../state/apply";
-import { beginDrag, type DragPayload } from "../state/drag";
+import { beginDrag } from "../state/drag";
 import { prefsStore, usePrefs } from "../state/prefs";
 import { edit } from "../state/actions";
 import { pickFolder } from "../state/folders";
@@ -64,6 +64,7 @@ import { platform } from "../platform";
 import { store, useEditor, type LeftTab } from "../state/store";
 import { CaptionsTab } from "./CaptionsTab";
 import { StylesTab } from "./StylesTab";
+import { CatalogCard } from "./CatalogCard";
 import { EnginePreview } from "./EnginePreview";
 import { StickersTab } from "./StickersTab";
 import "./library.css";
@@ -601,20 +602,6 @@ function AmbienceBeds() {
         ))}
       </div>
     </section>
-  );
-}
-
-function CatalogCard(props: { label: string; payload: DragPayload; onAdd: () => void; preview: React.ReactNode; className?: string; onContextMenu?: (e: React.MouseEvent) => void }) {
-  return (
-    <div className={`card ${props.className ?? ""}`} onContextMenu={props.onContextMenu} onPointerDown={(e) => beginDrag(e, props.payload)} onDoubleClick={props.onAdd}>
-      <div className="card-thumb">
-        {props.preview}
-        <button className="card-add" aria-label={`Add ${props.label}`} data-tip={`Add ${props.label}`} onPointerDown={(e) => e.stopPropagation()} onClick={props.onAdd}>
-          <Plus size={14} strokeWidth={2.4} />
-        </button>
-      </div>
-      <span className="card-label" data-cut>{props.label}</span>
-    </div>
   );
 }
 

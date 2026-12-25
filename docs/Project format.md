@@ -286,6 +286,16 @@ absent means off, so files without them load unchanged.
   center clockwise or a line's left end. Colors are CSS: `#rgb`, `#rrggbb`,
   `#rrggbbaa`, `rgb()`, `rgba()` or a common name. Older builds draw such
   a clip as a full-canvas solid.
+- `shape.sound` (rectangles only) makes the shape an audio visualizer
+  ([[ADR-171 An audio visualizer is a shape that reads its sound from the project]]):
+  `{ look, shows?, bars, thickness, fall, hole?, source? }`. `look` is `bars`,
+  `line`, `ring` or `dots`; `shows: "waveform"` for the waveform, absent for
+  the spectrum; `bars` 8..128; `thickness` 0.05..1 of a bar's place; `fall`
+  0.05..2 seconds from full to nothing; `hole` 0.2..0.95 of a ring's size
+  (absent 0.6); `source` `{ trackId }` or `{ assetId }`, absent for the music
+  and voices, and so when what it names is gone. The levels are not saved:
+  they come from the sound. `fill`, `stroke`, `draw` and `feather` do nothing
+  on one. Older builds draw its box, filled.
 - `trackMatte: { clipId?, mode }`: `mode` `alpha`, `alphaInverted`,
   `luma` or `lumaInverted`; `clipId` a visual clip of the same timeline,
   absent for whatever is on the video track directly above at each frame.

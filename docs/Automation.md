@@ -176,8 +176,7 @@ instead is at the end of [[MCP tools]]
 ### Connect Claude Code
 
 1. Under **Connect agents → Claude Code**, click **Add to Claude Code**: the
-   app runs `claude mcp add --scope user --transport stdio openframe --
-   "<exe>" --mcp-stdio`, so OpenFrame is there in every project. Claude Code
+   app runs `claude mcp add --scope user --transport stdio openframe -   "<exe>" --mcp-stdio`, so OpenFrame is there in every project. Claude Code
    refuses a name it already has, which the panel reports as already added.
 2. Or paste the panel's line, which connects over HTTP with the token:
 
@@ -858,8 +857,10 @@ Graphics and compositing, for ads and title sequences
 [[ADR-062 Overshoot eases are named and wiggle is seeded noise]]):
 
 - `add_shape` `{kind: rectangle | rounded_rectangle | ellipse | line, start, duration, x, y, width, height, color, gradient: {from, to, angle, kind: linear | radial, x, y, radius}, fill, stroke_color, stroke_width, radius, draw, feather, rotation, opacity, track_id}`: a shape layer, above everything at that time; sizes are canvas fractions, stroke and feather pixels at 1080p. A radial gradient runs from `from` at the center to `to` at the rim (an ellipse fitting the box; `x`, `y` move the center by fractions of the box, `radius` is a fraction of its half size); `feather` fades the edge over that many pixels ([[ADR-069 Large blurs run on a downsampled pyramid]]). A soft glow: `{kind: "ellipse", width: 0.6, height: 0.8, gradient: {kind: "radial", from: "#6a5cffcc", to: "transparent"}, feather: 120}`, plus `add_effect` blur with `amount` up to 500 (a 300-pixel radius).
+-
 - `set_picture` changes how a clip's picture is drawn, a part at a time: `{clip_ids, shape, shadow, tilt, motion_blur, edge, wiggle, border, crop, flip, blend, canvas_fill, uniform_scale}`.
 - its `shape` `{kind, width, height, color, gradient, fill, stroke_color, stroke_width, radius, draw, feather, at}`: change shapes; animated numbers get a key at `at` (paths `shape.width`, `shape.height`, `shape.radius`, `shape.stroke.width`, `shape.draw`, `shape.feather`, `shape.gradient.angle`, `shape.gradient.x`, `shape.gradient.y`, `shape.gradient.radius`).
+- `add_audio_visualizer` `{look: bars | line | ring | dots, shows: spectrum | waveform, sound_from, around_clip_id, start, duration, x, y, width, height, bars, thickness, fall, hole, color, gradient, radius}`: a graphic that moves with the sound, over the whole project unless told otherwise. `sound_from` is a track or a clip (kept as its file, so cuts change nothing), or `mix`, the default: the music and voices without effects and ambience. `around_clip_id` fits a ring around a picture and pins it there. `set_picture` changes it: `{clip_ids, shape: {visualizer: {bars: 40}, color}}`. `describe_project` lists it as `shape.visualizer`, and `preview_frames` shows the very frame the export will have ([[ADR-171 An audio visualizer is a shape that reads its sound from the project]]).
 - its `shadow` `{color, blur, x, y, opacity, off, at}`: a drop shadow cast by the finished picture (after mask, effects and track matte), so a rounded compound window casts one rounded shadow; blur 0..600 and offsets in pixels at 1080p; keyframe `shadow.blur`, `shadow.x`, `shadow.y`, `shadow.opacity` ([[ADR-070 Drop shadows are cast by the finished picture]]).
 - its `tilt` `{x, y, perspective, at}`: perspective tilt, degrees (x tips the top away, y turns the right side away, as CSS rotateX and rotateY), seen from `perspective` pixels at 1080p (default 2000); keyframe `transform.rotateX`, `transform.rotateY`, `transform.perspective`. A three-quarter window: `{y: -18, x: 6}`.
 - `set_mask` `{clip_ids, matte: {matte_clip_id: <clip id> | "above" | "none", mode: alpha | alphaInverted | luma | lumaInverted}}`: the clip shows only where the matte clip's picture is (video inside text, wipe reveals); the matte is not drawn.

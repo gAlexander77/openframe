@@ -7,7 +7,7 @@
 // and a copy of the shader's outline math so it is tested.
 
 import { paramAt } from "./keyframes";
-import type { ColorClip, Shape } from "./project/types";
+import type { ColorClip, Shape, SoundGraphic } from "./project/types";
 
 export const SHAPE_KINDS = ["rectangle", "ellipse", "line"] as const;
 
@@ -219,6 +219,28 @@ export function parseColor(css: string): [number, number, number, number] | null
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
+/** An audio visualizer's looks (ADR-171, lib/soundGraphic.ts), the most
+ * bars one draws (the shader's array), and a ring's usual middle. */
+export const SOUND_LOOKS = ["bars", "line", "ring", "dots"] as const;
+export type SoundLook = (typeof SOUND_LOOKS)[number];
+export const MAX_LEVELS = 128;
+export const HOLE = 0.6;
+
+function cleanSound(raw: unknown): SoundGraphic | undefined {
+  if (!isObj(raw) || !SOUND_LOOKS.includes(raw.look as SoundLook)) return undefined;
+  const num = (v: unknown, d: number, lo: number, hi: number) => (fin(v) ? Math.max(lo, Math.min(hi, v)) : d);
+  const src = isObj(raw.source) ? raw.source : {};
+  return {
+    look: raw.look as SoundLook,
+    ...(raw.shows === "waveform" ? { shows: "waveform" as const } : {}),
+    bars: Math.round(num(raw.bars, 48, 8, MAX_LEVELS)),
+    thickness: num(raw.thickness, 0.5, 0.05, 1),
+    fall: num(raw.fall, 0.45, 0.05, 2),
+    ...(raw.hole !== undefined ? { hole: num(raw.hole, HOLE, 0.2, 0.95) } : {}),
+    ...(typeof src.trackId === "string" ? { source: { trackId: src.trackId } } : typeof src.assetId === "string" ? { source: { assetId: src.assetId } } : {}),
+  };
+}
+
 /** A shape from untrusted JSON, or undefined when it is not one (the clip
  * then draws as a plain solid). Numbers out of range are clamped. */
 export function cleanShape(raw: unknown): Shape | undefined {
@@ -243,5 +265,7 @@ export function cleanShape(raw: unknown): Shape | undefined {
   if (isObj(st) && typeof st.color === "string" && fin(st.width) && st.width >= 0) out.stroke = { color: st.color, width: st.width };
   if (fin(raw.draw) && raw.draw < 1) out.draw = clamp01(raw.draw);
   if (fin(raw.feather) && raw.feather > 0) out.feather = Math.min(FEATHER_MAX, raw.feather);
+  const sound = out.kind === "rectangle" ? cleanSound(raw.sound) : undefined;
+  if (sound) out.sound = sound;
   return out;
 }

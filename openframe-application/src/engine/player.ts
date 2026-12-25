@@ -32,6 +32,7 @@ import { Compositor, type SourceImage } from "./compositor";
 import { ReverseCursor, VideoCursor, type HeldFrame, type ReverseOptions } from "./cursor";
 import { HeldFrames } from "./heldFrames";
 import { loadPlanLuts } from "./luts";
+import { loadSoundLevels, soundPending } from "./soundLevels";
 import { borrowImage, mediaForSrc, type MediaFile } from "./media";
 import { rasterizeText } from "./text";
 
@@ -166,12 +167,15 @@ export class CursorPool {
 }
 
 /** Fetch every source a plan needs. Video samples are borrowed from their
- * cursors and stay valid until the next call on the same cursor. */
-export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorPool): Promise<Resolved> {
+ * cursors and stay valid until the next call on the same cursor. With
+ * `later` (the viewer), sound still being measured for an audio visualizer
+ * is not waited for: `later` is called once it can be drawn. */
+export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorPool, later?: () => void): Promise<Resolved> {
   pool.releaseImages();
   const out: Resolved = new Map();
   await Promise.all([
     loadPlanLuts(plan),
+    loadSoundLevels(p, plan, later),
     // Compound clips' nested layers too: their sources draw first (ADR-037).
     ...planLayers(plan).map(async (l) => {
       const src = l.source;
@@ -416,7 +420,7 @@ export class Player {
 
   /** Resolves when no frame is pending or drawing. */
   async idle(): Promise<void> {
-    while (this.rendering || this.wanted !== null) await new Promise((r) => setTimeout(r, 16));
+    while (this.rendering || this.wanted !== null || soundPending()) await new Promise((r) => setTimeout(r, 16));
   }
 
   /** What the viewer shows, as { width, height, data } (RGBA, top row
@@ -502,7 +506,7 @@ export class Player {
     const plan = planFrame(p, end > 0 ? Math.min(f, end - 1) : f, { motionSamples: this.rate !== 0 ? MOTION_SAMPLES.playing : MOTION_SAMPLES.full });
     const session = projectWork.signal();
     if (session.aborted) return;
-    const resolved = await resolveSources(p, plan, this.pool);
+    const resolved = await resolveSources(p, plan, this.pool, () => this.request());
     if (comp !== this.compositor || session.aborted) return;
     // Above 1080p, play back at half resolution and show full on pause, as
     // Resolve and Premiere do: the biggest single playback lever.

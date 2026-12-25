@@ -1,13 +1,15 @@
 // The inspector's graphics rows: a shape layer's shape (ADR-057, its
-// feather and radial fill ADR-069), any picture's track matte, motion blur
+// feather and radial fill ADR-069), an audio visualizer's (ADR-171), any picture's track matte, motion blur
 // and edges (ADR-056, ADR-058, ADR-059), its drop shadow (ADR-070) and its
 // border (ADR-099).
 // Every edit runs the command an agent would, so the two agree.
 
 import { runCommand } from "../../lib/commands";
-import { parseColor } from "../../lib/shapes";
-import { findClip } from "../../lib/project/ops";
-import type { ColorClip, EdgeMode, MatteMode, VisualClip } from "../../lib/project/types";
+import { anchorOf, footageUnder } from "../../lib/anchors";
+import { HOLE, MAX_LEVELS, parseColor, SOUND_LOOKS, type SoundLook } from "../../lib/shapes";
+import { LOOKS, sourceKey } from "../../lib/soundGraphic";
+import { findClip, getAsset } from "../../lib/project/ops";
+import type { ColorClip, EdgeMode, MatteMode, Project, Shape, SoundGraphic, VisualClip } from "../../lib/project/types";
 import { store, useEditor } from "../../state/store";
 import { toast } from "../../state/toast";
 import { SHADOW_DEFAULT } from "../../lib/shadow";
@@ -30,6 +32,7 @@ export function ShapeSection({ clip }: { clip: ColorClip }) {
   const px = useEditor((st) => st.project.height) / 1080;
   const s = clip.shape;
   if (!s) return null;
+  if (s.sound) return <VisualizerSection clip={clip} s={s} sound={s.sound} />;
   const ids = [clip.id];
   const line = s.kind === "line";
   return (
@@ -53,8 +56,24 @@ export function ShapeSection({ clip }: { clip: ColorClip }) {
           <Toggle on={s.fill !== false} label="Fill" onChange={(fill) => (fill || s.stroke ? run(fill ? "Fill shape" : "Outline only", "set_shape", { clip_ids: ids, fill }) : toast("Give the shape an outline before turning its fill off", "error"))} />
         </Row>
       )}
+      <GradientRows clip={clip} s={s} to="#000000" />
+      <SliderRow clip={clip} path="shape.feather" label="Feather" min={0} max={600} unit="px" reset={0} show={(v) => v * px} store={(v) => v / px} />
+      <Row label={line ? "Line color" : "Outline"}>
+        <ColorInput label={line ? "Line color" : "Outline color"} value={s.stroke?.color ?? "#ffffff"} onChange={(c) => run("Outline color", "set_shape", { clip_ids: ids, stroke_color: c })} />
+      </Row>
+      {s.stroke && <SliderRow clip={clip} path="shape.stroke.width" label="Thickness" min={0} max={120} unit="px" reset={line ? 8 : 0} show={(v) => v * px} store={(v) => v / px} />}
+      {(line || s.stroke) && <SliderRow clip={clip} path="shape.draw" label="Draw" min={0} max={100} unit="%" reset={1} {...pct} />}
+    </Section>
+  );
+}
+
+/** A shape's two-color fill; `to` is the color a new one ends in. */
+function GradientRows({ clip, s, to }: { clip: ColorClip; s: Shape; to: string }) {
+  const ids = [clip.id];
+  return (
+    <>
       <Row label="Gradient">
-        <Toggle on={!!s.gradient} label="Gradient" onChange={(on) => run(on ? "Gradient" : "Remove gradient", "set_shape", { clip_ids: ids, gradient: on ? { from: clip.color, to: "#000000", angle: 0 } : { from: "" } })} />
+        <Toggle on={!!s.gradient} label="Gradient" onChange={(on) => run(on ? "Gradient" : "Remove gradient", "set_shape", { clip_ids: ids, gradient: on ? { from: clip.color, to, angle: 0 } : { from: "" } })} />
       </Row>
       {s.gradient && (
         <>
@@ -93,12 +112,76 @@ export function ShapeSection({ clip }: { clip: ColorClip }) {
           )}
         </>
       )}
-      <SliderRow clip={clip} path="shape.feather" label="Feather" min={0} max={600} unit="px" reset={0} show={(v) => v * px} store={(v) => v / px} />
-      <Row label={line ? "Line color" : "Outline"}>
-        <ColorInput label={line ? "Line color" : "Outline color"} value={s.stroke?.color ?? "#ffffff"} onChange={(c) => run("Outline color", "set_shape", { clip_ids: ids, stroke_color: c })} />
+    </>
+  );
+}
+
+/** Every track and file with sound on it, as what a visualizer can listen
+ * to: [what the command takes, its name]. */
+function soundChoices(p: Project) {
+  const heard = (c: { type: string; assetId?: string }) => c.type === "compound" || !!(c.assetId && getAsset(p, c.assetId)?.hasAudio);
+  const tracks = p.tracks.filter((t) => t.clips.some(heard));
+  const files = p.assets.filter((a) => a.hasAudio && tracks.some((t) => t.clips.some((c) => "assetId" in c && c.assetId === a.id)));
+  return { tracks: tracks.map((t) => [`t:${t.id}`, t.name] as const), files: files.map((a) => [`a:${a.id}`, a.name] as const) };
+}
+
+/** An audio visualizer's rows (ADR-171). Its one color is the clip's, in
+ * Color above. */
+function VisualizerSection({ clip, s, sound }: { clip: ColorClip; s: Shape; sound: SoundGraphic }) {
+  const project = useEditor((st) => st.project), playhead = useEditor((st) => st.playhead);
+  const args = (visualizer: Record<string, unknown>) => ({ clip_ids: [clip.id], visualizer });
+  const change = (label: string, visualizer: Record<string, unknown>) => run(label, "set_shape", args(visualizer));
+  const slider = (key: "bars" | "thickness" | "fall" | "hole", reset: number) => ({
+    clip, path: `shape.sound.${key}`, reset, keyframes: false, value: sound[key] ?? reset, apply: (v: number) => (p: Project) => runCommand(p, "set_shape", args({ [key]: v })),
+  });
+  const { tracks, files } = soundChoices(project), from = sourceKey(sound.source);
+  const listens = [...tracks, ...files].some(([k]) => k === from) ? from : "";
+  const usual = LOOKS[sound.look].sound, line = sound.look === "line", waveform = sound.shows === "waveform";
+  const picture = sound.look === "ring" ? (findClip(project, anchorOf(clip)?.clipId ?? "")?.clip ?? footageUnder(project, playhead, clip.id)) : undefined;
+  return (
+    <Section title="Audio visualizer">
+      <Row label="Look">
+        <Segmented value={sound.look} onChange={(look: SoundLook) => change("Visualizer look", { look })} options={SOUND_LOOKS.map((l) => ({ value: l, label: LOOKS[l].label }))} />
       </Row>
-      {s.stroke && <SliderRow clip={clip} path="shape.stroke.width" label="Thickness" min={0} max={120} unit="px" reset={line ? 8 : 0} show={(v) => v * px} store={(v) => v / px} />}
-      {(line || s.stroke) && <SliderRow clip={clip} path="shape.draw" label="Draw" min={0} max={100} unit="%" reset={1} {...pct} />}
+      <Row label="Shows">
+        <Segmented
+          value={sound.shows ?? "spectrum"}
+          onChange={(shows) => change("Visualizer shows", { shows })}
+          options={[
+            { value: "spectrum", label: "Spectrum", tip: "Spectrum: how loud each pitch is, from bass to treble. Best for music" },
+            { value: "waveform", label: "Waveform", tip: "Waveform: how loud the last moments were, flowing outward. Best for a voice" },
+          ]}
+        />
+      </Row>
+      <Row label="Listens to">
+        <select className="field" aria-label="Sound the visualizer listens to" value={listens} onChange={(e) => change("Visualizer sound", { sound_from: e.target.value.slice(2) || "mix" })}>
+          <option value="">Music and voices</option>
+          {([["Tracks", tracks], ["Files", files]] as const).map(([group, list]) => list.length > 0 && (
+            <optgroup key={group} label={group}>
+              {list.map(([k, name]) => (
+                <option key={k} value={k}>
+                  {name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </Row>
+      <SliderRow {...slider("bars", usual.bars)} label={line ? "Detail" : "Bars"} min={8} max={MAX_LEVELS} />
+      <SliderRow {...slider("thickness", usual.thickness)} label="Thickness" min={5} max={100} unit="%" {...pct} />
+      {!waveform && <SliderRow {...slider("fall", usual.fall)} label="Fall" min={0.05} max={2} step={0.05} unit="s" />}
+      {sound.look === "ring" && <SliderRow {...slider("hole", HOLE)} label="Middle" min={20} max={95} unit="%" {...pct} />}
+      {!line && <SliderRow clip={clip} path="shape.radius" label="Corners" min={0} max={100} unit="%" reset={1} {...pct} />}
+      <SliderRow clip={clip} path="shape.width" label="Width" min={1} max={200} unit="%" reset={0.6} {...pct} />
+      <SliderRow clip={clip} path="shape.height" label="Height" min={1} max={200} unit="%" reset={0.25} {...pct} />
+      <GradientRows clip={clip} s={s} to="#4f7dff" />
+      {picture && (
+        <div className="insp-actions">
+          <button className="btn" data-tip="Cut the picture to a circle, with the ring just outside it" onClick={() => change("Ring around picture", { around_clip_id: picture.id })}>
+            Fit around the picture
+          </button>
+        </div>
+      )}
     </Section>
   );
 }

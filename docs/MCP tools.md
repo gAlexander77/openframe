@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-The 98 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 92 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+The 99 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 92 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -39,7 +39,7 @@ Playbooks, step by step: help with topic ad, epic_edit (cut to music), documenta
 
 ## The three lists
 
-A client is offered the 98 tools and `call_tool`. One that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 55 of them and `call_tool`, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]); `?tools=full` or `--full-tools` offers every name there is. Every list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
+A client is offered the 99 tools and `call_tool`. One that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 55 of them and `call_tool`, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]); `?tools=full` or `--full-tools` offers every name there is. Every list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
 
 `help`, `make_short`, `build_video`, `describe_project`, `list_catalog`, `new_project`, `import_media`, `preview_media`, `add_media_clip`, `add_color_clip`, `add_adjustment_clip`, `split`, `trim_clip`, `move_clip`, `delete_clips`, `cut_ranges`, `close_gaps`, `remove_silences`, `jl_cut`, `batch`, `undo`, `add_voiceover`, `get_transcript`, `auto_captions`, `add_text`, `set_text`, `set_animation`, `add_ad_element`, `set_caption_look`, `transform_group`, `align_clips`, `set_brand`, `frame_region`, `auto_reframe`, `add_callout`, `set_param`, `set_keyframes`, `set_speed`, `set_transition`, `set_color`, `add_effect`, `generate_music`, `analyze_music`, `cut_to_beats`, `duck_under_speech`, `set_fades`, `set_crossfade`, `add_sound_effect`, `normalize_loudness`, `preview_frames`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `job_status`
 
@@ -53,7 +53,7 @@ A client is offered the 98 tools and `call_tool`. One that connects with `?tools
 - **Voice**: `add_voiceover`, `review_voiceover`, `retake_voiceover`
 - **Music and beats**: `generate_music`, `analyze_music`, `cut_music`, `fit_music`, `cut_to_beats`, `add_beat_hits`, `edit_markers`
 - **Picture and motion**: `frame_region`, `set_param`, `set_keyframes`, `set_animation`, `set_speed`, `set_picture`, `set_mask`, `apply_layout`, `align_clips`, `auto_reframe`, `remove_background`, `pin_to_footage`, `clean_up_clip`
-- **Titles and graphics**: `set_brand`, `add_text`, `set_text`, `add_ad_element`, `add_text_template`, `auto_captions`, `set_caption_look`, `add_callout`, `add_shape`, `add_sticker`, `add_progress_bar`, `add_credits`, `text_behind_subject`
+- **Titles and graphics**: `set_brand`, `add_text`, `set_text`, `add_ad_element`, `add_text_template`, `auto_captions`, `set_caption_look`, `add_callout`, `add_shape`, `add_sticker`, `add_progress_bar`, `add_audio_visualizer`, `add_credits`, `text_behind_subject`
 - **Short-form elements**: `add_social_card`, `add_chat`, `add_ranked_list`, `add_name_card`, `add_before_after`
 - **Look**: `set_color`, `match_color`, `add_effect`, `set_transition`, `add_cinematic_bars`
 - **Sound**: `add_sound_effect`, `add_ambience`, `set_sound`, `set_fades`, `set_crossfade`, `normalize_loudness`, `duck_under_speech`, `sync_audio`
@@ -1433,7 +1433,7 @@ Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, m
 | `wiggle.seed` | integer |  | Noise seed; default one per clip |
 | `wiggle.at` | number |  | Timeline seconds: key strength there |
 | `uniform_scale` | boolean |  | Scale both directions together |
-| `shape` | { kind, width, height, color, gradient, fill, stroke_color, stroke_width, radius, draw, feather, at } |  | Shapes only: the shape's own geometry and paint |
+| `shape` | { kind, width, height, color, gradient, fill, stroke_color, stroke_width, radius, draw, feather, visualizer, at } |  | Shapes only: the shape's own geometry and paint |
 | `shape.kind` | "rectangle" \| "rounded_rectangle" \| "ellipse" \| "line" |  | Shape |
 | `shape.width` | number |  | Fraction of the canvas width (0.001..4) |
 | `shape.height` | number |  | Fraction of the canvas height (0.001..4) |
@@ -1452,6 +1452,15 @@ Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, m
 | `shape.radius` | number |  | Rectangle corners 0..1 (0..1) |
 | `shape.draw` | number |  | Share drawn 0..1 (0..1) |
 | `shape.feather` | number |  | Soft edge, pixels at 1080p; 0 crisp (0..1000) |
+| `shape.visualizer` | { look, shows, sound_from, bars, thickness, fall, hole, around_clip_id } |  | An audio visualizer's own settings (add_audio_visualizer's); another look also takes that look's size and numbers, except those given here |
+| `shape.visualizer.look` | "bars" \| "line" \| "ring" \| "dots" |  | bars: thin bars up and down from a middle line, bass in the middle; line: a smooth curve over a soft fill; ring: bars around a circle, for an album cover or a portrait; dots: columns of cells like a level meter, bass at the left |
+| `shape.visualizer.shows` | "spectrum" \| "waveform" |  | spectrum (default): how loud each pitch is, bass to treble. waveform: how loud the sound was over the last moments, now in the middle and flowing outward; best for a voice |
+| `shape.visualizer.sound_from` | string |  | What it listens to: a clip's id (every piece of that file, so cutting it up later changes nothing) or a track's id. Default mix: the music and voices of the whole project, without sound effects and ambience |
+| `shape.visualizer.bars` | number |  | Bars across, or around the ring; default by look, bars 56, line 40, ring 96, dots 28. For a line, how fine its curve is (8..128) |
+| `shape.visualizer.thickness` | number |  | A bar's share of its place, 0.05 thin .. 1 touching the next (0.05..1) |
+| `shape.visualizer.fall` | number |  | Seconds a full bar takes to fall to nothing: 0.2 is nervous, 1 is calm. It always rises at once, on the frame of the sound (0.05..2) |
+| `shape.visualizer.hole` | number |  | Ring: its empty middle's share of its size (0.2..0.95) |
+| `shape.visualizer.around_clip_id` | string |  | Ring: fit it around this picture or video clip and pin it there. The clip is cut to a circle (unless it already has a circle mask) and made smaller if the ring would leave the frame |
 | `shape.at` | number |  | Timeline seconds, for animated values |
 
 Example:
@@ -2025,6 +2034,45 @@ Example:
 
 ```json
 {"name":"add_progress_bar","arguments":{"color":"#ffd23f","thickness":12}}
+```
+
+### add_audio_visualizer
+
+Add a graphic that moves with the sound, for music, lyric videos and podcast clips. look is bars, line, ring or dots; ring with around_clip_id fits it around a cover or a portrait. It listens to the music and voices unless sound_from names a track or a clip, and shows waveform suits a voice. set_picture shape changes it.
+
+Add an audio visualizer: a graphic that moves with the sound under it, for music, lyric videos and podcast clips. Four looks: bars, line, ring (around an album cover or a portrait) and dots. It draws the same picture at a frame every time, in the preview and in the export, and follows later changes of the sound (trims, volume, speed, mute). It runs over the whole project unless start and duration say otherwise, above everything, low in the frame (a ring in the middle). Sizes are fractions of the canvas. It is a shape layer: set_picture changes it (shape, with shape.visualizer for what is below), its position, scale, rotation, opacity, blend, glow and shadow, and set_keyframes animates it, shape.width and shape.height too. Example, a ring around a cover: {look: 'ring', around_clip_id: 'c_cover', gradient: {from: '#ff5f8f', to: '#ffb35c'}}.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `look` | "bars" \| "line" \| "ring" \| "dots" | yes | bars: thin bars up and down from a middle line, bass in the middle; line: a smooth curve over a soft fill; ring: bars around a circle, for an album cover or a portrait; dots: columns of cells like a level meter, bass at the left |
+| `shows` | "spectrum" \| "waveform" |  | spectrum (default): how loud each pitch is, bass to treble. waveform: how loud the sound was over the last moments, now in the middle and flowing outward; best for a voice |
+| `sound_from` | string |  | What it listens to: a clip's id (every piece of that file, so cutting it up later changes nothing) or a track's id. Default mix: the music and voices of the whole project, without sound effects and ambience |
+| `bars` | number |  | Bars across, or around the ring; default by look, bars 56, line 40, ring 96, dots 28. For a line, how fine its curve is (8..128) |
+| `thickness` | number |  | A bar's share of its place, 0.05 thin .. 1 touching the next (0.05..1) |
+| `fall` | number |  | Seconds a full bar takes to fall to nothing: 0.2 is nervous, 1 is calm. It always rises at once, on the frame of the sound (0.05..2) |
+| `hole` | number |  | Ring: its empty middle's share of its size (0.2..0.95) |
+| `around_clip_id` | string |  | Ring: fit it around this picture or video clip and pin it there. The clip is cut to a circle (unless it already has a circle mask) and made smaller if the ring would leave the frame |
+| `start` | number |  | Seconds; default 0, or where around_clip_id starts (0..) |
+| `duration` | number |  | Seconds; default to the end of the project, or of around_clip_id (0.001..) |
+| `x` | number |  | Center's horizontal offset from the canvas center, fraction of its width; default 0 |
+| `y` | number |  | Center's vertical offset, fraction of the canvas height, down positive |
+| `width` | number |  | Fraction of the canvas width (0.001..4) |
+| `height` | number |  | Fraction of the canvas height: a full bar's length (0.001..4) |
+| `color` | string |  | One color for all of it, CSS |
+| `gradient` | { from, to, angle, kind, x, y, radius } |  | Two colors across it instead of color |
+| `gradient.from` | string | yes | Color at the start (radial: the center) |
+| `gradient.to` | string | yes | Color at the end |
+| `gradient.angle` | number |  | Degrees: 0 left to right (default), 90 top to bottom |
+| `gradient.kind` | "linear" \| "radial" |  | linear (default) or radial: from at the center to `to` at the rim, an ellipse fitting the box |
+| `gradient.x` | number |  | Radial: the center's move from the box's middle, a fraction of its width (default 0) (-2..2) |
+| `gradient.y` | number |  | Radial: the center's move, a fraction of the box's height, down positive (default 0) (-2..2) |
+| `gradient.radius` | number |  | Radial: where `to` is reached, a fraction of the box's half size (default 1, its sides) (0.001..10) |
+| `radius` | number |  | Corners of its bars or cells: 0 square .. 1 round (default) (0..1) |
+
+Example:
+
+```json
+{"name":"add_audio_visualizer","arguments":{"look":"ring","around_clip_id":"c_cover","gradient":{"from":"#ff5f8f","to":"#ffb35c"}}}
 ```
 
 ### add_credits

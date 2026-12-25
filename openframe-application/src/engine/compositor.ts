@@ -38,7 +38,7 @@ import type { Placement } from "../lib/motionBlur";
 import type { BlendMode, Border, DropShadow, MatteMode, Mask } from "../lib/project/types";
 import { floodSteps } from "../lib/border";
 import type { Layer, PlanItem, ResolvedEffect, Tone } from "../lib/render/plan";
-import { featherReach, parseColor, shapeExtent, strokePx } from "../lib/shapes";
+import { featherReach, HOLE, MAX_LEVELS, parseColor, shapeExtent, SOUND_LOOKS, strokePx } from "../lib/shapes";
 import { tiltMatrix } from "../lib/tilt";
 import {
   ADJUST_FS,
@@ -56,6 +56,7 @@ import {
   GLOW_UP_FS,
   LAYER_FS,
   LAYER_SHAPE_FS,
+  LAYER_SOUND_FS,
   LAYER_VS,
   MATTE_FS,
   MATTE_IDS,
@@ -131,6 +132,8 @@ const MASK_SHAPES = { linear: 1, mirror: 2, circle: 3, rectangle: 4, heart: 5, s
 /** What the passes read once a picture's masks are one picture (ADR-167). */
 const COMBINED: Mask = { shape: "path", x: 0, y: 0, width: 1, height: 1, rotation: 0, feather: 0, invert: false };
 const SHAPE_IDS = { rectangle: 1, ellipse: 2, line: 3 } as const;
+/** A visualizer whose sound is not measured yet stands at rest. */
+const AT_REST = new Float32Array(MAX_LEVELS);
 
 /** A CSS color as straight RGBA for a uniform, parsed once. */
 const rgbaCache = new Map<string, [number, number, number, number]>();
@@ -340,6 +343,7 @@ export class Compositor {
     const all: [string, string, string][] = [
       ["layer", LAYER_VS, LAYER_FS],
       ["layer:shape", LAYER_VS, LAYER_SHAPE_FS],
+      ["layer:sound", LAYER_VS, LAYER_SOUND_FS],
       ["blend", FULLSCREEN_VS, BLEND_FS],
       ["present", FULLSCREEN_VS, PRESENT_FS],
       ["transition", FULLSCREEN_VS, TRANSITION_FS],
@@ -947,7 +951,7 @@ export class Compositor {
     const { left, top, right, bottom } = layer.crop;
     const lw = sw * fit * (1 - left - right), lh = sh * fit * (1 - top - bottom);
     const mask = this.joinMasks(layer, lw, lh, Math.abs((lw * layer.scale) / (lh * (layer.scaleY ?? layer.scale))) || 1);
-    const u = this.use(shape ? this.program("layer:shape", LAYER_VS, LAYER_SHAPE_FS) : this.program("layer", LAYER_VS, LAYER_FS));
+    const u = this.use(shape?.sound ? this.program("layer:sound", LAYER_VS, LAYER_SOUND_FS) : shape ? this.program("layer:shape", LAYER_VS, LAYER_SHAPE_FS) : this.program("layer", LAYER_VS, LAYER_FS));
     const fx = layer.flipX ? -1 : 1;
     const fy = layer.flipY ? -1 : 1;
     /** Where the layer sits at placement `t`: the affine map from layer
@@ -1131,6 +1135,15 @@ export class Compositor {
     gl.uniform2f(u("u_gradRadius"), bx * (g?.radius ?? 1), by * (g?.radius ?? 1));
     gl.uniform1f(u("u_shapeFeather"), (sh.feather * H) / 1080);
     gl.uniform4fv(u("u_strokeColor"), rgba(sh.stroke?.color ?? s.color));
+    if (!sh.sound) return;
+    const levels = s.levels ?? AT_REST;
+    gl.uniform1i(u("u_look"), SOUND_LOOKS.indexOf(sh.sound.look));
+    gl.uniform1i(u("u_count"), s.levels?.length ?? (sh.sound.look === "line" ? MAX_LEVELS : sh.sound.bars));
+    gl.uniform1fv(u("u_levels[0]"), levels);
+    gl.uniform1f(u("u_thick"), sh.sound.thickness);
+    gl.uniform1f(u("u_corner"), sh.radius);
+    gl.uniform1f(u("u_hole"), sh.sound.hole ?? HOLE);
+    gl.uniform1f(u("u_pitch"), (2 * bx) / sh.sound.bars);
   }
 
   /** Keep `src` where the matte (premultiplied; null: no picture) is

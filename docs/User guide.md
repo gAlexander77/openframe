@@ -1104,6 +1104,32 @@ timeline; it comes with sample words to type over.
 Each lands as one group, so it moves and deletes together, and Undo takes
 it back in one step.
 
+## Show the sound as a moving graphic
+
+For a song, a lyric video or a podcast clip, open **Stickers > Audio
+visualizers** and pick **Bars**, **Line**, **Ring** or **Dots**. Click **+** to
+add it from the playhead to the end of the video, or drag it onto the
+timeline. Pointing at a card shows it moving.
+
+It listens to the music and voices, not to sound effects. In the inspector's
+**Audio visualizer** section you can:
+
+- choose one track or one file under **Listens to**;
+- switch **Shows** from **Spectrum** (each pitch, bass to treble: best for
+  music) to **Waveform** (the last moments, flowing outward: best for a voice);
+- set the number of **Bars**, their **Thickness** and **Corners**, and how slowly
+  they **Fall**;
+- give it a **Gradient**; its one color is in **Color** above.
+
+**A ring around a cover or a portrait:** select the picture, then click **+** on
+**Ring**. The picture is cut to a circle and the ring stays on it when it moves.
+For a ring you already have, put the playhead on the picture and choose **Fit
+around the picture**.
+
+On a long song the graphic starts moving within a second or two and settles
+to its final height when the whole song has been read. Over a bright picture,
+a shadow (Video > Shadow) or a darker color keeps thin lines readable.
+
 ## Inline title styling
 
 In the text inspector, expand **Style range**, choose a word, and set its color, font, weight or italics. Clear word style restores that word to the title style. Agents can use `style_text_range` with character offsets or a literal match, including all occurrences, to apply color, font, gradient, weight, italic, underline, or size scale. Ranges use UTF-16 offsets with an exclusive end. Typing shifts and trims ranges; inserted characters inside a range inherit it. Run colors override animated base color. The inline editor preserves styling while typing; its caret and selection use the base font, so use the word picker for precise mixed-font range styling. Preview, alignment, text checks and version exports use the same run-aware raster layout.

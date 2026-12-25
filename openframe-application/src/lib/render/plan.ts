@@ -53,6 +53,9 @@ export interface PlanOptions {
   /** Most shutter samples a moving layer with motion blur gets
    * (ADR-058); 1 draws every layer once. Default MOTION_SAMPLES.full. */
   motionSamples?: number;
+  /** Inside a compound clip: the frame of the timeline being watched, whose
+   * sound an audio visualizer draws wherever it is nested (ADR-171). */
+  heardAt?: number;
 }
 
 export type LayerSource =
@@ -79,7 +82,15 @@ export type LayerSource =
   | { kind: "color"; color: string }
   /** A shape layer (ADR-057): a color clip's shape at this frame, its
    * fill `color` unless the shape has a gradient. */
-  | { kind: "shape"; color: string; shape: ResolvedShape }
+  | {
+      kind: "shape";
+      color: string;
+      shape: ResolvedShape;
+      /** An audio visualizer (ADR-171): the timeline frame it listens at, and
+       * the heights it draws then, which resolveSources fills in. */
+      heardAt?: number;
+      levels?: Float32Array;
+    }
   /** A compound clip's nested timeline at inner frame `frame`, planned like
    * the project's own: the compositor draws `items` into a canvas-sized
    * picture first, and that picture is this layer's source (ADR-037). */
@@ -288,7 +299,9 @@ export function steppedFrame(r: number, effects: Effect[], fps: Project["fps"]):
  * path of compound clips the clip is seen through ("" on the project's own
  * timeline). */
 export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", depth = 0, opts: PlanOptions = {}): Layer | null {
+  const asked = f;
   f = clip.start + steppedFrame(f - clip.start, clip.effects, p.fps);
+  const heardAt = (opts.heardAt ?? asked) + f - asked;
   const r = Math.min(Math.max(f - clip.start, 0), clip.duration - 1);
   let source: LayerSource;
   if (clip.type === "video") {
@@ -332,7 +345,7 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
   }
   else if (clip.type === "color") {
     const shape = resolveShape(clip, r);
-    source = shape ? { kind: "shape", color: clip.color, shape } : { kind: "color", color: clip.color };
+    source = shape ? { kind: "shape", color: clip.color, shape, ...(shape.sound ? { heardAt } : {}) } : { kind: "color", color: clip.color };
   }
   else {
     // The nested timeline is a source like a file, sampled at whole frames
@@ -340,7 +353,7 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
     // nothing to show.
     const k = findCompound(p, clip.compoundId);
     const inner = Math.max(0, frameAt(sourceTimeAt(clip, f, p.fps), p.fps));
-    const items = k && depth < MAX_DEPTH && inner < timelineEnd(k.tracks) ? planTracks(p, k.tracks, inner, `${prefix}${clip.id}/`, depth + 1, opts) : [];
+    const items = k && depth < MAX_DEPTH && inner < timelineEnd(k.tracks) ? planTracks(p, k.tracks, inner, `${prefix}${clip.id}/`, depth + 1, { ...opts, heardAt }) : [];
     source = { kind: "compound", compoundId: clip.compoundId, frame: inner, items };
   }
 
