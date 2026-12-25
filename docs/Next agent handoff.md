@@ -22,9 +22,9 @@ Claude Code or Codex pickup. Read it before resuming previous tasks.
   keyframes on a chroma key, once ignored, now play (ADR-167).
 - **Before trusting a playback number,** let a new project's thumbnails finish
   or open it a second time, and judge the second play (ADR-173).
-- **All 265 drives were run.** Five fail in a browser: `desktop-session-jobs`,
-  `media-relink`, `shotlog` and `window-header` need the desktop app,
-  `music-structure` a private track. Start a new Vite for a full run: one that
+- **All 265 drives were run** in a browser. `desktop-session-jobs` and
+  `media-relink` need the desktop app (`run.mjs --cdp`). Start a new Vite for a
+  full run: one that
   has reloaded edited files hands a drive a second copy of them (`monitor-mute`
   and `film5-layout` fail on it), and one left running for half a day kept a
   processor core busy. The `sizes-` sweeps, `generate-music` and

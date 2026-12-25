@@ -4,12 +4,15 @@
 // it; what is here is the list a person reads and the turn all exports take.
 //
 // An export is queued with the project as it is at that moment. Documents are
-// never changed in place (ADR-005), so holding on to one is a snapshot.
+// never changed in place (ADR-005), so holding on to one is a snapshot. On
+// the desktop it is written down too, and what is not made when the app closes
+// is in the list next time (ADR-177).
 
 import { useSyncExternalStore } from "react";
 import { exportProject as exportVideo, type ExportResult } from "../engine/export";
 import { exportGif } from "../engine/gif";
 import { CODEC_LABELS, AUDIO_LABELS, type ExportPlan } from "../lib/export";
+import { normalizeProject } from "../lib/project/defaults";
 import type { Project } from "../lib/project/types";
 import { formatDuration } from "../lib/time";
 import { createTurns } from "../lib/turns";
@@ -52,11 +55,12 @@ export async function writeSidecar(target: Pick<ExportTarget, "sidecar">, srt: s
 }
 
 export interface QueuedExport {
+  /** Of one an earlier run left ("stopped"), the key it is kept under. */
   jobId: string;
   /** The project's name, then its file's. */
   name: string;
   detail: string;
-  state: "waiting" | "running" | "done" | "failed" | "canceled";
+  state: "waiting" | "running" | "done" | "failed" | "canceled" | "stopped";
   fraction: number;
   eta: number | null;
   /** Why it failed, or what to know about a finished one. */
@@ -76,7 +80,8 @@ const patch = (jobId: string, change: Partial<QueuedExport>) => publish(list.map
 export const isUnfinished = (x: QueuedExport) => x.state === "waiting" || x.state === "running";
 export const exportQueue = () => list;
 export const cancelQueued = (jobId: string) => void jobs.cancel(jobId);
-export const clearFinished = () => publish(list.filter(isUnfinished));
+export const isStopped = (x: QueuedExport) => x.state === "stopped";
+export const clearFinished = () => publish(list.filter((x) => isUnfinished(x) || isStopped(x)));
 
 export function useExportQueue(): QueuedExport[] {
   return useSyncExternalStore(
@@ -152,17 +157,61 @@ export function enqueue(name: string, projectId: string, planned: Planned | Erro
       throw e;
     }
   }, `export ${++added}`);
-  publish([...list, { jobId, name: title, detail: planned instanceof Error ? "" : describePlan(planned.plan), state: "waiting", fraction: 0, eta: null }]);
+  const detail = planned instanceof Error ? "" : describePlan(planned.plan);
+  publish([...list, { jobId, name: title, detail, state: "waiting", fraction: 0, eta: null }]);
+  if (!(planned instanceof Error)) {
+    const { project, plan, srt, target } = planned;
+    // Not kept (a full disk, or already made): it is exported all the same.
+    target.keep?.(title, detail, JSON.stringify({ project, plan, srt })).catch(() => undefined);
+  }
   return { jobId, done };
 }
 let added = 0;
+
+/** List what an earlier run left. It waits to be asked: an app that starts
+ * exporting by itself slows down whoever opened it to edit. */
+export async function restoreQueue() {
+  const left = (await platform.keptExports?.list()) ?? [];
+  if (left.length) publish([...left.map(({ key, name, detail }): QueuedExport => ({ jobId: key, name, detail, state: "stopped", fraction: 0, eta: null })), ...list]);
+}
+
+/** Put one of them back in the queue. One that cannot be (its folder is
+ * gone) stays, and says why. */
+export async function resumeStopped(key: string) {
+  try {
+    const { target, job } = await platform.keptExports!.open(key);
+    let planned: Planned | Error;
+    try {
+      const { project, plan, srt } = JSON.parse(job) as Omit<Planned, "target">;
+      planned = { project: normalizeProject(project), plan, srt, target };
+    } catch (e) {
+      await target.writable.abort(e).catch(() => undefined);
+      planned = e instanceof Error ? e : new Error(String(e));
+    }
+    const name = list.find((x) => x.jobId === key)?.name ?? target.displayName;
+    publish(list.filter((x) => x.jobId !== key));
+    enqueue(name, planned instanceof Error ? "" : planned.project.id, planned);
+  } catch (e) {
+    patch(key, { message: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+export async function forgetStopped(key: string) {
+  try {
+    await platform.keptExports!.forget(key);
+    publish(list.filter((x) => x.jobId !== key));
+  } catch (e) {
+    patch(key, { message: e instanceof Error ? e.message : String(e) });
+  }
+}
 
 /** Closing now would lose an export: asked once, then the person knows. */
 let asked = 0;
 export function holdForExports(): boolean {
   if (!turns.busy() || Date.now() - asked < 12_000) return false;
   asked = Date.now();
-  toast("An export is still running. Close again to stop it and leave.", "error", 12_000);
+  const kept = platform.keptExports && list.some(isUnfinished);
+  toast(`An export is still running. Close again to stop it and leave${kept ? ": the queue will be here next time" : ""}.`, "error", 12_000);
   return true;
 }
 if (typeof window !== "undefined") {

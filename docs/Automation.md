@@ -71,10 +71,12 @@ handful of lines, everything else defaults) and render it:
 openframe --render project.json --out video.mp4
 openframe --render project.json --out video.webm --resolution 720p --quality higher
 openframe --render project.json --out master.mov --format prores
+openframe --render title.json --out title.webm --transparent
 ```
 
 `--format` is `mp4`, `webm`, `mov`, `mkv`, or a master through FFmpeg:
-`prores`, `prores4444` or `dnxhr` (name the file `.mov`).
+`prores`, `prores4444` or `dnxhr` (name the file `.mov`). `--transparent`
+leaves the project's background out, for `prores4444` and `webm`.
 
 Relative media paths resolve against the project file's folder. Progress
 arrives on stdout as JSON lines:
@@ -959,8 +961,8 @@ returns an unsubscribe function. `playbackStats()` reports dropped frames,
 measured decode throughput and recent preroll timings. The `longgop-cut`
 headless drive measures gaps and transition coverage using these hooks.
 
-Analysis regression drives: `music-structure` reads the private track and
-cue sheet from `scratch/`, checking every section and drop within one bar.
+Analysis regression drives: `generate-music` composes a song in every style
+and checks that every section and drop is found within one bar.
 `music-trimmed` generates a score shaped like it and checks that trimmed
 and moved clips keep the file's bar phase and drops, and that hints apply.
 `voice-balance` voices three lines over the music fixture, one turned

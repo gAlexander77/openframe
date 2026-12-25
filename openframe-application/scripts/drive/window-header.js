@@ -1,7 +1,14 @@
 // Headless frontend contract check using the installed Tauri drag script and
-// @tauri-apps/api/mocks. Pass { drag, mocks } from the local test runner.
+// @tauri-apps/api/mocks, both read from where npm and cargo put them.
 // IPC is simulated: this does not prove Windows moved or resized a window.
-async (page, { drag, mocks }) => {
+async (page) => {
+  const fs = await import("node:fs"), os = await import("node:os");
+  const version = /name = "tauri"\r?\nversion = "([^"]+)"/.exec(fs.readFileSync("__REPO__/src-tauri/Cargo.lock", "utf8"))[1];
+  const crates = `${process.env.CARGO_HOME ?? `${os.homedir()}/.cargo`}/registry/src`;
+  const at = fs.readdirSync(crates).map((r) => `${crates}/${r}/tauri-${version}/src/window/scripts/drag.js`).find((f) => fs.existsSync(f));
+  if (!at) throw new Error(`tauri ${version} is not in ${crates}: run cargo fetch in src-tauri`);
+  const drag = fs.readFileSync(at, "utf8").replace("__TEMPLATE_os_name__", '"windows"');
+  const mocks = fs.readFileSync("__REPO__/node_modules/@tauri-apps/api/mocks.js", "utf8").replace(/^export .*$/m, "");
   page.setDefaultTimeout(10000);
   await page.setViewportSize({ width: 1600, height: 950 });
   const setup = () => {

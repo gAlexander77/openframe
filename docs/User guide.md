@@ -257,7 +257,8 @@ another project and add that. They run one after another; the button at the
 top right shows how far it is, on Home too. Click it to see each one, cancel
 it, or read why it failed. Each file shows the project as it was when you
 added it: what you edit afterwards is not in it. Keep the app open until
-they are done; closing it warns you once.
+they are done: closing it warns you once, and the desktop app lists what is
+left when you open it again.
 
 **For more editing elsewhere, or for a client**, the desktop app writes
 masters: the **ProRes 422 HQ** and **DNxHR HQX** presets make large files with
@@ -330,7 +331,10 @@ it is deleted for good. Your media files are never deleted.
 Closing or switching projects cancels unfinished captions/analysis and
 discards late import results. Reopening the same project starts a new session;
 restart unfinished work there. Exports you added to the queue go on, each
-from the project as it was when you added it.
+from the project as it was when you added it. Close the desktop app before
+they are done and they are in the list when you open it again: click **left to
+export** in the title bar, then **Export** or **Remove**. A half-made file
+starts over.
 
 Choose **File → Save a copy…**, give the version a name, and choose whether
 to open it after saving. The original saves first and remains independent:

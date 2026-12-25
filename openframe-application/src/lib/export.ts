@@ -59,6 +59,7 @@ export const isMaster = (codec: string | undefined): codec is MasterCodec => !!c
 /** The files that can carry a see-through background: ProRes 4444, and VP9 in
  * WebM, which browsers and OBS read. */
 export const canBeTransparent = (format: VideoFormat, codec: VideoCodec) => codec === "prores4444" || (format === "webm" && codec === "vp9");
+export const NOT_TRANSPARENT = "transparent needs format prores4444 (another editor) or webm (browsers, OBS): the others cannot keep a see-through background";
 
 /** CapCut's presets. The number names the short side, so "1080p" of a 9:16
  * project is 1080 x 1920. */

@@ -40,7 +40,10 @@ serves both ([[ADR-081 The app and the website each have a folder, the docs stay
   `trim-preview.js` does. The runner's Edge has a fake microphone
   (`--use-fake-device-for-media-stream`, a beep a second, granted without
   a prompt) for `voiceover.js`. Drives that stub desktop platform calls
-  (`media-relink`, `desktop-session-jobs`) stay desktop-only.
+  (`media-relink`, `desktop-session-jobs`) stay desktop-only: run those, or
+  any other, in the open desktop app with `--cdp http://127.0.0.1:9222`. Give
+  that app its own folders first (`appDirectoriesOverride`, below): drives
+  leave projects behind.
 - **This page**: the desktop app over WebView2's debug port. Anything that
   crosses IPC: the `media:` protocol, projects, exports, FFmpeg proxies,
   OS drops.

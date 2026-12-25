@@ -230,7 +230,8 @@
 .queue-text { display: grid; gap: 2px; min-width: 0; }
 .queue-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .queue-text span, .queue-state { color: var(--text-2); font-size: var(--fs-xs); }
-.queue-item.failed .queue-state, .queue-item.failed p { color: var(--danger); }
+.queue-item.failed .queue-state, .queue-item.failed p, .queue-item.stopped p { color: var(--danger); }
+.queue-actions { display: flex; gap: 4px; }
 .queue-item p { grid-column: 1 / -1; margin: 0; font-size: var(--fs-xs); color: var(--text-2); overflow-wrap: anywhere; }
 .queue-bar { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--accent) calc(var(--p) * 100%), var(--bg-3) 0); }
 

@@ -12,7 +12,7 @@ import { measureForCheck } from "./check";
 import { useSyncExternalStore } from "react";
 import { exportStill, memoryTarget, type ExportProgress, type ExportResult } from "../engine/export";
 import { cancelQueued, enqueue, exportProject, turns, writeSidecar, type Planned } from "./exportQueue";
-import { canBeTransparent, captionPlan, defaultExportSettings, outputSize, planExport, renamedNote, replacedNote, RESOLUTIONS, safeFileName, withFormat, type AudioFormat, type ExportPlan, type ExportSettings, type VideoFormat } from "../lib/export";
+import { canBeTransparent, captionPlan, defaultExportSettings, NOT_TRANSPARENT, outputSize, planExport, renamedNote, replacedNote, RESOLUTIONS, safeFileName, withFormat, type AudioFormat, type ExportPlan, type ExportSettings, type VideoFormat } from "../lib/export";
 import { captionsInRange, currentCaptions, toSrt, withoutCaptions } from "../lib/captions";
 import type { Project } from "../lib/project/types";
 import { toOtio } from "../lib/interchange/otio";
@@ -226,7 +226,7 @@ export async function exportForAgent(options: AgentExportOptions = {}): Promise<
     ? { inPoint: start !== undefined ? secondsToFrames(start, p.fps) : null, outPoint: end !== undefined ? secondsToFrames(end, p.fps) : null }
     : { inPoint: null, outPoint: null };
   if (ranged) settings.range = "inout";
-  if (settings.transparent && !(settings.video && canBeTransparent(settings.format, settings.codec))) throw new Error("transparent needs format prores4444 (another editor) or webm (browsers, OBS): the others cannot keep a see-through background");
+  if (settings.transparent && !(settings.video && canBeTransparent(settings.format, settings.codec))) throw new Error(NOT_TRANSPARENT);
   const plan = planExport(p, settings, inOut);
   const drawn = captionsFor(p, settings, plan);
   const createTarget = () => make.call(platform, safeFileName(settings.name), plan.extension, folder, replace);

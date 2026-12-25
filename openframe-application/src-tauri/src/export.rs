@@ -8,6 +8,7 @@ use crate::{files, master};
 use std::{
     collections::HashMap,
     fs::File,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -22,6 +23,43 @@ struct Job {
     file: Arc<File>,
     part: PathBuf,
     dest: PathBuf,
+    /// Its entry in the export queue's folder, locked while this job lives.
+    kept: Option<(PathBuf, File)>,
+}
+
+/// A queued export on disk (ADR-177), so closing the app loses none: where
+/// it goes, what the list shows of it, and what the page needs to make it.
+/// The path stays in Rust: the page asks for an entry by its key.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    dest: PathBuf,
+    name: String,
+    detail: String,
+    job: String,
+}
+
+/// An entry nothing is exporting. Its lock says so: the system lets go of it
+/// even when an app crashes, and a second app sees the first one's.
+fn read_kept(path: &Path) -> Result<(File, Kept), String> {
+    let shown = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut file = File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(shown)?;
+    file.try_lock()
+        .map_err(|_| "This export is already under way".to_string())?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(shown)?;
+    let kept = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((file, kept))
+}
+
+/// Keys are file names, so they must not be able to name anything else.
+fn kept_path(dir: &Path, key: &str) -> Result<PathBuf, String> {
+    let ok = !key.is_empty() && key.chars().all(|c| c.is_ascii_digit() || c == '-');
+    ok.then(|| dir.join(format!("{key}.json")))
+        .ok_or_else(|| format!("not a queued export: {key:?}"))
 }
 
 #[derive(Default)]
@@ -64,6 +102,7 @@ impl Exports {
                 file: Arc::new(file),
                 part,
                 dest,
+                kept: None,
             },
         );
         Ok(id)
@@ -80,8 +119,113 @@ impl Exports {
         Ok(jobs.get(&id).ok_or("unknown export")?.part.clone())
     }
 
+    /// Write job `id` down for the next start, until it finishes.
+    fn keep(
+        &self,
+        dir: &Path,
+        id: u32,
+        name: String,
+        detail: String,
+        job: String,
+    ) -> Result<(), String> {
+        let unknown = "unknown export";
+        let dest = {
+            let jobs = self.jobs.lock().unwrap();
+            jobs.get(&id).ok_or(unknown)?.dest.clone()
+        };
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        // Sorted by name is the order they were added in.
+        let path = dir.join(format!("{at}-{id:06}.json"));
+        let shown = |e: std::io::Error| format!("{}: {e}", path.display());
+        let text = serde_json::to_string(&Kept {
+            dest,
+            name,
+            detail,
+            job,
+        })
+        .map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(dir).map_err(shown)?;
+        let mut file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(shown)?;
+        file.lock().map_err(shown)?;
+        file.write_all(text.as_bytes()).map_err(shown)?;
+        file.sync_all().map_err(shown)?;
+        if let Some(j) = self.jobs.lock().unwrap().get_mut(&id) {
+            j.kept = Some((path, file));
+            return Ok(());
+        }
+        // It finished or was canceled meanwhile.
+        drop(file);
+        files::remove(&path).map_err(shown)?;
+        Err(unknown.into())
+    }
+
+    /// What an earlier run left in the queue, oldest first.
+    fn kept(&self, dir: &Path) -> Vec<KeptExport> {
+        // After a reload `abandon` may still be letting go of them.
+        let _jobs = self.jobs.lock().unwrap();
+        let mut all: Vec<_> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let key = path.file_stem()?.to_str()?.to_string();
+                let (_, k) = read_kept(&kept_path(dir, &key).ok()?).ok()?;
+                Some(KeptExport {
+                    key,
+                    name: k.name,
+                    detail: k.detail,
+                })
+            })
+            .collect();
+        all.sort_by(|a, b| a.key.cmp(&b.key));
+        all
+    }
+
+    /// Open a kept export's file again. A file that came to its name since it
+    /// was queued is not the one the person agreed to replace: this one then
+    /// takes a numbered name.
+    fn reopen(&self, dir: &Path, key: &str) -> Result<(u32, PathBuf, String), String> {
+        let path = kept_path(dir, key)?;
+        let (file, kept) = read_kept(&path)?;
+        let folder = kept.dest.parent().unwrap_or(Path::new(""));
+        if !folder.is_dir() {
+            return Err(format!(
+                "The folder {} is not there. Bring it back (a drive to plug in?), or remove this export and add it again",
+                folder.display()
+            ));
+        }
+        let time = |m: std::io::Result<std::fs::Metadata>| m.and_then(|m| m.modified()).ok();
+        let old = matches!(
+            (time(kept.dest.metadata()), time(file.metadata())),
+            (Some(there), Some(queued)) if there <= queued
+        );
+        let part =
+            |x: Option<&std::ffi::OsStr>| x.unwrap_or_default().to_string_lossy().into_owned();
+        let dest = if kept.dest.exists() && !old {
+            let (name, extension) = (part(kept.dest.file_stem()), part(kept.dest.extension()));
+            free_name(folder, &name, &extension)
+        } else {
+            kept.dest
+        };
+        let id = self.open(dest.clone())?;
+        if let Some(j) = self.jobs.lock().unwrap().get_mut(&id) {
+            j.kept = Some((path, file));
+        }
+        Ok((id, dest, kept.job))
+    }
+
     /// The app is closing, or its page went away in a reload: exports that
     /// never finished leave no part file, and their names are free again.
+    /// Queued ones stay in the queue's folder for the next start.
     /// Held locked meanwhile, so a new export never shares a part file.
     pub fn abandon(&self) {
         for (_, job) in self.jobs.lock().unwrap().drain() {
@@ -112,6 +256,72 @@ fn complete(job: Job, commit: bool) -> Result<PathBuf, String> {
     synced.map_err(shown)?;
     files::replace(&job.part, &job.dest).map_err(shown)?;
     Ok(job.dest)
+}
+
+#[derive(serde::Serialize)]
+pub struct KeptExport {
+    key: String,
+    name: String,
+    detail: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reopened {
+    id: u32,
+    display_name: String,
+    job: String,
+}
+
+fn queue_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_local_data_dir();
+    Ok(dir.map_err(|e| e.to_string())?.join("export-queue"))
+}
+
+/// Keep a queued export for the next start, until it is done or canceled.
+#[tauri::command]
+pub async fn export_keep(
+    app: tauri::AppHandle,
+    id: u32,
+    name: String,
+    detail: String,
+    job: String,
+    exports: tauri::State<'_, Exports>,
+) -> Result<(), String> {
+    exports.keep(&queue_dir(&app)?, id, name, detail, job)
+}
+
+/// Queued exports the app was closed on.
+#[tauri::command]
+pub async fn export_kept(
+    app: tauri::AppHandle,
+    exports: tauri::State<'_, Exports>,
+) -> Result<Vec<KeptExport>, String> {
+    Ok(exports.kept(&queue_dir(&app)?))
+}
+
+#[tauri::command]
+pub async fn export_reopen(
+    app: tauri::AppHandle,
+    key: String,
+    exports: tauri::State<'_, Exports>,
+) -> Result<Reopened, String> {
+    let (id, dest, job) = exports.reopen(&queue_dir(&app)?, &key)?;
+    Ok(Reopened {
+        id,
+        display_name: dest.display().to_string(),
+        job,
+    })
+}
+
+#[tauri::command]
+pub async fn export_forget(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    forget(&kept_path(&queue_dir(&app)?, &key)?)
+}
+
+fn forget(path: &Path) -> Result<(), String> {
+    drop(read_kept(path)?);
+    files::remove(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[derive(serde::Serialize)]
@@ -204,9 +414,10 @@ pub async fn export_begin_auto(
 
 /// A folder an agent named for its files (export_video's, export_versions'
 /// and collect_project's `folder`): an absolute path, not an existing file.
-/// It may not exist yet; the caller creates it.
+/// It may not exist yet; the caller creates it. Written the system's way: an
+/// agent's C:/Cuts answered C:/Cuts\one.mp4.
 pub fn agent_folder(folder: &str) -> Result<PathBuf, String> {
-    let dir = PathBuf::from(folder.trim());
+    let dir: PathBuf = Path::new(folder.trim()).components().collect();
     if !dir.is_absolute() {
         return Err(format!(
             "folder must be an absolute path, such as C:\\Users\\you\\Videos\\Cuts or /home/you/cuts; got {folder:?}"
@@ -347,10 +558,18 @@ pub async fn export_finish(
     commit: bool,
     exports: tauri::State<'_, Exports>,
 ) -> Result<(), String> {
-    let job = exports.take(id)?;
-    let dest = tauri::async_runtime::spawn_blocking(move || complete(job, commit))
-        .await
-        .map_err(|e| e.to_string())??;
+    let mut job = exports.take(id)?;
+    let dest = tauri::async_runtime::spawn_blocking(move || {
+        let kept = job.kept.take();
+        let dest = complete(job, commit)?;
+        if let Some((path, lock)) = kept {
+            drop(lock);
+            let _ = files::remove(&path);
+        }
+        Ok::<_, String>(dest)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     if commit {
         exports.done.lock().unwrap().insert(id, dest);
     }
@@ -533,6 +752,71 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_export_outlives_the_app_and_nothing_else_does() {
+        let d = temp_dir("queue");
+        let (dir, out) = (d.join("export-queue"), d.join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        let keep = |ex: &Exports, id, name: &str| {
+            ex.keep(
+                &dir,
+                id,
+                name.into(),
+                "1080p".into(),
+                format!("job of {name}"),
+            )
+        };
+        let names =
+            |ex: &Exports| -> Vec<String> { ex.kept(&dir).into_iter().map(|k| k.name).collect() };
+        let first = Exports::default();
+        assert!(first.kept(&dir).is_empty(), "no folder yet");
+        std::fs::write(out.join("b.mp4"), b"to be replaced").unwrap();
+        for name in ["a", "b", "c"] {
+            let id = first.open(out.join(format!("{name}.mp4"))).unwrap();
+            keep(&first, id, name).unwrap();
+        }
+        assert!(keep(&first, 99, "gone").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        // Under way here, so neither this app nor a second one offers them.
+        let second = Exports::default();
+        assert!(names(&first).is_empty() && names(&second).is_empty());
+
+        first.abandon();
+        assert_eq!(
+            std::fs::read_dir(&out).unwrap().count(),
+            1,
+            "only the old b.mp4"
+        );
+        let left = second.kept(&dir);
+        assert_eq!(names(&second), ["a", "b", "c"]);
+
+        // To its own name again, over the file it was meant to replace.
+        let (id, dest, job) = second.reopen(&dir, &left[1].key).unwrap();
+        assert_eq!((dest, job.as_str()), (out.join("b.mp4"), "job of b"));
+        assert!(second.reopen(&dir, &left[1].key).is_err(), "one at a time");
+        assert_eq!(names(&second), ["a", "c"]);
+        // Closed on again: still there.
+        drop(second.take(id).unwrap());
+        assert_eq!(names(&second), ["a", "b", "c"]);
+
+        // Someone put a file there since: it is not replaced.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(out.join("a.mp4"), b"newer").unwrap();
+        let (_, dest, _) = second.reopen(&dir, &left[0].key).unwrap();
+        assert_eq!(dest, out.join("a (2).mp4"));
+
+        forget(&kept_path(&dir, &left[2].key).unwrap()).unwrap();
+        assert_eq!(names(&second), ["b"]);
+        second.abandon();
+        std::fs::remove_dir_all(&out).unwrap();
+        let e = second.reopen(&dir, &left[1].key).unwrap_err();
+        assert!(e.contains("is not there"), "{e}");
+        assert_eq!(names(&second), ["a", "b"], "and it is still in the queue");
+        for bad in ["", "../x", "a", "1.json"] {
+            assert!(kept_path(&dir, bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn sidecars_sit_beside_their_export() {
         let v = Path::new("C:/Videos/Trip (2).mp4");
         assert_eq!(
@@ -597,6 +881,14 @@ mod tests {
         assert_eq!(agent_folder(d.to_str().unwrap()).unwrap(), d);
         let new = d.join("not yet");
         assert_eq!(agent_folder(new.to_str().unwrap()).unwrap(), new);
+        #[cfg(windows)]
+        assert_eq!(
+            agent_folder("C:/Cuts/new/")
+                .unwrap()
+                .join("a.mp4")
+                .as_os_str(),
+            "C:\\Cuts\\new\\a.mp4"
+        );
         assert!(agent_folder("cuts").unwrap_err().contains("absolute"));
         assert!(agent_folder("../cuts").is_err());
         std::fs::write(d.join("a file"), b"x").unwrap();

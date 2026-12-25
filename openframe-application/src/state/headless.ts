@@ -4,7 +4,7 @@
 // lines on stdout — no window, no person.
 
 import { exportProject } from "../engine/export";
-import { defaultExportSettings, isMaster, planExport, withFormat, type ExportSettings, type QualityLevel, type ResolutionId } from "../lib/export";
+import { canBeTransparent, defaultExportSettings, isMaster, NOT_TRANSPARENT, planExport, withFormat, type ExportSettings, type QualityLevel, type ResolutionId } from "../lib/export";
 import { normalizeProject } from "../lib/project/defaults";
 import { platform } from "../platform";
 import { store } from "./store";
@@ -26,6 +26,10 @@ export async function runHeadlessIfAsked(): Promise<boolean> {
     if (FORMATS.includes(format) || isMaster(format)) settings = withFormat(settings, format);
     if (job.resolution) settings.resolution = job.resolution as ResolutionId;
     if (job.quality) settings.quality = job.quality as QualityLevel;
+    if (job.transparent) {
+      if (!settings.video || !canBeTransparent(settings.format, settings.codec)) throw new Error(NOT_TRANSPARENT);
+      settings.transparent = true;
+    }
     const plan = planExport(project, settings, { inPoint: null, outPoint: null });
     await h.report(line({ event: "start", frames: plan.frames, width: plan.video?.width, height: plan.video?.height, codec: plan.video?.codec, out: job.out }));
     const target = await h.output();

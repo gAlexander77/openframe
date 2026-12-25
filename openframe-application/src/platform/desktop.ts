@@ -133,6 +133,7 @@ const exportTarget = ({ id, displayName, replaced }: { id: number; displayName: 
   displayName,
   reveal: () => invoke<void>("export_reveal", { id }),
   sidecar: (extension, text) => invoke<string>("export_sidecar", { id, extension, text }),
+  keep: (name, detail, job) => invoke<void>("export_keep", { id, name, detail, job }),
 });
 
 /** Run a job shotlog_cancel ends, telling `onProgress` how far it is. */
@@ -412,6 +413,14 @@ export const desktop: Platform = {
   },
   async createAgentExportTarget(suggestedName, extension, folder, replace) {
     return exportTarget(await invoke("export_begin_auto", { suggestedName, extension, folder: folder ?? null, replace: replace ?? false }));
+  },
+  keptExports: {
+    list: () => invoke("export_kept"),
+    async open(key) {
+      const { job, ...begun } = await invoke<{ id: number; displayName: string; job: string }>("export_reopen", { key });
+      return { target: { ...exportTarget(begun), keep: undefined }, job };
+    },
+    forget: (key) => invoke("export_forget", { key }),
   },
   canMaster: () => invoke<boolean>("master_ready"),
 };

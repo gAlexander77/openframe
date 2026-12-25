@@ -58,7 +58,14 @@ export interface ExportTarget {
   sidecar?(extension: string, text: string): Promise<string>;
   /** An agent asked to replace a file of the name, and one was there. */
   replaced?: boolean;
+  /** Desktop: have the queue still hold this export when the app starts
+   * again, until it finishes or is dropped (ADR-177). `job` is all the page
+   * needs to make it. */
+  keep?(name: string, detail: string, job: string): Promise<void>;
 }
+
+/** A queued export the app was closed on. */
+export interface KeptExport { key: string; name: string; detail: string }
 
 /** What a master is made as; `fps` a fraction, `sound` 48 kHz stereo. */
 export interface MasterSpec { codec: MasterCodec; width: number; height: number; fps: [number, number]; sound: boolean; alpha: boolean }
@@ -208,6 +215,13 @@ export interface Platform {
    * name itself, a file of that name replaced when it finishes (ADR-125).
    * displayName is the whole path. */
   createAgentExportTarget?(suggestedName: string, extension: string, folder?: string, replace?: boolean): Promise<ExportTarget>;
+  /** Desktop: queued exports an earlier run left (ExportTarget.keep). */
+  keptExports?: {
+    list(): Promise<KeptExport[]>;
+    /** Its file, open again, and its `job`. It stays kept until it finishes. */
+    open(key: string): Promise<{ target: ExportTarget; job: string }>;
+    forget(key: string): Promise<void>;
+  };
   /** `bytes` of a media file from byte `at` (its first, by default), to
    * tell its format by content when its name says nothing (an import by a
    * path without an extension), or read an MP3's gapless tag past its
@@ -234,4 +248,5 @@ export interface RenderJob {
   format: string | null;
   resolution: string | null;
   quality: string | null;
+  transparent: boolean;
 }

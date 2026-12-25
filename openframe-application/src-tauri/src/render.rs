@@ -22,6 +22,7 @@ pub struct RenderJob {
     pub format: Option<String>,
     pub resolution: Option<String>,
     pub quality: Option<String>,
+    pub transparent: bool,
 }
 
 #[derive(Default)]
@@ -37,10 +38,11 @@ pub struct RenderArgs {
     pub format: Option<String>,
     pub resolution: Option<String>,
     pub quality: Option<String>,
+    pub transparent: bool,
 }
 
 /// Parse `--render <file> --out <file> [--format mp4|webm|mov|mkv|prores|prores4444|dnxhr]
-/// [--resolution 720p|1080p|...] [--quality lower|recommended|higher]`.
+/// [--resolution 720p|1080p|...] [--quality lower|recommended|higher] [--transparent]`.
 pub fn parse_args(args: &[String]) -> Result<Option<RenderArgs>, String> {
     let get = |flag: &str| {
         args.iter()
@@ -58,6 +60,7 @@ pub fn parse_args(args: &[String]) -> Result<Option<RenderArgs>, String> {
         format: get("--format"),
         resolution: get("--resolution"),
         quality: get("--quality"),
+        transparent: args.iter().any(|a| a == "--transparent"),
     }))
 }
 
@@ -101,6 +104,7 @@ pub fn load_job(a: RenderArgs) -> Result<RenderJob, String> {
         format: a.format,
         resolution: a.resolution,
         quality: a.quality,
+        transparent: a.transparent,
     })
 }
 
@@ -167,6 +171,9 @@ mod tests {
         assert_eq!(r.out, PathBuf::from("o.mp4"));
         assert_eq!(r.format.as_deref(), Some("webm"));
         assert_eq!(r.resolution, None);
+        assert!(!r.transparent);
+        let clear = [a, vec!["--transparent".into()]].concat();
+        assert!(parse_args(&clear).unwrap().unwrap().transparent);
         assert!(parse_args(&["app".to_string()]).unwrap().is_none());
         assert!(parse_args(&["app".into(), "--render".into(), "p.json".into()]).is_err());
     }

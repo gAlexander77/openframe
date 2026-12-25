@@ -107,8 +107,8 @@ never changed in place (ADR-005), so the snapshot costs nothing.
 
 **One failure stops nothing.** A project that cannot be read or planned is
 listed as failed, and the next one runs. Closing the window while something
-runs asks once; the second close leaves. The queue is not kept between runs of
-the app.
+runs asks once; the second close leaves. The queue is kept between runs of the
+app since [[ADR-177 Queued exports outlive the app, and wait to be asked]].
 
 **Found on the way:** Home's Export selected had stopped working: it was tied
 to the open project's work, and on Home there is none, so it ended at once
@@ -121,5 +121,5 @@ with "signal is aborted without reason".
   exports of them are checked in the desktop app.
 - Playwright attached to the desktop app copies every socket frame to itself:
   masters export at half speed and may never answer. See [[Driving the app]].
-- `--render` writes masters too, never a transparent background.
+- `--render` writes masters too, and since ADR-177 a transparent background.
 - A second export to a file still being written is refused.

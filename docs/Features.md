@@ -1668,7 +1668,9 @@ A quiet recording need not leave the music nearly silent.
   person edits, opens another project or waits on Home. The title bar shows
   how far it is; a click lists every export with its progress, Cancel, and
   its error if it failed. Each is of the project as it was when it was added,
-  and one that fails stops none of the others.
+  and one that fails stops none of the others. On the desktop those not made
+  when the app closes are in the list next time, to export or remove
+  ([[ADR-177 Queued exports outlive the app, and wait to be asked]]).
 - **Video-range color in every format**: BT.709 at video levels, and tagged
   so, as other editors deliver
   ([[ADR-169 The GPU draws ahead, and hands the encoder video-range pictures]]).
@@ -1828,7 +1830,7 @@ A quiet recording need not leave the music nearly silent.
 Three doors, one engine ([[Automation]]):
 
 - **Headless render**: `openframe --render project.json --out file`,
-  JSON-line progress, exit codes.
+  JSON-line progress, exit codes; `--transparent` leaves the background out.
 - **MCP for agents** (opt-in, token-locked, local only): every editing
   command plus `preview_frame` and `preview_frames` (a contact sheet,
   JPEG so it stays under what MCP clients pass a model; as PNG, clients

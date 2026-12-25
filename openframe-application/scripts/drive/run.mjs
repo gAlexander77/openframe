@@ -5,6 +5,8 @@
 // One-time setup (scratch/ is git-ignored):  npm i --prefix scratch playwright-core
 // Usage:  node scripts/drive/run.mjs scripts/drive/framecode.js [--size 1600x950] [--base http://localhost:1430]
 // --base points the drive at another dev server (a worktree's own port).
+// --cdp http://127.0.0.1:9222 runs it in the desktop app already open there
+// ("Driving the app"), for the drives that need its dialogs, files or window.
 // Prints a summary, writes the full result to scratch/drive-<name>.json,
 // and exits 1 when the drive did not pass.
 
@@ -19,6 +21,7 @@ if (!file) {
 }
 const sizeArg = rest[rest.indexOf("--size") + 1];
 const [width, height] = rest.includes("--size") ? sizeArg.split("x").map(Number) : [1600, 950];
+const cdp = rest.includes("--cdp") ? rest[rest.indexOf("--cdp") + 1] : null;
 const base = rest.includes("--base") ? rest[rest.indexOf("--base") + 1].replace(/\/$/, "") : "http://localhost:1420";
 
 let chromium;
@@ -40,14 +43,15 @@ const drive = (0, eval)(readFileSync(file, "utf8").replaceAll("http://localhost:
 // takes the integrated one, and the real-time playback checks (speed,
 // frame-blend, bg-removal) drop frames there that the app does not drop
 // on the discrete GPU.
-const browser = await chromium.launch({
+const browser = cdp ? await chromium.connectOverCDP(cdp) : await chromium.launch({
   channel: "msedge",
   headless: true,
   args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--force_high_performance_gpu"],
 });
 let result;
 try {
-  const page = await browser.newPage({ viewport: { width, height } });
+  const page = cdp ? browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith(base)) : await browser.newPage({ viewport: { width, height } });
+  if (!page) throw new Error(`No page of ${base} at ${cdp}: start the app with its debugging port (docs/Driving the app.md)`);
   // Drives find the app's own module URLs in resource timing; its default
   // 250 entries filled before /src/engine/audio.ts once the app grew (trap 31).
   await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));
