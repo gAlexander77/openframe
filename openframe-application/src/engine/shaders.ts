@@ -967,6 +967,47 @@ void main() {
   outColor = vec4(byteAt(i, size), byteAt(i + 1, size), byteAt(i + 2, size), byteAt(i + 3, size));
 }`;
 
+/** The shown frame as v210, 10-bit 4:2:2 (startRead): each row runs
+ * Cb Y Cr Y Cb Y..., three samples to a 32-bit word, a chroma pair being the
+ * mean of its two pixels. BT.709 in limited range. FFmpeg unpacks it into
+ * what ProRes 422 and DNxHR are encoded from, with no conversion (ADR-175). */
+export const V210_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D u_tex;
+out vec4 outColor;
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+vec3 at(int x, int y) { return texelFetch(u_tex, ivec2(min(x, textureSize(u_tex, 0).x - 1), y), 0).rgb; }
+uint sampleAt(int i, int y) {
+  if ((i & 1) == 1) return uint(64.5 + 876.0 * dot(LUMA, at(i / 2, y)));
+  int x = i / 4 * 2;
+  vec3 c = 0.5 * (at(x, y) + at(x + 1, y));
+  float l = dot(LUMA, c);
+  return uint(512.5 + 896.0 * ((i & 2) == 0 ? (c.b - l) / 1.8556 : (c.r - l) / 1.5748));
+}
+void main() {
+  int i = int(gl_FragCoord.x) * 3, y = textureSize(u_tex, 0).y - 1 - int(gl_FragCoord.y);
+  uint word = sampleAt(i, y) | sampleAt(i + 1, y) << 10 | sampleAt(i + 2, y) << 20;
+  outColor = vec4(uvec4(word, word >> 8, word >> 16, word >> 24) & 255u) / 255.0;
+}`;
+
+/** The shown frame as RGB bytes without the alpha nobody reads (startRead). */
+export const RGB24_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D u_tex;
+uniform int u_row;   // the target's width in pixels
+out vec4 outColor;
+float byteAt(int i, ivec2 size) {
+  int p = i / 3;
+  return texelFetch(u_tex, ivec2(p % size.x, size.y - 1 - p / size.x), 0)[i % 3];
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), size = textureSize(u_tex, 0);
+  int i = (p.y * u_row + p.x) * 4;
+  outColor = vec4(byteAt(i, size), byteAt(i + 1, size), byteAt(i + 2, size), byteAt(i + 3, size));
+}`;
+
 /** The picture with nothing behind it, its alpha straight, as ProRes 4444 and
  * WebM keep it (ADR-168). Light added over nothing is brighter than its own
  * alpha, so the alpha rises to hold it. Where there is nothing at all the

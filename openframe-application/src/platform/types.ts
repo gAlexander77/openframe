@@ -73,9 +73,11 @@ export interface MasterSpec { codec: MasterCodec; width: number; height: number;
 /** A master being written: all the sound, then picture(), then every frame.
  * Each call resolves once FFmpeg's side has taken the bytes. */
 export interface MasterWriter {
-  /** Sound as interleaved f32, or one frame as RGBA rows from the top (its
-   * alpha straight). */
-  write(bytes: BufferSource): Promise<unknown>;
+  /** Sound as interleaved f32, or one frame from the top, as master.rs has
+   * FFmpeg read it: v210 for ProRes 422 and DNxHR, RGB for ProRes 4444, RGBA
+   * (its alpha straight) for that with alpha. The memory is given up, and
+   * answered when it is free to use again. */
+  write(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
   picture(): Promise<unknown>;
   /** The end of the picture; answers the file's size. */
   finish(): Promise<number>;

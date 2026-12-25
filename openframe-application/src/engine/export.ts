@@ -510,7 +510,7 @@ export async function exportProject(
         slice.offset += n;
         fed += n;
         if (audio) await wait("encoder", audio.add(piece));
-        else await wait("encoder", ffmpeg!.write(interleaved(piece)));
+        else await wait("encoder", ffmpeg!.write(new Uint8Array(interleaved(piece).buffer)));
       }
     };
     const timelineAtSample = (s: number) => plan.range.from + Math.floor(((s / (a?.sampleRate ?? 48000)) * p.fps.num) / p.fps.den);
@@ -555,19 +555,23 @@ export async function exportProject(
       // decoded and the last ones encoded: waiting for each frame before
       // starting the next was over half of an export (ADR-169).
       const drawing: { n: number; read: FrameRead }[] = [];
-      // Frames on their way to FFmpeg: the next are drawn while they travel.
-      const sending: Promise<unknown>[] = [];
-      const send = async (n: number, data: Uint8Array) => {
-        const sent = ffmpeg!.write(data as Uint8Array<ArrayBuffer>).then(() => { lastPacket = performance.now(); });
+      // Frames on their way to FFmpeg: the next are drawn while they travel,
+      // and read into the memory of those that arrived.
+      const sending: Promise<unknown>[] = [], spare: Uint8Array<ArrayBuffer>[] = [];
+      const send = async (n: number, data: Uint8Array<ArrayBuffer>) => {
+        const sent = ffmpeg!.write(data).then((memory) => { spare.push(memory); lastPacket = performance.now(); });
         sent.catch(() => undefined); // awaited below, or stopped first
         sending.push(sent);
         if (sending.length > 2) await wait("encoder", sending.shift()!);
         report(n + 1);
       };
       const encodeOldest = async () => {
-        const { n, read } = drawing.shift()!, data = await wait("gpu", frames.finishRead(read));
-        await (ffmpeg ? send(n, data) : encode(n, data, "I420"));
+        const { n, read } = drawing.shift()!, data = await wait("gpu", frames.finishRead(read, spare.pop()));
+        await (ffmpeg ? send(n, data) : v.transparent ? encode(n, toI420A(data, v.width, v.height), "I420A") : encode(n, data, "I420"));
       };
+      // What FFmpeg encodes from without converting, or the fewest bytes that
+      // hold the picture (master.rs names the same).
+      const layout = !ffmpeg ? "I420" : v.codec === "prores4444" ? "RGB24" : "V210";
       if (ffmpeg) {
         await feedAudio(plan.seconds + 1);
         await wait("encoder", ffmpeg.picture());
@@ -590,18 +594,16 @@ export async function exportProject(
         const images = sourceImages(resolved, v.width, v.height);
         // Read back, not handed over as a canvas: the encoder then read a
         // frame the GPU was still writing, and black tiles were exported (ADR-161).
-        let pixels: Uint8Array | null = null;
-        if (v.transparent) pixels = comp.renderTransparent(items, images);
+        if (v.transparent) drawing.push({ n, read: comp.startTransparent(items, images) });
         else {
           comp.render(items, images, p.background);
-          drawing.push({ n, read: comp.startRead(ffmpeg ? "RGBA" : "I420") });
+          drawing.push({ n, read: comp.startRead(layout) });
         }
         if (n % 30 === 29) pool.sweep(2000); // clips already passed
         // This frame is on the GPU, so its pictures may go: decode the next
         // one while the oldest is encoded.
         if (n + 1 < plan.frames) next = decode(n + 1);
-        if (pixels) await (ffmpeg ? send(n, pixels) : encode(n, toI420A(pixels, v.width, v.height), "I420A"));
-        else if (drawing.length > FRAMES_AHEAD) await encodeOldest();
+        if (drawing.length > FRAMES_AHEAD) await encodeOldest();
       }
       while (drawing.length) await encodeOldest();
       for (const sent of sending) await wait("encoder", sent);

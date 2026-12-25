@@ -1,3 +1,18 @@
+/** How a finished frame leaves the GPU: I420 for the page's own encoders,
+ * the rest for FFmpeg. */
+export type FrameLayout = "I420" | "RGBA" | "RGB24" | "V210";
+
+/** The target of four-byte pixels a layout is packed into, and the bytes of
+ * it the frame takes. v210's rows are padded to 48 pixels, 128 bytes. */
+export function frameLayout(as: FrameLayout, width: number, height: number): { row: number; rows: number; bytes: number } {
+  if (as === "V210") {
+    const row = Math.ceil(width / 48) * 32;
+    return { row, rows: height, bytes: row * height * 4 };
+  }
+  const bytes = width * height * { I420: 1.5, RGB24: 3, RGBA: 4 }[as], row = as === "I420" ? Math.ceil(width / 4) : width;
+  return { row, rows: Math.ceil(bytes / 4 / row), bytes };
+}
+
 /** RGBA rows to I420A, what an encoder with alpha takes: BT.709 at video
  * levels, chroma averaged over two by two pixels, alpha as it is. By hand
  * because handing over RGBA leaves the levels to each encoder, and they

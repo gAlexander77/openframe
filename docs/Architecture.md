@@ -52,7 +52,12 @@ derived from the audible audio clock; audio is scheduled separately by
 Export (`src/engine/export.ts`) runs steps 3-5 once per output frame on a
 private canvas, awaiting every source and the encoder instead of following
 a clock, so no frame is ever dropped
-([[ADR-014 Export is a deterministic frame loop]]).
+([[ADR-014 Export is a deterministic frame loop]]). The GPU packs each frame
+as its encoder takes it (`lib/yuv.ts` names the layouts) and the page reads it
+back without waiting: I420 for the browser's encoders, v210 or RGB for the
+masters FFmpeg writes. Those leave through a socket in a worker
+(`platform/master.worker.ts`) to `src-tauri/src/master.rs`
+([[ADR-175 The GPU packs a master's frames as FFmpeg encodes them]]).
 
 ## Module table
 

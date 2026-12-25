@@ -117,7 +117,12 @@ and Linux WebKitGTK do not, and have no equivalent of this page yet.
    DNxHR). It listens to the network, so every raw frame sent to FFmpeg over
    the local socket is copied to it as well: exports ran at half speed and the
    answer never came (2026-12-24). A few lines of DevTools protocol with
-   `Runtime.evaluate` alone do not have that cost.
+   `Runtime.evaluate` alone do not have that cost. To time whole exports, run
+   a release build with `--render`: it is the real app with no window and no
+   debug port, and its last line gives the seconds. Keep the build from before
+   your change and run the two in turn, since the machine is seldom quiet.
+   A page reload during an export waits at a "leave?" dialog: accept it
+   (`Page.handleJavaScriptDialog`) or nothing more is answered.
 4. Sanity check: `curl http://127.0.0.1:9222/json/list` lists one page,
    `http://localhost:1420/` in dev (`http://tauri.localhost/` in a build).
 

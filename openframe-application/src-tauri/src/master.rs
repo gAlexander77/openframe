@@ -6,17 +6,17 @@
 //! Frames come over a WebSocket on 127.0.0.1 made for this one export: raw
 //! `invoke` bodies move 60 to 110 MB/s on WebView2, a socket several times
 //! that (docs/research/Tauri desktop media.md, section 2.3). The page sends
-//! the sound (interleaved f32), then "picture", then the frames (RGBA), then
-//! "end". Every message is answered once it has been taken, which is the
-//! page's backpressure. A socket that closes before "end" (a cancel, a
-//! reload) ends FFmpeg.
+//! the sound (interleaved f32), then "picture", then the frames (laid out as
+//! `encoder` says), then "end". Every message is answered once it has been
+//! taken, which is the page's backpressure. A socket that closes before "end"
+//! (a cancel, a reload) ends FFmpeg.
 
 use crate::{export::Exports, ffmpeg, mcp};
 use serde::Deserialize;
 use std::{
     fs::File,
     io::{BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     time::{Duration, Instant},
@@ -49,26 +49,39 @@ const SAMPLE_RATE: &str = "48000";
 /// How long the page has to connect once it has the address.
 const CONNECT: Duration = Duration::from_secs(20);
 
-/// The encoder, its arguments and its pixels. All three carry 10 bits: the
-/// app draws 8, so this adds no detail, it only keeps the change from RGB to
-/// YCbCr from rounding any away. `prores_aw`, not `prores_ks`: 3 to 14 times
-/// as fast here, and closer to the source (ADR-168).
-fn encoder(spec: &Spec) -> (&'static str, &'static str) {
+/// How the page lays out its frames (engine/export.ts), the pixels FFmpeg has
+/// to turn them into, and the encoder with its arguments. All three carry 10
+/// bits: the app draws 8, so this adds no detail, it only keeps the change
+/// from RGB to YCbCr from rounding any away. 4:2:2 arrives converted, as v210.
+/// 4:4:4 at 10 bits would be more bytes than the RGB it is made from, and the
+/// bytes are what takes time, so FFmpeg converts that (ADR-175).
+/// `prores_aw`, not `prores_ks`: 3 to 14 times as fast here, and closer to
+/// the source (ADR-168).
+fn encoder(spec: &Spec) -> (&'static str, Option<&'static str>, &'static str) {
+    const PRORES_4444: &str = "-c:v prores_aw -profile:v 4 -vendor apl0";
     match (spec.codec, spec.alpha) {
-        (Codec::Prores, _) => ("-c:v prores_aw -profile:v 3 -vendor apl0", "yuv422p10le"),
-        (Codec::Prores4444, false) => ("-c:v prores_aw -profile:v 4 -vendor apl0", "yuv444p10le"),
-        (Codec::Prores4444, true) => ("-c:v prores_aw -profile:v 4 -vendor apl0", "yuva444p10le"),
-        (Codec::Dnxhr, _) => ("-c:v dnxhd -profile:v dnxhr_hqx", "yuv422p10le"),
+        (Codec::Prores, _) => ("-f v210", None, "-c:v prores_aw -profile:v 3 -vendor apl0"),
+        (Codec::Prores4444, false) => (
+            "-f rawvideo -pix_fmt rgb24",
+            Some("yuv444p10le"),
+            PRORES_4444,
+        ),
+        (Codec::Prores4444, true) => (
+            "-f rawvideo -pix_fmt rgba",
+            Some("yuva444p10le"),
+            PRORES_4444,
+        ),
+        (Codec::Dnxhr, _) => ("-f v210", None, "-c:v dnxhd -profile:v dnxhr_hqx"),
     }
 }
 
 fn args(spec: &Spec, sound: &Path, out: &Path) -> Vec<std::ffi::OsString> {
-    let (encoder, pixels) = encoder(spec);
+    let (frames, convert, encoder) = encoder(spec);
     let mut a: Vec<std::ffi::OsString> = Vec::new();
     let mut push = |s: &str| a.extend(s.split_whitespace().map(std::ffi::OsString::from));
-    push("-hide_banner -y -loglevel error -f rawvideo -pix_fmt rgba");
+    push("-hide_banner -y -loglevel error");
     push(&format!(
-        "-video_size {}x{} -framerate {}/{} -i pipe:0",
+        "{frames} -video_size {}x{} -framerate {}/{} -i pipe:0",
         spec.width, spec.height, spec.fps.0, spec.fps.1
     ));
     if spec.sound {
@@ -80,9 +93,12 @@ fn args(spec: &Spec, sound: &Path, out: &Path) -> Vec<std::ffi::OsString> {
     if spec.sound {
         push("-map 1:a:0 -c:a pcm_s24le");
     }
+    let convert = convert.map_or(String::new(), |pixels| {
+        format!("scale=in_range=pc:out_range=tv:out_color_matrix=bt709:flags=bicubic+accurate_rnd+full_chroma_int,format={pixels},")
+    });
     // Tagged on the frames, so the stream and the container agree.
     push(&format!(
-        "-vf scale=in_range=pc:out_range=tv:out_color_matrix=bt709:flags=bicubic+accurate_rnd+full_chroma_int,format={pixels},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+        "-vf {convert}setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
     ));
     push(encoder);
     push("-fps_mode passthrough -f mov");
@@ -299,6 +315,16 @@ fn say(mut s: &TcpStream, text: &str) {
     let _ = s.write_all(&frame);
 }
 
+/// Say goodbye; the page's `close` then means ffmpeg has let go. Frames still
+/// on their way are taken first: a socket closed on unread bytes is reset, and
+/// the page never sees the error it was just told.
+fn close(mut s: &TcpStream) {
+    let _ = s.write_all(&[0x88, 0]);
+    let _ = s.shutdown(Shutdown::Write);
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = std::io::copy(&mut s, &mut std::io::sink());
+}
+
 // ---- the encode ------------------------------------------------------------------
 
 /// Where the sound of a master waits while `out` is written.
@@ -423,8 +449,7 @@ pub async fn master_begin(
             Err(Stop::Failed(e)) => say(&s, &format!("error: {e}")),
             Err(Stop::Gone) => {}
         }
-        // A close frame; the page's `close` then means ffmpeg has let go.
-        let _ = (&s).write_all(&[0x88, 0]);
+        close(&s);
     });
     Ok(url)
 }
@@ -532,17 +557,21 @@ mod tests {
                 .join(" ")
         };
         let hq = line(&spec(Codec::Prores, false));
-        assert!(hq.contains("-video_size 256x128 -framerate 30000/1001 -i pipe:0"));
+        // Frames that arrive as 10-bit 4:2:2 are not converted again.
+        assert!(hq.contains("-f v210 -video_size 256x128 -framerate 30000/1001 -i pipe:0"));
         assert!(hq.contains("-ac 2 -i a.sound") && hq.contains("-c:a pcm_s24le"));
-        assert!(hq.contains("format=yuv422p10le") && hq.contains("colorspace=bt709"));
+        assert!(!hq.contains("scale=") && hq.contains("colorspace=bt709"));
         assert!(hq.ends_with("-f mov a.part"));
-        assert!(line(&spec(Codec::Prores4444, true)).contains("format=yuva444p10le"));
-        assert!(line(&spec(Codec::Prores4444, false)).contains("format=yuv444p10le"));
+        let clear = line(&spec(Codec::Prores4444, true));
+        assert!(clear.contains("-pix_fmt rgba ") && clear.contains("format=yuva444p10le"));
+        let full = line(&spec(Codec::Prores4444, false));
+        assert!(full.contains("-pix_fmt rgb24 ") && full.contains("format=yuv444p10le"));
         let silent = Spec {
             sound: false,
             ..spec(Codec::Dnxhr, false)
         };
-        assert!(line(&silent).contains("dnxhr_hqx") && !line(&silent).contains("a.sound"));
+        assert!(line(&silent).contains("-f v210 ") && line(&silent).contains("dnxhr_hqx"));
+        assert!(!line(&silent).contains("a.sound"));
     }
 
     /// Run one encode against a page made of threads; answers what it said.
@@ -586,13 +615,46 @@ mod tests {
         d
     }
 
-    /// 12 frames, each one gray and half see-through, and their sound.
-    fn film(frames: u8) -> Vec<u8> {
+    /// A frame of two colors, side by side, as the page lays it out.
+    fn frame(spec: &Spec, left: [u8; 4], right: [u8; 4]) -> Vec<u8> {
+        let px = |x: u32| if x < spec.width / 2 { left } else { right };
+        let row: Vec<u8> = match encoder(spec).0 {
+            // Cb Y Cr Y..., three to a word, rows padded to 48 pixels.
+            "-f v210" => {
+                let sample = |i: u32| {
+                    let x = if i % 2 == 1 { i / 2 } else { i / 4 * 2 };
+                    let [r, g, b, _] = px(x).map(|c| f64::from(c) / 255.0);
+                    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    (match i % 4 {
+                        0 => 512.0 + 896.0 * (b - y) / 1.8556,
+                        2 => 512.0 + 896.0 * (r - y) / 1.5748,
+                        _ => 64.0 + 876.0 * y,
+                    })
+                    .round() as u32
+                };
+                (0..spec.width.div_ceil(48) * 32)
+                    .map(|n| sample(n * 3) | sample(n * 3 + 1) << 10 | sample(n * 3 + 2) << 20)
+                    .flat_map(u32::to_le_bytes)
+                    .collect()
+            }
+            "-f rawvideo -pix_fmt rgb24" => (0..spec.width)
+                .flat_map(|x| px(x).into_iter().take(3))
+                .collect(),
+            _ => (0..spec.width).flat_map(px).collect(),
+        };
+        row.repeat(spec.height as usize)
+    }
+
+    const RIGHT: [u8; 4] = [200, 40, 90, 255];
+
+    /// Frames of one gray each, half see-through, beside a color, and their
+    /// sound.
+    fn film(spec: &Spec, frames: u8) -> Vec<u8> {
         let mut wire = sent(2, &vec![0; 48048 * 8 * 12 / 30], 1 << 16);
         wire.extend(sent(1, b"picture", 99));
         for n in 0..frames {
-            let px = [n * 20, n * 20, n * 20, 128];
-            wire.extend(sent(2, &px.repeat(256 * 128), 1 << 16));
+            let left = [n * 20, n * 20, n * 20, 128];
+            wire.extend(sent(2, &frame(spec, left, RIGHT), 1 << 16));
         }
         wire
     }
@@ -602,11 +664,12 @@ mod tests {
         let d = dir("formats");
         for (codec, alpha, name, pix) in [
             (Codec::Prores, false, "prores", "yuv422p10le"),
+            (Codec::Prores4444, false, "prores", "yuv444p1"),
             (Codec::Prores4444, true, "prores", "yuva444p1"),
             (Codec::Dnxhr, false, "dnxhd", "yuv422p10le"),
         ] {
-            let out = d.join(format!("{codec:?}.part"));
-            let mut wire = film(12);
+            let out = d.join(format!("{codec:?}-{alpha}.part"));
+            let mut wire = film(&spec(codec, alpha), 12);
             wire.extend(sent(1, b"end", 99));
             match page(&spec(codec, alpha), &out, wire) {
                 None => return eprintln!("skipped: needs ffmpeg"),
@@ -645,8 +708,11 @@ mod tests {
                 .output()
                 .unwrap()
                 .stdout;
-            let px = &raw[4 * (64 * 256 + 100)..][..4];
+            let at = |x: usize| &raw[4 * (64 * 256 + x)..][..4];
+            let (px, right) = (at(100), at(200));
             assert!(px[..3].iter().all(|c| c.abs_diff(100) <= 1), "{px:?}");
+            let near = |(a, b): (&u8, &u8)| a.abs_diff(*b) <= 2;
+            assert!(right.iter().zip(&RIGHT).all(near), "{codec:?} {right:?}");
             // Decoded at 12 bits, 128 reads as 128.03 and may round up.
             assert!(px[3].abs_diff(if alpha { 128 } else { 255 }) <= 1, "{px:?}");
         }
@@ -660,7 +726,8 @@ mod tests {
     fn a_page_that_leaves_ends_the_encode() {
         let d = dir("gone");
         let out = d.join("cut.part");
-        if let Some(r) = page(&spec(Codec::Prores, false), &out, film(3)) {
+        let spec = spec(Codec::Prores, false);
+        if let Some(r) = page(&spec, &out, film(&spec, 3)) {
             assert_eq!(r, Err(Stop::Gone));
             assert!(!d.join("cut.part.sound").exists());
             std::fs::remove_file(&out).expect("ffmpeg has let go of the file");
@@ -675,7 +742,7 @@ mod tests {
             ..spec(Codec::Prores, false)
         };
         let mut wire = sent(1, b"picture", 99);
-        wire.extend(sent(2, &vec![0; 256 * 128 * 4], 1 << 16));
+        wire.extend(sent(2, &frame(&silent, RIGHT, RIGHT), 1 << 16));
         wire.extend(sent(1, b"end", 99));
         if let Some(r) = page(&silent, &out, wire) {
             let Err(Stop::Failed(e)) = r else {
@@ -683,5 +750,26 @@ mod tests {
             };
             assert!(e.contains("No such file or directory"), "{e}");
         }
+    }
+
+    #[test]
+    fn a_page_still_sending_hears_why_it_stopped() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut c = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (s, _) = listener.accept().unwrap();
+        let mut sends = c.try_clone().unwrap();
+        let sending = std::thread::spawn(move || sends.write_all(&vec![0; 32 << 20]));
+        std::thread::sleep(Duration::from_millis(200)); // the buffers are full
+        let told = std::thread::spawn(move || {
+            say(&s, "error: disk full");
+            close(&s);
+        });
+        std::thread::sleep(Duration::from_millis(200)); // the page looks late
+        let mut heard = [0; 18];
+        c.read_exact(&mut heard).expect("not reset");
+        assert_eq!(&heard[2..], b"error: disk full");
+        sending.join().unwrap().expect("all of it was taken");
+        c.shutdown(Shutdown::Both).unwrap();
+        told.join().unwrap();
     }
 }

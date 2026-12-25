@@ -1663,6 +1663,8 @@ A quiet recording need not leave the music nearly silent.
   as `export_video` formats `prores`, `prores4444` and `dnxhr`. Drawn at 8
   bits and stored at 10, which keeps the picture exact and adds no
   detail ([[ADR-168 Masters are encoded by FFmpeg, and exports wait in one queue]]).
+  Frames go to FFmpeg already packed by the GPU, and a master that fails
+  says why ([[ADR-175 The GPU packs a master's frames as FFmpeg encodes them]]).
 - **Transparent background** (Video > Background, `transparent` for agents):
   titles, lower thirds and stickers to lay over video in another editor, as
   ProRes 4444 (desktop) or VP9 in WebM. Straight alpha, checked over white,

@@ -13,6 +13,7 @@ import { CustomSource, UrlSource, type StreamTargetChunk } from "mediabunny";
 import type { AgentCliResult } from "../lib/agentSetup";
 import { backupOf } from "../lib/backups";
 import { FOLDER_FILES, type Folder } from "../lib/folderImport";
+import type { FromSocket, ToSocket } from "./master.worker";
 import type { AgentEndpoint, DescriberStatus, ExportTarget, PrepareProgress, ImportedFile, MasterSpec, MasterWriter, Platform, ProjectSummary, RenderJob } from "./types";
 
 const MEDIA_EXTENSIONS = {
@@ -86,40 +87,50 @@ function writeJob(id: number): WritableStream<StreamTargetChunk> {
  * machine: `invoke` moves a third of a 1080p frame in the time (ADR-168).
  * Every message is answered, in order, once it has been taken. */
 async function masterWriter(id: number, spec: MasterSpec): Promise<MasterWriter> {
-  const ws = new WebSocket(await invoke<string>("master_begin", { id, spec }));
-  const waiting: { resolve: (answer: string) => void; reject: (e: Error) => void }[] = [];
+  const url = await invoke<string>("master_begin", { id, spec });
+  const socket = new Worker(new URL("./master.worker.ts", import.meta.url), { type: "module" });
+  type Answer = Extract<FromSocket, { answer: string }>;
+  const waiting: { resolve: (a: Answer) => void; reject: (e: Error) => void }[] = [];
+  const tell = (m: ToSocket, transfer: Transferable[] = []) => socket.postMessage(m, transfer);
   let over: Error | null = null;
   const end = (e: Error) => {
     over ??= e;
     for (const w of waiting.splice(0)) w.reject(over);
   };
+  let opened!: () => void;
+  const open = new Promise<void>((resolve) => (opened = resolve));
   const closed = new Promise<void>((resolve) => {
-    ws.onclose = () => {
+    const close = () => {
       end(new Error("FFmpeg stopped before the file was finished"));
+      socket.terminate(); // closes a socket the worker failed to
       resolve();
     };
+    socket.onerror = close;
+    socket.onmessage = ({ data }: MessageEvent<FromSocket>) => {
+      if ("opened" in data) opened();
+      else if ("closed" in data) close();
+      else if (data.answer.startsWith("error: ")) end(new Error(data.answer.slice(7)));
+      else waiting.shift()?.resolve(data);
+    };
   });
-  ws.onmessage = ({ data }: MessageEvent<string>) => {
-    if (data.startsWith("error: ")) end(new Error(data.slice(7)));
-    else waiting.shift()?.resolve(data);
-  };
-  const send = (data: string | BufferSource) =>
-    new Promise<string>((resolve, reject) => {
+  const send = (data: string | Uint8Array<ArrayBuffer>) =>
+    new Promise<Answer>((resolve, reject) => {
       if (over) return reject(over);
       waiting.push({ resolve, reject });
-      ws.send(data as BufferSource);
+      tell({ send: data }, typeof data === "string" ? [] : [data.buffer]);
     });
-  await Promise.race([new Promise((resolve) => { ws.onopen = resolve; }), closed.then(() => { throw new Error("Couldn't connect to FFmpeg"); })]);
+  tell({ open: url });
+  await Promise.race([open, closed.then(() => { throw new Error("Couldn't connect to FFmpeg"); })]);
   return {
-    write: send,
+    write: async (data) => (await send(data)).memory!,
     picture: () => send("picture"),
     finish: async () => {
-      const bytes = Number(await send("end"));
+      const bytes = Number((await send("end")).answer);
       await closed;
       return bytes;
     },
     stop: () => {
-      ws.close();
+      tell({ close: true });
       return closed;
     },
   };
