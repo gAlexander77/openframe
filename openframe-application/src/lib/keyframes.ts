@@ -136,7 +136,8 @@ export function interpolate(keys: Keyframe[], f: number): number {
 export function paramAt(clip: Clip, path: string, f: number): number {
   const keys = clip.keyframes?.[path];
   if (keys && keys.length) return interpolate(keys, f);
-  return getPath(clip, path) ?? 0;
+  // A mask without an opacity is whole.
+  return getPath(clip, path) ?? (/^(mask|moreMasks)\..*\bopacity$/.test(path) ? 1 : 0);
 }
 
 /** Insert or replace the keyframe at `f`, keeping the list sorted. */

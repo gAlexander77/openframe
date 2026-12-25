@@ -27,6 +27,31 @@ it("finds a few frames of the file's next or last shot at a clip's ends", () => 
   expect(seen(film({ in: 3.8, duration: 4 }, 2)).map(([edge, , frames]) => [edge, frames])).toContainEqual(["start", 3]);
 });
 
+/** A 40 s file cut at `cut`, on a timeline of another rate. */
+function mixed(cut: number, sourceFps: number, fps: { num: number; den: number }, clip: { in: number; duration: number }, speed = 1) {
+  let p: Project = { ...createProject({ fps }), assets: [{ id: "a", kind: "video", name: "a.mp4", src: "a.mp4", duration: 40, width: 1920, height: 1080, fps: sourceFps, hasVideo: true, hasAudio: false }] };
+  p = runCommand(p, "add_media_clip", { asset_id: "a", start: 0, ...clip });
+  if (speed !== 1) p = runCommand(p, "set_speed", { clip_id: mainTrack(p).clips[0].id, speed });
+  return { p, cuts: { a: [{ at: +cut.toFixed(6) }] } };
+}
+const RATES = [[60, { num: 60, den: 1 }], [24000 / 1001, { num: 30, den: 1 }], [24000 / 1001, { num: 60, den: 1 }], [25, { num: 30000, den: 1001 }]] as const;
+
+it("says nothing of a clip that starts where a shot was listed to start, at any rate", () => {
+  for (const [source, fps] of RATES) for (let i = 200; i < 260; i++) {
+    const cut = i / source, { p, cuts } = mixed(cut, source, fps, { in: +cut.toFixed(3), duration: 2 });
+    expect([source, i, strayFrames(p, cuts)]).toEqual([source, i, []]);
+  }
+});
+
+it("gives a slip that clears the cut, at either end and any speed and rate", () => {
+  for (const [source, fps] of RATES) for (const speed of [1, 0.5, 1.25]) for (let i = 200; i < 230; i++) for (const over of [-0.07, 1.93]) {
+    const cut = i / source, made = mixed(cut, source, fps, { in: cut - (over < 0 ? 0.07 : 1.93) * speed, duration: 2 * speed }, speed);
+    const [s] = strayFrames(made.p, made.cuts);
+    expect([source, speed, i, s?.edge]).toEqual([source, speed, i, over < 0 ? "start" : "end"]);
+    expect([source, speed, i, strayFrames(runCommand(made.p, "slip_clip", { clip_id: s.clipId, by: s.slip }), made.cuts)]).toEqual([source, speed, i, []]);
+  }
+});
+
 it("leaves alone a clip that starts or ends on the cut, or shows both shots on purpose", () => {
   expect(seen(film({ in: 4, duration: 4 }))).toEqual([]);
   expect(seen(film({ in: 3.5, duration: 2 }))).toEqual([]);

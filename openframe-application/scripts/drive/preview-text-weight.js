@@ -64,6 +64,8 @@ async (page) => {
     await new Promise((r, j) => ((video.onloadeddata = r), (video.onerror = () => j(new Error("the export would not play")))));
     video.currentTime = 1;
     await new Promise((r) => (video.onseeked = r));
+    // "seeked" can come before there is a picture to draw: read until there is.
+    for (let i = 0; i < 100 && !(await ink(video)).some(Boolean); i++) await new Promise((r) => setTimeout(r, 50));
     const file = await ink(video);
     URL.revokeObjectURL(out.url);
     const ratio = (a, b) => titles.map((t, i) => ({ size: t.size, weight: t.weight, ratio: +(a[i] / b[i]).toFixed(3) }));

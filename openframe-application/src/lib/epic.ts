@@ -148,11 +148,14 @@ export interface Shot {
   /** Grid steps this shot lasts, overriding pattern and every. */
   beats?: number;
   /** Instead of `in`: the source second that must land on a grid point, such
-   * as the frame a blow connects (ADR-162). */
+   * as the frame a ball is struck (ADR-162). */
   hit?: number;
   /** Which grid point of the shot it lands on, counted from its cut (0);
    * default the middle one. */
   hit_beat?: number;
+  /** Moments worth landing on the middle grid point (lib/montage.ts): the
+   * first the media reaches around, else `in`. Not a tool's argument. */
+  impacts?: number[];
   speed?: number;
 }
 
@@ -214,14 +217,16 @@ export function cutToBeats(p: Project, o: CutToBeats): Project {
     let source = shot.in ?? nextIn.get(asset.id) ?? 0;
     let speed = shot.speed ?? 1;
     const seconds = (to: number) => framesToSeconds(q[to] - at, fps) * speed;
-    if (shot.hit !== undefined) {
-      const points = [at, ...q.slice(lowest, j)], on = shot.hit_beat ?? points.length >> 1;
+    const points = [at, ...q.slice(lowest, j)], on = shot.hit_beat ?? points.length >> 1;
+    const before = framesToSeconds((points[on] ?? at) - at, fps) * speed, after = seconds(j) - before;
+    const reaches = (t: number) => t - before >= -1e-6 && t + after <= asset.duration + 1e-6;
+    const hit = shot.hit ?? shot.impacts?.find(reaches);
+    if (hit !== undefined) {
       if (on >= points.length) throw new EpicError(`shot ${k + 1} (${asset.name}) has ${points.length} grid ${points.length === 1 ? "point, its cut" : "points, its cut first"}: hit_beat is 0${points.length > 1 ? ` to ${points.length - 1}` : ""}`);
-      const before = framesToSeconds(points[on] - at, fps) * speed, after = seconds(j) - before;
-      source = shot.hit - before;
-      if (source < -1e-6 || shot.hit + after > asset.duration + 1e-6) {
-        const short = source < 0 ? `only ${+shot.hit.toFixed(2)} s before it, and hit_beat ${on} needs ${before.toFixed(2)}` : `only ${Math.max(0, asset.duration - shot.hit).toFixed(2)} s from it on, and hit_beat ${on} needs ${after.toFixed(2)}`;
-        throw new EpicError(`shot ${k + 1} (${asset.name}): its hit at ${shot.hit} s has ${short}. Give another hit_beat, fewer beats or a lower speed`);
+      source = hit - before;
+      if (!reaches(hit)) {
+        const short = source < 0 ? `only ${+hit.toFixed(2)} s before it, and hit_beat ${on} needs ${before.toFixed(2)}` : `only ${Math.max(0, asset.duration - hit).toFixed(2)} s from it on, and hit_beat ${on} needs ${after.toFixed(2)}`;
+        throw new EpicError(`shot ${k + 1} (${asset.name}): its hit at ${hit} s has ${short}. Give another hit_beat, fewer beats or a lower speed`);
       }
       source = Math.max(0, source);
     } else if (asset.kind === "video" && asset.duration > 0) {

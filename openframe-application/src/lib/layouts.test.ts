@@ -42,6 +42,30 @@ describe("layout cells", () => {
     const split = applyLayout(p, [b.id, a.id], "split-vertical");
     expect(split.tracks.find(t => t.main)!.clips.map(c => c.id)).toEqual([a.id, after.id]);
   });
+  it("shows the same point of a flipped picture, in the same cell", () => {
+    const cell = { x: 0, y: 960, w: 1080, h: 960 }, source = { w: 1080, h: 607.5 };
+    const f = coverCell(source, cell, 1080, 1920, { x: 0.25, y: 0.3, zoom: 1.5 }, { flipX: true, flipY: true });
+    // What is left of the crop lies on the other side of the middle.
+    const left = (0.5 - f.crop.left - (1 - f.crop.left - f.crop.right) / 2) * source.w * f.scale, up = (0.5 - f.crop.top - (1 - f.crop.top - f.crop.bottom) / 2) * source.h * f.scale;
+    expect((0.5 + f.x) * 1080 + left).toBeCloseTo(540);
+    expect((0.5 + f.y) * 1920 + up).toBeCloseTo(1440);
+    expect(f.crop).toEqual(coverCell(source, cell, 1080, 1920, { x: 0.25, y: 0.3, zoom: 1.5 }).crop);
+  });
+  it("cuts a path that runs past the clip where it has got to by then", () => {
+    const p = createProject(), a = createColorClip("red", 30, 60), b = createColorClip("blue", 30, 60);
+    p.tracks = [a, b].map(c => ({ ...createTrack("video", "Picture"), clips: [c] }));
+    const x = (...at: [number, number][]) => {
+      const q = applyLayout(p, [a.id, b.id], "split-vertical", { focus: at.map(([t, x]) => ({ clip_id: a.id, x, y: 0.5, at: t })) });
+      const c = q.tracks.flatMap(t => t.clips).find(c => c.id === a.id) as VisualClip;
+      return c.keyframes?.["mask.x"]?.map(k => [k.f, +k.v.toFixed(3)]);
+    };
+    // The clip plays from 1 s to 3 s (30 fps): halfway from 0 to 2 s is where it starts.
+    expect(x([0, 0.3], [2, 0.7])).toEqual([[0, 0], [30, 0.2]]);
+    expect(x([1, 0.3], [2, 0.3], [2.5, 0.7], [5, 0.7])).toEqual([[0, -0.2], [30, -0.2], [45, 0.2], [59, 0.2]]);
+    // All of it before the clip: the cell stands where the path ended.
+    expect(x([0, 0.3], [0.5, 0.7])).toBeUndefined();
+    expect(() => applyLayout(p, [a.id, b.id], "split-vertical", { focus: [{ clip_id: a.id, x: 0.3, y: 0.5 }, { clip_id: a.id, x: 0.7, y: 0.5 }] })).toThrow(/without at/);
+  });
   it("centers a cell on the point asked for, and follows it, never past the picture's edge", () => {
     const cell = { x: 0, y: 960, w: 1080, h: 960 }, source = { w: 1080, h: 607.5 };
     // What the cell shows: its window over the picture, and where that lands.

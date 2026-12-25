@@ -66,6 +66,12 @@ is off center, so they were not taken.
 **"high" was wrong in 0 of 27 answers on the halves held out**, and 1 of 64 in
 all. The price is a longer list to look at: 59 of the 77 shots of that edit.
 
+**In the desktop app**, the same edit after a few of its shots had changed: 55
+of 77 in the middle 60%, a center crop 55 of 79. "high" on 26, and 5 of those
+differ from the framing by hand. All five frame a subject: the other one of two,
+or where a movement starts and not where it ends. So "high" says a subject is in
+the frame, not that it is the one an editor would take.
+
 70 shots of 2.1 s, headless Chromium, other work keeping the CPU at 60 to 100%:
 
 | Source | Time |

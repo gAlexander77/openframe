@@ -2531,3 +2531,151 @@ a development build: 349 to 49 s, 138 to 28 s, 33 to 9 s.
   longest freeze is under 0.1 s, in the browser build too.
 - **`Math.hypot` is slow.** A plain square root took finding the beats in four
   minutes of sound from 0.9 to 0.55 s.
+
+**Fast cutting: the action lands on the beat, and exports stop waiting**
+([[ADR-162 An action edit lands the moment of contact on the beat]],
+[[ADR-169 The GPU draws ahead, and hands the encoder video-range pictures]]).
+A second one-minute video, 79 shots at 60 fps, most of them under a second.
+`cut_to_beats` takes the moment something lands, a layout cell follows its
+subject, and `check_project` finds the frames of a neighboring shot at a
+clip's end. The same export went from 77 to 64 s and is in video range.
+
+- **Every export so far was full range.** The tag said so, and players that
+  ignore it crushed the blacks. Nobody had looked at a gray in the file.
+- **`scale` and `format` in FFmpeg convert the range by themselves.** Two of
+  our own measurements were wrong that way. Read a file's levels with
+  `extractplanes=y`.
+- **Most of an export was `readPixels` waiting for the GPU**: 41 of 74 s. A
+  pixel buffer and a fence let the next frame be decoded and drawn meanwhile.
+  Masters gained little (20.0 to 18.3 s for four seconds of ProRes on a busy
+  machine): `getBufferSubData` goes through the GPU process and takes 6 to 19
+  ms for 8 MB, where a plain copy takes 0.5, and FFmpeg's side as long again.
+- **A timer sleeps a second in a hidden window.** Wait with a
+  `MessageChannel`.
+- **A rule needs to know what was meant.** The first version of
+  `stray_frames` reported 20 shots of which three were wrong, and following
+  it blindly on two others made the picture jump. A file's own cut that sits
+  on a beat is one more cut of the edit.
+- **A layer over "everything" has to find out what everything is.** A new
+  grade landed on the first free track, under the layout's cells.
+- **What a check knows should outlive the window.** A file's shots took up to
+  43 s to list and were forgotten on restart, so the check fell silent. They
+  are kept now.
+
+**Titles in columns and along an arc** ([[ADR-166 Vertical and curved titles
+are one straight layout, placed letter by letter]]). The layout stays straight
+and each letter is placed from it, so outlines, boxes, highlights and motion
+were not written again. `text_overlaps_text` compares ink now, not line boxes.
+
+- **Edge's canvas ignores `writing-mode`**, but draws a font's vertical forms
+  when the canvas is in the page with `font-feature-settings: "vert"`.
+- **`restore()` brings back the font as it was looked up before**, and setting
+  the same font again does nothing. Set another first.
+- **A punctuation mark drawn alone loses its script**, with it its vertical
+  form and sometimes its font. Draw it after a neighbor kept off the canvas.
+
+**A luma key, four blend modes, several masks on a clip, and masks that
+follow** ([[ADR-167 A luma key of its own, and the first of several masks stays
+where it was]]).
+
+- **A formula test passed and the picture was wrong.** Dividing the black out
+  of a key works only while a pixel is no more opaque than it is bright. The
+  first default left a ring of 76 on a background of 200; an exported frame
+  showed it.
+- **An inspector offered keyframes that nothing drew** (the chroma key's).
+
+**Exports for other editors** ([[ADR-168 Masters are encoded by FFmpeg, and
+exports wait in one queue]]): ProRes 422 HQ and 4444, DNxHR HQX,
+transparent WebM and ProRes, and a queue.
+
+- **`invoke` is six to nine times slower than a local socket** for frames.
+- **`prores_aw` is three times as fast as `prores_ks`**, and closer to the
+  source.
+- **Clear pixels need the nearest color**, or compression darkens the edges.
+- **Playwright attached to the desktop app copies every socket frame**, which
+  halves a master's speed: do not measure with it attached.
+
+**The viewer drops only what the screen cannot show** ([[ADR-173 Nothing in the
+background competes with playback]]). A 60 fps edit of 27 files dropped 14 to 30%
+of its frames for minutes after it was opened. Thumbnails are made while nothing
+plays and are kept, and retimed sound is made in a worker: 15 to 19 of 228
+frames now, of which a 57 Hz screen cannot show 12.
+
+- **A test that always fails is telling you something.** Two playback drives had
+  failed on every version, and "the machine is busy" explained it. On a quiet
+  machine they still failed. What they measured was real.
+- **A cache smaller than what is on screen never settles.** Each strip made
+  dropped another, which the timeline asked for again: 160,000 frames decoded
+  for 31 files, 8 strips to show for it. Share the budget instead.
+- **0.9 ms of our own work a frame, and still late.** The page's profile looked
+  innocent. A trace of the browser's GPU process named the culprit at once.
+- **Measure at the moment people press play.** Settled, everything was smooth.
+- **And measure an idle window beside it.** On a bad evening Windows itself held
+  the window back for 0.4 s at a time, with the app doing nothing.
+
+**Optical flow slow motion** ([[ADR-163 Optical flow is measured on the GPU,
+between the frames that differ]]): slowed clips repeated frames or mixed two. The
+compositor measures the motion and draws the picture between, in the viewer and
+in the export alike. Nearer the real frames than mixing on all 11 clips tried.
+
+- **The Direct3D compiler unrolls loops of a known length**: 8 s to compile, 0.5
+  with the length in a uniform.
+- **Footage often holds each picture for several frames**, film copied to another
+  rate too. Sort the new ones from the held first, or the motion stutters.
+- **Where neither frame finds the other's picture, mixing beats choosing.**
+- **A frame number is not time multiplied by the rate.** In a file cut without
+  encoding it again, the frames sit between the whole numbers, and a hit came 50
+  ms late in slow motion. Matching every output frame against the source found
+  it; the synthesized files all start on a frame.
+
+**Auto reframe finds each shot's subject** ([[ADR-164 Auto reframe finds the
+subject by itself]]), for a whole timeline and for a layout's cells.
+
+- **Compare with the dumbest answer.** The first version beat the old tool and
+  lost to a plain center crop on a fast-cut edit framed by hand, 57% to 76%. It
+  ties now (74%), and says which clips to check.
+
+**Imports know a song from speech, and bars come from the whole song**
+([[ADR-165 A sound is known by its gaps, its beat and its held notes, and bars
+come from the whole song]]). Songs called music on import: 66 of 76, 7 before.
+
+- **A one-tone tune is a poor stand-in for music.** Rules that passed on
+  synthesized sounds failed on recordings.
+- **Try the simple answer against the clever one.** The beat tracker found a new
+  tempo where people had only played loosely. One steady tempo is tried against
+  it now: bars right in 84 of 156 recordings by hand, 76 before. A solo drummer
+  is still beyond it.
+
+**Stabilize steadies roll and zoom** ([[ADR-170 Stabilization steadies shift,
+roll and zoom inside the clip's frame]]). It removed only shifts, so most
+handheld shake stayed: 20 px of roll at the corners became 0.2. The picture moves
+inside the clip, whose crop, masks and place stay still. Older clips draw as they
+did.
+
+- **Judge a tracker by something other than itself.** A drone shot whose near and
+  far ground slide apart got shakier, and only a plain comparison of frames
+  showed it.
+- **Export over black and over white**: any uncovered edge differs, whatever the
+  picture.
+
+**Audio visualizers** ([[ADR-171 An audio visualizer is a shape that reads its
+sound from the project]]): bars, a line, a ring or dots that move with the sound.
+
+- **The browser renders a mix more slowly with the square of its length.** Two
+  seconds at a time, four at once: a minute in 0.7 s, not 4.
+- **A fixed range of levels turns loud songs into a wall of bars.**
+
+**Earlier versions, folders, other editors' keys, a grade as a LUT**
+([[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its
+color]]). The one backup was overwritten at every autosave.
+
+- **A promise is a yes to Playwright's `waitForFunction`.** An async test in it
+  returns at once: a drive reloaded before the file it had just checked for was
+  stored, and failed for it.
+- **An import must finish all that can be canceled before its first edit.**
+
+**What a review found before any of this went out**: a queued export lost its
+LUT whenever the editor let go of the cache; closing the app during a master
+left its two part files; a lost GPU context gave a transparent export black
+frames; four blend modes went past white; in the browser, a picked file that
+could not be kept, or was still being copied, was lost without a word.

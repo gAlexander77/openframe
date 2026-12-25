@@ -20,6 +20,31 @@ describe("command registry", () => {
     }
   });
 
+  it("a batch may empty a track and fill it again; one it leaves empty goes", () => {
+    let p = withAsset();
+    p = runCommand(p, "edit_track", { action: "add", kind: "video", name: "Over" });
+    const over = p.tracks.find((t) => t.name === "Over")!.id;
+    p = runCommand(p, "add_media_clip", { asset_id: "a1", start: 0, duration: 2, track_id: over });
+    const old = ops.findTrack(p, over)!.clips[0].id, remove = { command: "delete_clips", args: { clip_ids: [old] } };
+    const q = runCommand(p, "batch", { commands: [remove, { command: "add_media_clip", args: { asset_id: "a1", start: 0, in: 5, duration: 2, track_id: over } }] });
+    expect(ops.findTrack(q, over)!.clips.map((c) => "in" in c && c.in)).toEqual([5]);
+    expect(ops.findTrack(runCommand(p, "batch", { commands: [remove] }), over)).toBeUndefined();
+  });
+
+  it("a mask without an opacity is whole before a held change", () => {
+    let p = runCommand(withAsset(), "add_media_clip", { asset_id: "a1", start: 0, duration: 4 });
+    const id = ops.mainTrack(p).clips[0].id;
+    for (const mask of [1, 2]) p = runCommand(p, "set_mask", { clip_ids: [id], mask, shape: "circle" });
+    for (const path of ["mask.opacity", "mask.2.opacity"]) p = runCommand(p, "set_param", { clip_ids: [id], path, value: 0.5, at: 2, hold: true });
+    expect(Object.values(ops.findClip(p, id)!.clip.keyframes!)).toEqual([0, 1].map(() => [{ f: 49, v: 1 }, { f: 50, v: 0.5 }]));
+  });
+
+  it("refuses to bend a vertical title, saying how", () => {
+    const p = runCommand(createProject(), "add_text", { text: "Hi", start: 0, duration: 2, style: { vertical: "mixed" } });
+    const id = p.tracks.flatMap((t) => t.clips)[0].id;
+    expect(() => runCommand(p, "set_param", { clip_ids: [id], path: "style.bend", value: 90 })).toThrow(/vertical title does not bend/);
+  });
+
   it("describes a clip's mask and crop, so a framed picture can be checked", () => {
     let p = withAsset();
     p = runCommand(p, "add_media_clip", { asset_id: "a1", start: 0, duration: 4 });

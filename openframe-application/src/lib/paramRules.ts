@@ -98,6 +98,7 @@ export function paramProblem(clip: Clip, path: string, value: number, now: unkno
     const meant = meantPath(clip, path);
     return `unknown parameter ${path}${meant ? `; did you mean ${meant}?` : ` on a ${clip.type} clip`}`;
   }
+  if (path === "style.bend" && clip.type === "text" && clip.style.vertical) return "a vertical title does not bend: set_text style {\"vertical\": \"none\", \"bend\": ...} writes it across, bent";
   if (path === "fadeIn" || path === "fadeOut") {
     if (!Number.isInteger(value) || value < 0 || value > range![1]) return `${path} is whole frames here, 0..${range![1]} (half the clip): set_fades takes seconds`;
     return null;

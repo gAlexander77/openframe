@@ -76,7 +76,7 @@ export function cannotTrack(p: Project, targetId: Id, f: number, mode: TrackMode
   const c = loc.clip;
   if (f < c.start || f >= c.start + c.duration) return "Move the playhead over this clip";
   if (mode === "mask" && nth === 0 && "anchor" in c && c.anchor?.mask) return "This mask already follows its footage";
-  if (mode === "mask" && trackable(p, c)) return null;
+  if (mode === "mask" && c.type === "video") return trackable(p, c) ? null : "A mask can only follow a video that plays forward";
   if (mode === "center") return trackable(p, c) ? null : "Only a video playing forward can be reframed";
   if (!followable(p, c, f)) return "Move the playhead over a video under this layer";
   return null;

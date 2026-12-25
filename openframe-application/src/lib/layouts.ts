@@ -1,3 +1,4 @@
+import { interpolate } from "./keyframes";
 import { fittedSize } from "./render/size";
 import { createColorClip, createTrack, uid } from "./project/defaults";
 import { addClip, addTrack, findClip, updateClip } from "./project/ops";
@@ -41,14 +42,16 @@ export function layoutCells(layout: Layout, count: number, width: number, height
   return cells;
 }
 
-export function coverCell(source: { w: number; h: number }, cell: Cell, width: number, height: number, focus: { x: number; y: number; zoom?: number } = { x: 0.5, y: 0.5 }) {
+export function coverCell(source: { w: number; h: number }, cell: Cell, width: number, height: number, focus: { x: number; y: number; zoom?: number } = { x: 0.5, y: 0.5 }, flip: { flipX?: boolean; flipY?: boolean } = {}) {
   const scale = Math.max(cell.w / source.w, cell.h / source.h) * (focus.zoom ?? 1);
   const w = Math.min(1, cell.w / (source.w * scale)), h = Math.min(1, cell.h / (source.h * scale));
   const left = Math.max(0, Math.min(1 - w, focus.x - w / 2)), top = Math.max(0, Math.min(1 - h, focus.y - h / 2));
+  // A crop is cut before the flip (ADR-048), so what it leaves is off the
+  // other side of a flipped picture's middle.
   return {
     scale,
-    x: (cell.x + cell.w / 2) / width - 0.5 - ((left + w / 2 - 0.5) * source.w * scale) / width,
-    y: (cell.y + cell.h / 2) / height - 0.5 - ((top + h / 2 - 0.5) * source.h * scale) / height,
+    x: (cell.x + cell.w / 2) / width - 0.5 - ((left + w / 2 - 0.5) * (flip.flipX ? -1 : 1) * source.w * scale) / width,
+    y: (cell.y + cell.h / 2) / height - 0.5 - ((top + h / 2 - 0.5) * (flip.flipY ? -1 : 1) * source.h * scale) / height,
     crop: { left, right: 1 - w - left, top, bottom: 1 - h - top },
   };
 }
@@ -58,6 +61,17 @@ export function coverCell(source: { w: number; h: number }, cell: Cell, width: n
 export function containCell(source: { w: number; h: number }, cell: Cell, width: number, height: number) {
   const scale = Math.min(cell.w / source.w, cell.h / source.h);
   return { scale, x: (cell.x + cell.w / 2) / width - 0.5, y: (cell.y + cell.h / 2) / height - 0.5, crop: { left: 0, right: 0, top: 0, bottom: 0 }, w: source.w * scale, h: source.h * scale };
+}
+
+/** The frames of a path that lie on the clip, 0 to `last`: a path that
+ * runs past either end is cut there, where it has got to by then. */
+function onClip(path: { f: number; x: number; y: number }[], last: number) {
+  const at = (f: number) => ({ f, x: interpolate(path.map((q) => ({ f: q.f, v: q.x })), f), y: interpolate(path.map((q) => ({ f: q.f, v: q.y })), f) });
+  return [
+    ...(path[0].f < 0 ? [at(0)] : []),
+    ...path.filter((q, i) => q.f >= 0 && q.f <= last && path[i + 1]?.f !== q.f),
+    ...(path[path.length - 1].f > last ? [at(last)] : []),
+  ].filter((q, i, all) => all[i + 1]?.f !== q.f);
 }
 
 /** Layers in new tracks named `name` directly above track index `at`,
@@ -94,6 +108,7 @@ export function applyLayout(p: Project, ids: string[], layout: Layout, options: 
   if (Math.max(...clips.map(c => c.start)) >= Math.min(...clips.map(c => c.start + c.duration))) throw new Error("Layout clips must overlap in time");
   const focus = options.focus ?? [];
   if (focus.some((f) => !ids.includes(f.clip_id))) throw new Error("focus names a clip that is not in clip_ids");
+  if (ids.some((id) => focus.filter((f) => f.clip_id === id && f.at === undefined).length > 1)) throw new Error("focus has several points for one clip without at: give each the second it is for");
   if (focus.length && (options.fit === "contain" || (options.animate ?? "none") !== "none")) throw new Error("focus works with fit cover and animate none");
   // A clip on the main track stays there, refit in place: taking it off left
   // a gap, and with the magnet on rippled every later shot. The others stack
@@ -109,8 +124,9 @@ export function applyLayout(p: Project, ids: string[], layout: Layout, options: 
   clips.forEach((c, i) => {
     const cell = cells[i], main = layout.startsWith("pip-") && i === 0;
     const contain = options.fit === "contain" && !main;
-    const points = focus.filter((f) => f.clip_id === c.id).map((f) => ({ ...f, f: Math.max(0, Math.min(c.duration - 1, f.at === undefined ? 0 : secondsToFrames(f.at, p.fps) - c.start)) })).sort((a, b) => a.f - b.f);
-    const shown = points.map((f) => coverCell(fittedSize(p, c), cell, p.width, p.height, { x: f.x, y: f.y, zoom: points[0].zoom }));
+    const path = focus.filter((f) => f.clip_id === c.id).map((f) => ({ ...f, f: f.at === undefined ? 0 : secondsToFrames(f.at, p.fps) - c.start })).sort((a, b) => a.f - b.f);
+    const points = path.length > 1 ? onClip(path, c.duration - 1) : path;
+    const shown = points.map((f) => coverCell(fittedSize(p, c), cell, p.width, p.height, { x: f.x, y: f.y, zoom: path[0].zoom }, c.transform));
     const fit = contain ? containCell(fittedSize(p, c), cell, p.width, p.height) : { ...(shown[0] ?? coverCell(fittedSize(p, c), cell, p.width, p.height)), w: cell.w, h: cell.h };
     const backed = contain && !!options.background;
     const group = ((options.border?.width || backed) && !main) ? c.group ?? uid("g") : c.group;

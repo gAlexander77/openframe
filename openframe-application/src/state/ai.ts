@@ -407,7 +407,7 @@ export async function assetShots(assetId: Id): Promise<FileShot[]> {
   const asset = ops.getAsset(store.get().project, assetId);
   if (!asset) throw new Error(`No asset ${assetId}; describe_project lists them`);
   if (asset.kind !== "video") throw new Error(`${asset.name} is not a video: shots are found in videos`);
-  const o = state.settings.scenes, known = shotListOf(asset, o);
+  const o = state.settings.scenes, how = cutSettings(), known = shotListOf(asset, how);
   if (known) return known.shots;
   const signal = projectWork.capture();
   const id = toast(`Finding the shots in ${asset.name}`, "progress");
@@ -424,20 +424,26 @@ export async function assetShots(assetId: Id): Promise<FileShot[]> {
       const quick = every.filter((t) => t > s && t < edges[i + 1]).map((t) => +t.toFixed(3));
       return { start: +s.toFixed(3), end: +edges[i + 1].toFixed(3), ...(hits.length ? { impacts: hits } : {}), ...(quick.length ? { cuts: quick } : {}) };
     });
-    keepShotList(asset, o, { shots, every: every.map((t) => +t.toFixed(6)) });
+    keepShotList(asset, how, { shots, every: every.map((t) => +t.toFixed(6)) });
     return shots;
   } finally {
     dismiss(id);
   }
 }
 
+/** What decides where a file's cuts are: not what Split scenes does at them. */
+const cutSettings = () => {
+  const { detector, sensitivity, minScene } = state.settings.scenes;
+  return { detector, sensitivity, minScene };
+};
+
 /** Where a file's shots change, if its shots have been listed (assetShots). */
-export const knownCuts = (asset: Asset): number[] | undefined => shotListOf(asset, state.settings.scenes)?.shots.slice(1).map((s) => s.start);
+export const knownCuts = (asset: Asset): number[] | undefined => shotListOf(asset, cutSettings())?.shots.slice(1).map((s) => s.start);
 
 /** The cuts of every listed file a project uses, by media id. */
 export const sourceCuts = (p: Project): Record<Id, SourceCut[]> =>
   Object.fromEntries(p.assets.flatMap((a) => {
-    const every = shotListOf(a, state.settings.scenes)?.every, sure = new Set(knownCuts(a));
+    const every = shotListOf(a, cutSettings())?.every, sure = new Set(knownCuts(a));
     return every ? [[a.id, every.map((at) => (sure.has(+at.toFixed(3)) ? { at } : { at, quick: true }))]] : [];
   }));
 
@@ -556,9 +562,14 @@ export function montageSources(): { clips?: Id[]; assets?: Id[] } {
   return clips.length ? { clips } : { assets: s.mediaBrowser.selected.filter((id) => (ops.getAsset(s.project, id)?.kind ?? "audio") !== "audio") };
 }
 
+/** Reading the videos' shots takes seconds: a second press meanwhile would
+ * lay the montage twice. */
+let landing = false;
+
 /** Cut the selection to the marked beats, one clip a shot: every cut on a
  * beat and, set to land the action, each video's impact on one too. */
 export async function cutToBeat(from = montageSources()) {
+  if (landing) return;
   const { every, cut, land } = state.settings.beats;
   let left = 0, ids: Id[] = [];
   let impacts: Map<Id, number[]> | undefined;
@@ -566,10 +577,13 @@ export async function cutToBeat(from = montageSources()) {
     const p = store.get().project;
     const media = new Set(from.clips ? shotsOf(p, from.clips).map((c) => c.assetId) : from.assets);
     impacts = new Map();
+    landing = true;
     try {
       for (const id of media) if (ops.getAsset(p, id)?.kind === "video") impacts.set(id, (await assetShots(id)).flatMap((s) => s.impacts ?? []));
     } catch (e) {
       return e instanceof DOMException && e.name === "AbortError" ? undefined : void toast(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      landing = false;
     }
   }
   if (!attempt("Cut clips to beat", (p) => {

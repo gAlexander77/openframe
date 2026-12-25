@@ -389,12 +389,12 @@ async (page) => {
   });
 
   // 21. A song whose track reads as something else still has its beat grid
-  // once its beats were marked.
+  // once its beats were marked. A click track: an import hears a song as one.
   await check("21 the Beat grid stays with a marked song", async () => {
     await fresh();
     const id = await page.evaluate(async () => {
       const ve = window.videoEditor;
-      const [m] = await window.__import("beat-128.m4a");
+      const [m] = await window.__import("onset-120.m4a");
       window.__add(m, 0);
       const c = window.__clips()[0];
       ve.exec("update_track", { track_id: c.track, role: "ambience" });

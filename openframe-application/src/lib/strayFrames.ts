@@ -2,9 +2,9 @@
 // another shot (ADR-162). It is easy to do, since a file's cuts are not on
 // the timeline, and easy to miss at normal speed.
 
-import { sourceTimeAt } from "./project/ops";
+import { getAsset, sourceTimeAt } from "./project/ops";
 import type { Id, Project } from "./project/types";
-import { framesToSeconds, secondsToFrames } from "./time";
+import { secondsToFrames } from "./time";
 
 export interface Stray {
   clipId: Id;
@@ -34,16 +34,18 @@ const MEANT = 0.3, QUICK = 0.1;
  * file's cut may fall on one of the `beats` (frames): then it is one more
  * cut of the edit, unless what it shows is too short to see. */
 export function strayFrames(p: Project, cuts: Record<Id, SourceCut[]>, beats: number[] = []): Stray[] {
-  const most = secondsToFrames(MEANT, p.fps), frame = framesToSeconds(1, p.fps);
+  const most = secondsToFrames(MEANT, p.fps);
   return p.tracks.flatMap((t) => (t.hidden ? [] : t.clips)).flatMap((c): Stray[] => {
     if (c.type !== "video" || c.disabled || c.freeze || !cuts[c.assetId]?.length) return [];
     const near = Math.min(most, Math.floor(c.duration / 2)), last = c.duration - 1;
-    const at = Array.from({ length: c.duration }, (_, i) => (i <= near || i >= last - near ? sourceTimeAt(c, c.start + i, p.fps) : NaN));
-    // A cut within a hair of the first frame is where the clip was meant to start.
+    // The picture drawn is looked up a quarter source frame on (render/plan.ts
+    // layerAt), so a clip that starts within a hair of a cut shows the new shot.
+    const ahead = 0.25 / (getAsset(p, c.assetId)?.fps || 60);
+    const at = Array.from({ length: c.duration }, (_, i) => (i <= near || i >= last - near ? sourceTimeAt(c, c.start + i, p.fps) + ahead : NaN));
     const quick = secondsToFrames(QUICK, p.fps);
-    const between = (a: number, b: number, seen: number) => cuts[c.assetId].find((cut) => cut.at > Math.min(a, b) + frame / 100 && cut.at <= Math.max(a, b) + frame / 100 && (!cut.quick || seen <= quick))?.at;
+    const between = (a: number, b: number, seen: number) => cuts[c.assetId].find((cut) => cut.at > Math.min(a, b) && cut.at <= Math.max(a, b) && (!cut.quick || seen <= quick))?.at;
     // To the far side of the cut: on it, or half a picture short of it.
-    const slip = (cut: number, i: number) => +(cut - at[i] - (at[i] < cut ? 0 : Math.abs(at[last] - at[last - 1]) / 2)).toFixed(3);
+    const slip = (cut: number, i: number) => +(cut - at[i] + (at[i] < cut ? ahead : -Math.abs(at[last] - at[last - 1]) / 2)).toFixed(4);
     const out: Stray[] = [];
     const meant = (i: number, seen: number) => seen > quick && beats.some((b) => Math.abs(b - c.start - i) <= 1);
     for (let i = 1; i <= near; i++) {

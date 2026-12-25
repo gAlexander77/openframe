@@ -95,6 +95,10 @@ of the documentation and how agents use it as shared working memory.
   styles are built (tempo, swing, progressions, drums, builds and drops,
   mix and master, with sources), what generate_music does with it, and
   what it measures since nobody can listen
+- [[Filler words]] — cutting "um" and "uh" with the local Whisper
+- [[Finding the subject 2026-12-24]] — the labeled clips auto reframe was
+  measured on, and what each signal is worth
+- [[Keymaps of other editors]] — where the key presets take their keys from
 - [[Short-form edit styles]] — the edit styles of current TikTok, Reels and
   Shorts, measured: caption size and place, cut length, punch-ins, sounds,
   and which style suits what
@@ -204,11 +208,21 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-055 The MCP guide is generated from the tools]] — groups, hints,
   examples, playbooks and the catalog in one module; the reference and
   playbook docs are generated and tested.
+- [[ADR-056 Track mattes cut a layer with another clip]] — a layer that shows
+  only where another is opaque or bright
+- [[ADR-057 Shape layers are color clips with a shape]] — boxes, rings and
+  lines with round corners, outlines and gradients
+- [[ADR-058 Motion blur averages the layer over the shutter]] — per clip, in the
+  viewer and the export
+- [[ADR-059 Edge modes wrap the layer coordinates]] — mirrored edges for a
+  picture that shakes or shrinks
 - [[ADR-060 Sound design rings past the clip and is measured as exported]] —
   filters before the volume, echo and reverb after it; export windows
   pre-roll by the longest tail; tape stop through the retimer.
 - [[ADR-061 Delivery holds the true peak and says whether it passes]] —
   a 4x true-peak limiter, specs by target, `measure_loudness`.
+- [[ADR-062 Overshoot eases are named and wiggle is seeded noise]] — back,
+  spring and bounce by name, and drift that repeats exactly
 - [[ADR-063 Versions fit a group as one unit]] — an ad element's parts
   keep their layout in every shape, anchored where they sat, fitted to
   the safe area.
@@ -604,3 +618,15 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-159 The app says what it measured, and says where to go next]] - a song that keeps its beat through every cut, honest drops, contrast where letters are seen, and answers that name the next step.
 - [[ADR-160 Scene scores come from FFmpeg on the desktop]] - a 4K file's shots in seconds, and every slow path measured, moved or not.
 - [[ADR-161 The encoder is given pixels, not a GPU canvas]] - why exports had black tiles in single frames, and the drive that shows it.
+- [[ADR-162 An action edit lands the moment of contact on the beat]] - cutting so the action hits the beat, the flash of a neighboring shot, and layout cells that follow.
+- [[ADR-163 Optical flow is measured on the GPU, between the frames that differ]] - slow motion with pictures drawn between the frames.
+- [[ADR-164 Auto reframe finds the subject by itself]] - a whole timeline framed for a tall canvas without drawing a box, and how often it is right.
+- [[ADR-165 A sound is known by its gaps, its beat and its held notes, and bars come from the whole song]] - music told from speech at import, and where the bars are.
+- [[ADR-166 Vertical and curved titles are one straight layout, placed letter by letter]] - titles in columns and along an arc.
+- [[ADR-167 A luma key of its own, and the first of several masks stays where it was]] - luma key, four blend modes, several masks, and masks that follow.
+- [[ADR-168 Masters are encoded by FFmpeg, and exports wait in one queue]] - ProRes and DNxHR, transparent files, and the export queue.
+- [[ADR-169 The GPU draws ahead, and hands the encoder video-range pictures]] - faster exports, in the range players expect.
+- [[ADR-170 Stabilization steadies shift, roll and zoom inside the clip's frame]] - what Stabilize measures and corrects, and what older clips keep.
+- [[ADR-171 An audio visualizer is a shape that reads its sound from the project]] - bars, lines, rings and dots that move with the sound.
+- [[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its color]] - backups thinned by age, and the .cube export.
+- [[ADR-173 Nothing in the background competes with playback]] - why the viewer dropped frames after opening a project, and what waits for it now.

@@ -229,15 +229,24 @@ async (page) => {
     const c = api.project().tracks.find((t) => t.main).clips[0];
     api.exec("set_speed", { clip_id: c.id, speed: 0.25 });
     // Beside the same clip with nothing between its frames, so a busy machine
-    // costs both alike; the better of two turns each.
-    const drawn = { off: [], flow: [] };
-    for (const kind of ["off", "flow", "off", "flow"]) {
+    // costs both alike; the better of two turns each. A turn in which the
+    // browser itself stood still is taken again: headless, handing its window
+    // to Windows (DXGI Present) can block for 0.4 s.
+    const drawn = { off: [], flow: [], again: 0 };
+    for (const turns = ["off", "flow", "off", "flow"]; turns.length; ) {
+      const kind = turns[0];
       api.exec("set_frame_blending", { clip_ids: [c.id], on: kind === "flow", method: "flow" });
       api.seek(0);
       await api.rendered();
+      let last = performance.now(), gap = 0, on = true;
+      const tick = () => { const now = performance.now(); gap = Math.max(gap, now - last); last = now; if (on) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
       api.action("playPause");
       await new Promise((r) => setTimeout(r, 4000));
       api.action("playPause");
+      on = false;
+      if (gap > 250 && drawn.again++ < 8) continue;
+      turns.shift();
       drawn[kind].push({ ...player.drawn });
     }
     return drawn;

@@ -55,6 +55,11 @@ In a headless browser at 1080p30, dropped in 3 seconds of a speed ramp and of
 the same ramp reversed: 3 to 13 and 5 to 27 before, 0 and 1 to 3 after (five
 runs).
 
+**Look at an idle window first.** Hours later the same edit dropped 18 to 42, and
+so did the window with the app doing nothing: 12 to 58 refreshes in 4 seconds,
+some of 0.4 s, inside Windows' own `Present`. A number from such a moment says
+nothing about the app.
+
 ## Considered and left out
 
 - **Rust for the stretch.** The web build needs it too, and the cost was the

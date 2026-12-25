@@ -3,6 +3,35 @@
 **Updated:** 2026-12-24. This is the current owner direction for the next
 Claude Code or Codex pickup. Read it before resuming previous tasks.
 
+## State at 2026-12-24, second round
+
+- **The owner asked** for another video made with the app, and for the app to
+  become the best editor it can be on the way. As before, what a video contains
+  never goes in this repository.
+- **What changed** is in [[History]] under this date and in ADR-162 to ADR-173:
+  cutting on the action, optical flow, auto reframe and layouts that find their
+  subject, songs told from speech, vertical and curved titles, luma key and
+  several masks, ProRes and DNxHR with a queue, faster exports in video range,
+  Stabilize with roll and zoom, audio visualizers, earlier versions, folder
+  import, other editors' keys, a grade as a LUT, and a viewer that no longer
+  drops frames while thumbnails are made.
+- **Exports made before this are full range** (ADR-169): right in players that
+  read the tag, too contrasty in those that ignore it.
+- **Two things draw differently in old projects, on purpose:** a Chinese or
+  Japanese title wider than its box now wraps between letters (ADR-166), and
+  keyframes on a chroma key, once ignored, now play (ADR-167).
+- **Before trusting a playback number,** let a new project's thumbnails finish
+  or open it a second time, and judge the second play (ADR-173).
+- **All 265 drives were run.** Five fail in a browser: `desktop-session-jobs`,
+  `media-relink`, `shotlog` and `window-header` need the desktop app,
+  `music-structure` a private track. Start a new Vite for a full run: one that
+  has reloaded edited files hands a drive a second copy of them (`monitor-mute`
+  and `film5-layout` fail on it), and one left running for half a day kept a
+  processor core busy. The `sizes-` sweeps, `generate-music` and
+  `voice-review-fixes` take over four minutes each.
+- **Known limits, and what was not tried,** are in [[Roadmap]], "Left from the
+  2026-12-24 round" and the entry after it.
+
 ## State at 2026-12-24
 
 - **The owner asked** for a modern vertical video made with the app itself,
@@ -20,7 +49,6 @@ Claude Code or Codex pickup. Read it before resuming previous tasks.
   `scripts/drive/export-intact.js` in the app.
 - **Run in the desktop app this time**, dev build, over MCP: import, cutting
   to a beat, titles, a matte, the checks and the export.
-- **Known limits** are in [[Roadmap]], "Left from the 2026-12-24 round".
 
 ## State at 2026-12-22
 

@@ -59,6 +59,17 @@ describe("montage", () => {
     expect((mainTrack(n.project).clips.slice(3) as VideoClip[]).map((x) => [x.start, x.in])).toEqual([[360, 6.5], [390, 0]]);
   });
 
+  it("lays the cuts anyway where no impact can land: a last shot the beats cut short, a lead before the first beat", () => {
+    const empty = (...times: number[]) => runCommand({ ...film(0), tracks: createProject().tracks }, "add_markers", { times, label: "Beat" });
+    // Four beats, two a shot: the second shot has one beat left, and its impact lands on its cut.
+    const short = montage(empty(0, 0.5, 1, 1.5), { assets: ["a", "b", "c"] }, 2, new Map([["a", [8]], ["b", [8]], ["c", [8]]]));
+    expect((mainTrack(short.project).clips as VideoClip[]).map((x) => [x.start, x.duration, x.in])).toEqual([[0, 30, 7.5], [30, 15, 8]]);
+    // Three seconds come before the first beat: an impact 2 s in cannot wait that long.
+    const lead = (...at: number[]) => (mainTrack(montage(empty(3, 3.5, 4), { assets: ["a"] }, 1, new Map([["a", at]])).project).clips as VideoClip[]).map((x) => [x.start, x.in]);
+    expect(lead(2)).toEqual([[0, 0]]);
+    expect(lead(2, 17.5)).toEqual([[0, 14.5]]);
+  });
+
   it("lays library media after what is there, and says what the beats ran out before", () => {
     const m = montage(film(26), { assets: ["a", "b", "c"] }, 1);
     // Beats run to 12.5 s; the main track ends at 12 s: one shot fits.

@@ -3,8 +3,8 @@
 // ids and looks here, and only their time changes.
 
 import { runCommand } from "./commands";
-import { pictureEnd, type HitKind } from "./epic";
-import { getAsset, mainTrack, sourceRange, timelineEnd } from "./project/ops";
+import { cutToBeats, pictureEnd, type HitKind } from "./epic";
+import { mainTrack, sourceRange, timelineEnd } from "./project/ops";
 import type { Clip, Id, ImageClip, Project, VideoClip } from "./project/types";
 import { framesToSeconds } from "./time";
 
@@ -37,25 +37,17 @@ export interface Montage {
 export function montage(p: Project, from: { clips?: Id[]; assets?: Id[] }, every: number, impacts?: Map<Id, number[]>): Montage {
   const picked = shotsOf(p, from.clips ?? []);
   const start = picked[0]?.start ?? timelineEnd([mainTrack(p)]);
-  const beats = p.markers.filter((m) => m.label === "Beat" && m.frame >= start).map((m) => m.frame).sort((a, b) => a - b);
-  const beat = framesToSeconds(Math.max(0, ...beats.slice(1).map((f, i) => f - beats[i])), p.fps);
-  // The first shot also plays what comes before the first beat.
-  const lead = framesToSeconds(Math.max(0, (beats[0] ?? start) - start), p.fps);
-  const land = (id: Id, i: number, [lo, hi] = [0, Infinity]) => {
-    const extra = i ? 0 : lead, end = getAsset(p, id)?.duration ?? 0;
-    const hit = impacts?.get(id)?.find((t) => t >= lo && t <= hi && t - beat * (every >> 1) - extra >= 0 && t + beat * every <= end);
-    return hit === undefined ? {} : { hit, hit_beat: every >> 1 };
-  };
   const media = picked.length
-    ? picked.map((c, i) => {
-        const hit = c.type === "video" ? land(c.assetId, i, sourceRange(c, p.fps)) : {};
-        return { asset_id: c.assetId, ...("hit" in hit ? hit : c.type === "video" ? { in: c.in } : {}) };
+    ? picked.map((c) => {
+        if (c.type !== "video") return { asset_id: c.assetId };
+        const [lo, hi] = sourceRange(c, p.fps);
+        return { asset_id: c.assetId, in: c.in, impacts: impacts?.get(c.assetId)?.filter((t) => t >= lo && t <= hi) };
       })
-    : (from.assets ?? []).map((asset_id, i) => ({ asset_id, ...land(asset_id, i) }));
+    : (from.assets ?? []).map((asset_id) => ({ asset_id, impacts: impacts?.get(asset_id) }));
   const gone = new Set(picked.map((c) => c.id));
   const without = { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => !gone.has(c.id)) })) };
   const had = new Set(p.tracks.flatMap((t) => t.clips.map((c) => c.id)));
-  const project = runCommand(without, "cut_to_beats", { media, every, start: framesToSeconds(start, p.fps) });
+  const project = cutToBeats(without, { media, every, start: framesToSeconds(start, p.fps) });
   const made = mainTrack(project).clips.filter((c): c is Shot => !had.has(c.id) && c.start >= start);
   // Each made clip is the picked one at its new time, look and all.
   const same = new Map<Id, Clip>();

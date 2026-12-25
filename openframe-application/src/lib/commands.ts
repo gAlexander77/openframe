@@ -3261,7 +3261,7 @@ export const COMMANDS: Command[] = [
   {
     name: "cut_to_beats",
     description:
-      "Cut a montage to the music in one call: lay shots end to end on the main track so every cut lands on the beat grid. The grid is the Beat markers (from analyze_music with markers [\"beats\"]), Bar or Phrase markers (grid bars or phrases, from analyze_music with markers [\"bars\"] or [\"phrases\"]), or beats: your own timeline seconds. Each shot lasts `every` grid steps (default 2 beats, or 1 bar or phrase), or the steps in `pattern` in turn ([4, 4, 2, 2, 1, 1] speeds up), or its own `beats`. The first shot starts at `start`; when no grid point is there, the first one after it counts as beat one, so an intro stays inside the first shot. A shot reads its media from `in` (default: where the last shot of the same file ended, so one long clip gives many different shots), slid back inside the file if it would run past the end; media too short for its slot ends on an earlier grid point. Stops when the shots or the grid run out, or at `end` (an explicit end is also the final boundary, so the last shot can cover the score's ring-out); clips already there are overwritten. Video shots are muted (mute false keeps their sound). An action edit puts the moment of contact on the beat rather than the cut: give hit instead of in, the source second a blow lands or a ball is struck (preview_media with shots lists each shot's impacts), and the shot starts as much earlier as it needs. Example: {\"media\": [{\"asset_id\": \"a_1\"}, {\"asset_id\": \"a_2\", \"in\": 3}, {\"asset_id\": \"a_1\", \"hit\": 21.4, \"beats\": 4}], \"pattern\": [2, 2, 1, 1]}.",
+      "Cut a montage to the music in one call: lay shots end to end on the main track so every cut lands on the beat grid. The grid is the Beat markers (from analyze_music with markers [\"beats\"]), Bar or Phrase markers (grid bars or phrases, from analyze_music with markers [\"bars\"] or [\"phrases\"]), or beats: your own timeline seconds. Each shot lasts `every` grid steps (default 2 beats, or 1 bar or phrase), or the steps in `pattern` in turn ([4, 4, 2, 2, 1, 1] speeds up), or its own `beats`. The first shot starts at `start`; when no grid point is there, the first one after it counts as beat one, so an intro stays inside the first shot. A shot reads its media from `in` (default: where the last shot of the same file ended, so one long clip gives many different shots), slid back inside the file if it would run past the end; media too short for its slot ends on an earlier grid point. Stops when the shots or the grid run out, or at `end` (an explicit end is also the final boundary, so the last shot can cover the score's ring-out); clips already there are overwritten. Video shots are muted (mute false keeps their sound). An action edit puts the moment of contact on the beat rather than the cut: give hit instead of in, the source second a ball is struck or a foot lands (preview_media with shots lists each shot's impacts), and the shot starts as much earlier as it needs. Example: {\"media\": [{\"asset_id\": \"a_1\"}, {\"asset_id\": \"a_2\", \"in\": 3}, {\"asset_id\": \"a_1\", \"hit\": 21.4, \"beats\": 4}], \"pattern\": [2, 2, 1, 1]}.",
     input: S.obj(
       {
         media: {
@@ -3946,7 +3946,12 @@ export const COMMANDS: Command[] = [
         if (!COMMANDS.some((c) => c.name === step.command)) throw new CommandError(`step ${i + 1}: ${step.command} is not an editing command; tools that run on this computer or look (add_sound_effect, add_voiceover, the AI tools, previews, export) are called on their own`);
         try {
           const before = new Set(ids(q)), tracksBefore = new Set(q.tracks.map((t) => t.id));
-          const next = runNested(q, step.command, ref(step.args ?? {}), report);
+          let next = runNested(q, step.command, ref(step.args ?? {}), report);
+          // An emptied track a later step fills stays (delete, then put another there).
+          if (step.command === "delete_clips") {
+            const left = new Map(next.tracks.map((t) => [t.id, t])), later = JSON.stringify((a.commands as unknown[]).slice(i + 1));
+            next = { ...next, tracks: q.tracks.flatMap((t) => left.get(t.id) ?? (later.includes(JSON.stringify(t.id)) ? [{ ...t, clips: [] }] : [])) };
+          }
           added.push(ids(next).filter((id) => !before.has(id)));
           if (report && added[i].length) (report.added_by_step ??= {})[String(i + 1)] = added[i];
           addedTracks.push(next.tracks.map((t) => t.id).filter((id) => !tracksBefore.has(id)));

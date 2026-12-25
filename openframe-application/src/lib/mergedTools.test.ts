@@ -292,6 +292,18 @@ describe("one call for another tool", () => {
     expect((await ask(mcp(), "batch", { commands: [{ command: "preview_frames", args: {} }] })).error).toContain("preview_frames");
   });
 
+  it("turns off every key a clip has on, and back on again", async () => {
+    const h = mcp(), keys = () => { const c = clipsOf(h.project).find((c) => c.id === v1) as { chromaKey?: { enabled: boolean }; lumaKey?: { enabled: boolean } }; return [c.chromaKey?.enabled, c.lumaKey?.enabled]; };
+    const set = async (name: string, args: object) => { expect((await ask(h, name, { clip_id: v1, ...args })).error).toBeUndefined(); return keys(); };
+    await set("remove_background", { color: "#00b140" });
+    expect(await set("remove_background", { luma: {} })).toEqual([true, true]);
+    expect(await set("remove_background", { enabled: false })).toEqual([false, false]);
+    expect(await set("remove_background", { enabled: true })).toEqual([true, true]);
+    // The color key off already: the luma key is what is meant.
+    await ask(h, "set_chroma_key", { clip_ids: [v1], enabled: false });
+    expect(await set("remove_background", { enabled: false })).toEqual([false, false]);
+  });
+
   it("undoes several steps, redoes, and starts a project in the shape asked for", async () => {
     const h = mcp();
     await ask(h, "undo", { steps: 3 });

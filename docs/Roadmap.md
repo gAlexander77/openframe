@@ -26,10 +26,8 @@ None.
   desktop priority on 2026-10-14. Retain ADR-003 and the existing shared core;
   log browser import/persistence/export/codec/model capability checks with
   revision and platform evidence before promising web parity.
-- **Still open from the survey** ([[Feature gaps 2026-10-16]]): a subject
-  detector for auto reframe (a box picks it today), proxies on demand,
-  translated captions (waits on a non-English speech fixture). Borders
-  and shadows on pictures shipped (ADR-070, ADR-099).
+- **Still open from the survey** ([[Feature gaps 2026-10-16]]): translated
+  captions (waits on a non-English speech fixture).
 - **Proxies on the web** via mediabunny `Conversion` (short-GOP 720p).
 - **Desktop check of the 2026-12-22 round**: close the window right after
   an edit and reopen (the new `core:window:allow-destroy`), export a short
@@ -41,11 +39,24 @@ None.
   edited words, except a comment's and a message's; J and L cut sound is
   not retimed under a speed curve or a reverse; making a compound of a clip
   whose background was removed, without its matte, loses the matte.
-- **Left from the 2026-12-24 round**: the guess at import whether a sound is
-  music or speech reads loudness only and leaves most songs unset;
-  `text_overlaps_text` judges line boxes, which are taller than the letters,
-  so two tight lines are better as one title; the downbeat `analyze_music`
-  finds in a sparse intro is a guess until `first_downbeat` says otherwise.
+- **Left from the 2026-12-24 round**, each with its measure in its ADR:
+  - ProRes and DNxHR export at a quarter of H.264's speed: packing 10-bit
+    pixels on the GPU is the next thing to try; the queue is not kept between
+    runs, and `--render` writes no transparency (ADR-168, ADR-169);
+  - optical flow tears around anything that jumps more than 100 px a frame, and
+    thin lines break up (ADR-163);
+  - auto reframe ties with a center crop on fast-cut edits: a face model is the
+    next thing to try (ADR-164);
+  - bars of a solo drummer, and the downbeat of a sparse intro, are guesses
+    until `first_downbeat` says otherwise (ADR-165);
+  - a tracked mask moves but does not grow or turn with its subject (ADR-167);
+  - Stabilize corrects no rolling shutter or lens (ADR-170);
+  - the first strip of a very long 4K file still decodes all of it: key frames
+    alone would do for a first look (ADR-173).
+- **Not yet tried outside Chromium**: vertical and curved titles, folder import
+  and the visualizers in WebKit and Firefox; ProRes, DNxHR and alpha files
+  opened in Premiere, Resolve and Final Cut; the key presets beside the real
+  editors; anything of this round on a Mac.
 - **A drive for the `epic_edit` playbook**, as the documentary, the short
   and the ad (`app-promo-flow.js`, ADR-150) have: a playbook run in order
   finds what its tools alone hide.
@@ -55,15 +66,13 @@ None.
   slashes; font files are not collected with a project; an engine or
   onboard bed among the ambience sounds.
 - **Next from the 2026-11-19 survey of the MCP tools**: a dissolve between
-  angles and a switch by who is speaking, a luma key, curved text, an
-  audio spectrum graphic.
+  angles and a switch by who is speaking.
 
 ## Later
 
 - Learned noise reduction (DeepFilterNet); true-peak (oversampled)
   limiting for broadcast deliverables; a recognizer that keeps "uh" for
   filler removal.
-- Rotation and zoom in stabilization (translation only today).
 - Opt-in generative providers (Seedance, Veo, Runway...) behind one
   plugin contract; never required.
 - Multicam, FCP7 XML interchange.

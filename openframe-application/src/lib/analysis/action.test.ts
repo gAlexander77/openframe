@@ -8,7 +8,7 @@ const shot = (seconds: number, base: (i: number) => number, at: Record<number, n
 };
 
 describe("impacts", () => {
-  it("finds the frame a blow lands, and calls the flash and shake after it one", () => {
+  it("finds the frame a ball is struck, and calls the flash and shake after it one", () => {
     const { times, scores } = shot(4, () => 1.5, { 48: 40, 49: 30, 51: 25, 80: 18 });
     expect(impacts(times, scores, 0, 4)).toEqual([2, 3.334]);
   });
@@ -38,7 +38,7 @@ describe("evenSpeeds", () => {
     expect(evenSpeeds(24000 / 1001, 60)).toEqual([1.251, 0.834, 0.626, 0.5, 0.417]);
   });
   it("says nothing where normal speed is even", () => {
-    for (const [a, b] of [[30, 30], [30, 60], [24, 24], [29.97, 30], [59.94, 60]]) expect(evenSpeeds(a, b)).toEqual([]);
+    for (const [a, b] of [[30, 30], [30, 60], [24, 24], [29.97, 30], [59.94, 60], [60, 30], [59.94, 29.97], [48, 24], [120, 30]]) expect(evenSpeeds(a, b)).toEqual([]);
     expect(evenSpeeds(0, 30)).toEqual([]);
   });
 });

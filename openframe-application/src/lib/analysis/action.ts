@@ -1,4 +1,4 @@
-// Where a shot hits (ADR-162): the frames a blow lands, a ball is struck or
+// Where a shot hits (ADR-162): the frames a ball is struck, a foot lands or
 // something bursts. They come from the same per-frame scores the cuts are
 // found in (scenes.ts), so listing them costs nothing more.
 //
@@ -42,7 +42,7 @@ export function impacts(times: ArrayLike<number>, scores: ArrayLike<number>, sta
  * a pan; at 1.25x it is one frame each. */
 export function evenSpeeds(source: number, project: number): number[] {
   if (!(source > 0) || !(project > 0)) return [];
-  const each = project / source;
-  if (Math.abs(each - Math.round(each)) < 0.01 && each > 0.5) return [];
+  const each = project / source, whole = Math.max(each, 1 / each);
+  if (Math.abs(whole - Math.round(whole)) < 0.01) return [];
   return Array.from({ length: 10 }, (_, i) => +(each / (i + 1)).toFixed(3)).filter((s) => s >= 0.4 && s <= 2);
 }

@@ -473,9 +473,11 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
         if (color) return ["set_chroma_key", { clip_ids, ...rest }, "with color"];
         if (rest.luma !== undefined) return ["set_luma_key", { clip_ids, enabled: a.enabled ?? true, ...(rest.luma as Args) }, "with luma"];
         if (a.enabled === undefined) return null;
-        const clip = project().tracks.flatMap((t) => t.clips).find((c) => c.id === clip_id) as { chromaKey?: unknown; lumaKey?: unknown; cutout?: unknown } | undefined;
-        if (clip?.chromaKey && !clip.cutout) return ["set_chroma_key", { clip_ids, enabled: a.enabled }, "with enabled"];
-        if (clip?.lumaKey && !clip.cutout) return ["set_luma_key", { clip_ids, enabled: a.enabled }, "with enabled"];
+        const clip = project().tracks.flatMap((t) => t.clips).find((c) => c.id === clip_id) as Partial<Record<"chromaKey" | "lumaKey" | "cutout", { enabled: boolean }>> | undefined;
+        // Whatever is not already so: a clip can have a cutout and both keys.
+        const change = ([["set_background_removal", clip?.cutout], ["set_chroma_key", clip?.chromaKey], ["set_luma_key", clip?.lumaKey]] as const).filter(([, part]) => part && part.enabled !== a.enabled).map(([command]) => ({ command, args: { clip_ids, enabled: a.enabled } }));
+        if (change.length > 1) return ["batch", { commands: change }, "with enabled"];
+        if (change.length) return [change[0].command, change[0].args, "with enabled"];
         if (clip?.cutout || a.enabled === false) return ["set_background_removal", { clip_ids, enabled: a.enabled }, "with enabled"];
         return ["remove_background", omit(a, "enabled"), "with enabled"];
       },
