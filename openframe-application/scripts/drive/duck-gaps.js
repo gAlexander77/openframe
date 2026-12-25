@@ -13,7 +13,9 @@ async (page) => {
   const music = await page.evaluate(async () => {
     const ve = window.videoEditor;
     const [m] = await ve.import([{ name: "music-30s.mp3", src: "http://localhost:1420/fixtures/media/music-30s.mp3" }]);
-    ve.exec("add_media_clip", { asset_id: m.id, start: 0 });
+    // The bed is a tune on one sine wave, which import leaves unset.
+    ve.exec("add_track", { kind: "audio", name: "Music", role: "music" });
+    ve.exec("add_media_clip", { asset_id: m.id, track_id: ve.project().tracks.find((t) => t.name === "Music").id, start: 0 });
     const [v] = await ve.import([{ name: "speech-gaps.m4a", src: "http://localhost:1420/fixtures/media/speech-gaps.m4a" }]);
     ve.exec("add_track", { kind: "audio", name: "Voiceover" });
     const track = ve.project().tracks.find((t) => t.name === "Voiceover");

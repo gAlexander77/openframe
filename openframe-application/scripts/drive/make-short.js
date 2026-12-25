@@ -79,7 +79,9 @@ async (page) => {
     const [b] = await window.videoEditor.import([{ name: "shots.mp4", src: location.origin + "/fixtures/media/three-shots.mp4" }]);
     // A song of the user's own: asked for other music, it is muted and kept.
     const [song] = await window.videoEditor.import([{ name: "song.mp3", src: location.origin + "/fixtures/media/music-30s.mp3" }]);
-    window.videoEditor.exec("add_media_clip", { asset_id: song.id, start: 0, duration: 5 });
+    // A tune on one sine wave: import leaves its role unset, so say it.
+    window.videoEditor.exec("add_track", { kind: "audio", name: "Music", role: "music" });
+    window.videoEditor.exec("add_media_clip", { asset_id: song.id, track_id: window.videoEditor.project().tracks.find((t) => t.name === "Music").id, start: 0, duration: 5 });
     const cued = await call("apply_edit_style", { style: "clean", music: { style: "lofi" }, cues: [{ phrase: "the OLD factory", asset_id: b.id }, { phrase: "nobody said this", text: "No" }] });
     const cut = clips().find((c) => c.track === "Cutaways"), word = clips().find((c) => c.caption && /old|factory/i.test(c.text));
     // The word's own time inside its caption.

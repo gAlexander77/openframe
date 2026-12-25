@@ -72,7 +72,7 @@ async (page) => {
     }, { layout, id: made.id, notes: made.notes });
     details[`${layout}Geometry`] = geometry;
   }
-  const imports = await call("import_media", { files: [{ src: `${origin}/fixtures/media/speech-test.wav`, name: "Unknown excerpt" }, { src: `${origin}/fixtures/media/music-30s.mp3`, name: "Unknown bed" }] });
+  const imports = await call("import_media", { files: [{ src: `${origin}/fixtures/media/speech-test.wav`, name: "Unknown excerpt" }, { src: `${origin}/fixtures/media/beat-128.m4a`, name: "Unknown bed" }] });
   details.audioImports = { ok: imports[0].role === "dialog" && imports[1].role === "music" && imports.every(a => a.audio_role?.reason), imports };
   for (const [i, a] of imports.entries()) {
     await call("add_media_clip", { asset_id: a.id, start: 0 });

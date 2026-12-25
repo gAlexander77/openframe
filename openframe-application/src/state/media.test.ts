@@ -58,7 +58,7 @@ it("classifies unknown imports from bounded PCM and answers the role evidence", 
   vi.mocked(probe).mockResolvedValue(info);
   const pcm = new Float32Array(8000);
   vi.mocked(decodeMono).mockResolvedValue(pcm);
-  const guess = { reason: "Measured test envelope", seconds: 60, pauses: 0.2, modulation: 0.6, periodicity: 0.3 };
+  const guess = { reason: "Measured test envelope", seconds: 60, gaps: 0.2, dip: 12, pulse: 0.3, tones: 2 };
   vi.mocked(classifyAudioRole).mockReturnValueOnce({ ...guess, role: "dialog" }).mockReturnValueOnce({ ...guess, role: "music" }).mockReturnValueOnce(guess);
   const outcomes = await importEach(["one.wav", "two.mp3", "three.wav"].map(name => ({ src: `http://localhost:1449/${name}`, name: "Unlabeled", size: 0 })));
   expect(outcomes.map(o => "asset" in o ? o.asset.role : "failed")).toEqual(["dialog", "music", undefined]);

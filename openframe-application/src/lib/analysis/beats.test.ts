@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { musicStructure, detectBeats, estimateTempo, fft, onsetEnvelope, tempoOf, trackBeats } from "./beats";
+import { musicStructure, detectBeats, estimateTempo, fft, onsetEnvelope, tempoOf, trackBeats, steadyPulse } from "./beats";
 
 const RATE = 22050;
 
@@ -149,4 +149,32 @@ it("keeps a supplied score grid through its quiet ringing ending", () => {
   const m = musicStructure(pcm, RATE, { bpm: 120, firstDownbeat: 0 });
   expect(m.beats).toHaveLength(88);
   expect(m.beats.at(-1)).toBe(43.5);
+});
+
+describe("one steady pulse", () => {
+  /** An envelope with a bump at each time (frames), as strong as `v` says. */
+  const bumps = (n: number, at: number[], v: (i: number) => number = () => 1) => {
+    const env = new Float32Array(n).fill(0.05);
+    at.forEach((t, i) => { for (let k = -3; k <= 3; k++) { const j = Math.round(t) + k; if (j >= 0 && j < n) env[j] += v(i) * Math.exp(-0.5 * ((j - t) / 1.5) ** 2); } });
+    return env;
+  };
+  const every = (step: number, from: number, to: number) => Array.from({ length: Math.ceil((to - from) / step) }, (_, i) => from + i * step);
+
+  it("is found through a part whose dotted rhythm is louder than its beats", () => {
+    const step = 54.55, beats = every(step, 12, 12_000), dotted = every(0.75 * step, 4000, 7000);
+    const env = bumps(12_000, [...beats, ...dotted], (i) => (i < beats.length ? 0.6 : 1));
+    const pulse = steadyPulse(env, 100, [54])!;
+    expect(pulse.period).toBeCloseTo(step, 1);
+    const off = (pulse.at - 12) / step;
+    expect(Math.abs(off - Math.round(off))).toBeLessThan(0.05);
+  });
+
+  it("is none where the tempo moves, the beat slips, or nothing repeats", () => {
+    expect(steadyPulse(bumps(12_000, [...every(50, 0, 6000), ...every(54, 6000, 12_000)]), 100, [50, 54])).toBeNull();
+    expect(steadyPulse(bumps(12_000, [...every(50, 0, 6000), ...every(50, 6025, 12_000)]), 100, [50])).toBeNull();
+    // Noise folded at a whole number of frames to a beat is still noise.
+    let seed = 7;
+    const noise = Float32Array.from({ length: 12_000 }, () => (seed = (seed * 16807) % 2147483647) / 2147483647);
+    expect(steadyPulse(noise, 100, [33])).toBeNull();
+  });
 });

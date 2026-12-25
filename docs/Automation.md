@@ -616,7 +616,10 @@ Epic edits ([[Features]], Epic edits), music-synced montages in a few calls:
   curve and position, so a trimmed or moved clip keeps the file's bar phase
   and drops; `source` says what was read and whether it was cached.
   `confidence` (0..1: `tempo`, `bars`, `sections`) says how sure each
-  reading is, with a `note` naming the hint to give when one is low. Hints
+  reading is, with a `note` naming the hint to give when one is low. When one
+  tempo does not hold, `tempo_changes` (`[{at, bpm}]`, timeline seconds) lists
+  each and the note says so: `bpm` and the grid are the longest one's, the
+  beats follow them all. Hints
   in the file's own seconds replace what is detected: `bpm`,
   `first_downbeat` (a bar's first beat; with `bpm`, the whole grid) and
   `cues` (`[{at, label}]`, each part to the next; a drop cue after another

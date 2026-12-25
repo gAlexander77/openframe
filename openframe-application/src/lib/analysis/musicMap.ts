@@ -8,11 +8,15 @@
 import { framesForSource, sourceRange, type TimedClip } from "../project/ops";
 import type { MusicGrid } from "../project/types";
 import { framesToSeconds, nearestFrame, type Rational } from "../time";
-import { BARS_PER_PHRASE, BEATS_PER_BAR, type MusicStructure, type SectionLabel, type StructureHints } from "./beats";
+import { BARS_PER_PHRASE, BEATS_PER_BAR, mainTempo, type MusicStructure, type SectionLabel, type StructureHints, type TempoPart } from "./beats";
 
 export interface MappedMusic {
-  /** Beats a minute as the clip plays it (the file's tempo times its speed). */
+  /** Beats a minute as the clip plays it (the file's tempo times its speed);
+   * of the longest stretch it plays, when the tempo changes. */
   bpm: number;
+  /** The tempos the clip plays in turn, each from `at` (timeline seconds):
+   * there only when one does not hold all through it. */
+  tempo_changes?: TempoPart[];
   /** The file's own tempo, when the clip plays it at another speed. */
   file_bpm?: number;
   /** Timeline seconds, inside the clip. */
@@ -85,9 +89,20 @@ export function mapMusic(m: MusicStructure, c: TimedClip, fps: Rational, from = 
   const own = m.drop === null ? null : at(m.drop);
   // The tempo heard: a clip at 1.25x plays a 128 BPM song at 160.
   const speed = c.speedCurve || c.freeze ? 1 : c.speed;
+  // Only the tempos of the stretch the clip plays: trimmed to one of them, it has one.
+  const played = (m.tempo_changes ?? [])
+    .map((p, i, all) => {
+      const [a, b] = [map.edge(p.at + from), map.edge(all[i + 1] ? all[i + 1].at + from : map.hi)];
+      return { at: Math.min(a, b), end: Math.max(a, b), bpm: p.bpm };
+    })
+    .filter((p) => p.end > p.at)
+    .sort((a, b) => a.at - b.at);
+  const file = played.length ? mainTempo(played, played[played.length - 1].end).bpm : m.bpm;
+  const heard = (bpm: number) => +(bpm * speed).toFixed(1);
   return {
-    bpm: +(m.bpm * speed).toFixed(1),
-    ...(speed !== 1 || c.speedCurve ? { file_bpm: m.bpm } : {}),
+    bpm: heard(file),
+    ...(played.length > 1 ? { tempo_changes: played.map((p) => ({ at: p.at, bpm: heard(p.bpm) })) } : {}),
+    ...(speed !== 1 || c.speedCurve ? { file_bpm: file } : {}),
     beats: kept.map(([t]) => t),
     downbeats: all(m.downbeats),
     phrases: all(m.phrases),
@@ -126,9 +141,19 @@ export function readMusicHints(a: { bpm?: unknown; first_downbeat?: unknown; cue
   return out;
 }
 
+/** The tempos a song keeps in turn, in words: "112 BPM from 0:00, 125 from
+ * 0:33", or how far it moves when it never settles. */
+export function tempoWords(parts: TempoPart[]): string {
+  const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  if (parts.length <= 4) return parts.map((p, i) => `${Math.round(p.bpm)}${i ? "" : " BPM"} from ${clock(p.at)}`).join(", ");
+  const bpms = parts.map((p) => Math.round(p.bpm));
+  return `between ${Math.min(...bpms)} and ${Math.max(...bpms)} BPM, first at ${clock(parts[1].at)}`;
+}
+
 /** What to tell the caller about how sure the reading is. */
-export function confidenceNote(c: MusicStructure["confidence"], hints: StructureHints): string | undefined {
+export function confidenceNote(c: MusicStructure["confidence"], hints: StructureHints, tempos?: TempoPart[]): string | undefined {
   const notes: string[] = [];
+  if (tempos) notes.push(`one tempo does not hold (${tempoWords(tempos)}; tempo_changes), so no single bpm or even grid fits the whole clip: cut on the beats themselves (Beat markers, or detail full)`);
   if (c.bars < 0.4 && hints.firstDownbeat === undefined) notes.push("the bar lines are a guess (no beat stands out as the first of a bar): give first_downbeat, a bar's first beat in the music's own seconds");
   if (c.tempo < 0.5 && hints.bpm === undefined) notes.push("few beats land on a clear attack, so the tempo is uncertain: give bpm if it is known");
   if (c.sections < 0.6 && !hints.cues) notes.push("the section boundaries are faint: give cues (the parts' start times) if they are known");

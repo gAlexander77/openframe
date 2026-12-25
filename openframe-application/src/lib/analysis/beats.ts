@@ -9,12 +9,13 @@
 // Pure: mono PCM in, beat times in seconds and a tempo out. musicStructure
 // (at the end) adds bars, phrases, sections and the drop on top.
 //
-// ponytail: one global tempo per clip, and downbeats from accents in 4/4
-// only. Songs that change tempo get beats that drift between tempo
-// changes; Beat This! (MIT, ONNX) is the upgrade for downbeats and tempo
-// changes.
+// ponytail: bars of four only, and one main tempo that others stay within a
+// third of. A drummer alone with no backbeat, jazz and Latin above all, is
+// still read wrong half the time (ADR-165 has the numbers); Beat This! (MIT,
+// ONNX) is the upgrade.
 
 import type { MusicPart } from "../project/types";
+import { levelsDb, percentile } from "./silence";
 
 // ---- FFT ---------------------------------------------------------------------
 
@@ -63,6 +64,12 @@ export interface OnsetEnvelope {
   fps: number;
   /** Seconds to add to frame i / fps to get the time of the onset it marks. */
   offset: number;
+  /** What starts at a frame and lasts, below 130 Hz (a kick, a bass note):
+   * how far the level 30 to 80 ms later is over the one before. */
+  kick: Float32Array;
+  /** The same from 1.5 to 6 kHz: a snare or a clap. A kick's beater is as
+   * bright, but over in 10 ms. */
+  snare: Float32Array;
 }
 
 /** Band edges in Hz, evenly spaced on the mel scale: low frequencies get
@@ -106,7 +113,7 @@ export function onsetEnvelope(pcm: Float32Array, rate: number, fps = 100, fftSiz
   const im = new Float64Array(fftSize);
   let prev = new Float64Array(bands);
   let cur = new Float64Array(bands);
-  const env = new Float32Array(frames);
+  const env = new Float32Array(frames), low = new Float32Array(frames), bright = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
     const center = Math.round(f * hop);
     for (let i = 0; i < fftSize; i++) {
@@ -123,15 +130,21 @@ export function onsetEnvelope(pcm: Float32Array, rate: number, fps = 100, fftSiz
       // 1), then log compression so quiet attacks count too.
       cur[b] = Math.log1p((100 * 2 * sum) / (hi[b] - lo[b]) / winSum);
       if (f > 0 && cur[b] > prev[b]) flux += cur[b] - prev[b];
+      if (edges[b + 1] <= 130) low[f] += cur[b];
+      else if (edges[b] >= 1500 && edges[b + 1] <= 6000) bright[f] += cur[b];
     }
     env[f] = flux / bands;
     [prev, cur] = [cur, prev];
   }
+  const starts = (level: Float32Array) => {
+    const over = (a: number, b: number) => mean(level.subarray(Math.max(0, a), Math.max(0, b)));
+    return level.map((_, f) => Math.max(0, over(f + 3, f + 9) - over(f - 6, f - 1)));
+  };
   // A centered window starts to see an attack before its center reaches
   // it, so the flux peaks early: by 8 ms on average with these settings,
   // measured on the click tracks in beats.test.ts (1024-point window at
   // 22.05 kHz, 100 fps).
-  return { env, fps, offset: ONSET_LAG };
+  return { env, fps, offset: ONSET_LAG, kick: starts(low), snare: starts(bright) };
 }
 
 /** Seconds from a frame's center to the attack its flux peak marks. */
@@ -152,8 +165,13 @@ export const TEMPO_DEFAULTS: TempoOptions = { minBpm: 40, maxBpm: 240, priorBpm:
 
 /** The beat period, from the autocorrelation of the onset envelope
  * weighted toward 120 BPM so the tracker prefers the tempo people tap over
- * its double or half. Sub-frame accurate by parabolic interpolation. */
-export function estimateTempo(env: Float32Array, fps: number, options: Partial<TempoOptions> = {}): { bpm: number; period: number } {
+ * its double or half. A beat also repeats after two and four of itself (a
+ * bar), so those lags are added (Percival and Tzanetakis 2014): a drum
+ * pattern of dotted eighths repeats at 4/3 of the beat as strongly as at
+ * the beat, but not at the bar. Sub-frame accurate by parabolic
+ * interpolation. `pulse` is how well the envelope repeats after one, two
+ * and four beats, 0 (chance) to 1 (exactly). */
+export function estimateTempo(env: Float32Array, fps: number, options: Partial<TempoOptions> = {}): { bpm: number; period: number; pulse: number } {
   const o = { ...TEMPO_DEFAULTS, ...options };
   const n = env.length;
   // Smooth first (Gaussian, sigma 20 ms): onsets land on a frame grid, so a
@@ -166,19 +184,22 @@ export function estimateTempo(env: Float32Array, fps: number, options: Partial<T
   for (let i = 0; i < n; i++) x[i] -= mean;
   const lo = Math.max(1, Math.floor((60 * fps) / o.maxBpm));
   const hi = Math.min(n - 2, Math.ceil((60 * fps) / o.minBpm));
-  if (hi <= lo) return { bpm: 0, period: 0 };
-  const acf = new Float64Array(hi + 2);
-  for (let lag = lo - 1; lag <= hi + 1; lag++) {
+  if (hi <= lo) return { bpm: 0, period: 0, pulse: 0 };
+  // Lags past half the envelope rest on too little of it to say anything.
+  const acf = new Float64Array(Math.max(hi + 2, Math.min(4 * hi + 3, n >> 1)));
+  for (let lag = lo - 1; lag < acf.length; lag++) {
     let s = 0;
     for (let i = 0; i + lag < n; i++) s += x[i] * x[i + lag];
     acf[lag] = s / (n - lag);
   }
+  // The peak near a multiple of the lag, which rounding moves by up to half of it.
+  const around = (lag: number, r: number) => (lag + r < acf.length ? Math.max(...acf.subarray(lag - r, lag + r + 1)) : 0);
   let best = lo;
   let bestScore = -Infinity;
   for (let lag = lo; lag <= hi; lag++) {
     const bpm = (60 * fps) / lag;
     const prior = Math.exp(-0.5 * (Math.log2(bpm / o.priorBpm) / o.priorOctaves) ** 2);
-    const score = acf[lag] * prior;
+    const score = (acf[lag] + around(2 * lag, 1) / 2 + around(4 * lag, 2)) * prior;
     if (score > bestScore) {
       bestScore = score;
       best = lag;
@@ -187,7 +208,100 @@ export function estimateTempo(env: Float32Array, fps: number, options: Partial<T
   const [a, b, c] = [acf[best - 1], acf[best], acf[best + 1]];
   const denom = a - 2 * b + c;
   const period = best + (denom < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (a - c)) / denom)) : 0);
-  return { bpm: (60 * fps) / period, period };
+  const power = x.reduce((sum, v) => sum + v * v, 0) / n;
+  const pulse = power > 0 ? clamp01((around(best, 1) + around(2 * best, 2) + around(4 * best, 2)) / 3 / power) : 0;
+  return { bpm: (60 * fps) / period, period, pulse };
+}
+
+/** The strongest of `xs` within three frames of `f`. */
+function peakNear(xs: Float32Array, f: number): number {
+  let m = 0;
+  for (let j = Math.max(0, f - 3); j <= Math.min(xs.length - 1, f + 3); j++) m = Math.max(m, xs[j]);
+  return m;
+}
+
+/** The fastest a song read at half its tempo is taken to be. */
+const DOUBLE_MAX_BPM = 180;
+
+/**
+ * Was a fast song read at half its tempo? Kick and snare take turns on the
+ * beats of nearly all popular music; read at half, one of them falls on the
+ * beats and the other halfway between (rock at 168, drum and bass at 174,
+ * both read near 85 by a prior centered on 120). Each has to be twice as
+ * strong there and win most beats: a drummer's ghost notes and pushed kicks
+ * fall between the beats of a slow song too.
+ */
+function readAtHalf(o: OnsetEnvelope, frames: number[]): boolean {
+  if (frames.length < 2 * BEATS_PER_BAR) return false;
+  const sides = (xs: Float32Array) => {
+    const on = frames.slice(1).map((f) => peakNear(xs, f)), between = frames.slice(1).map((f, i) => peakNear(xs, Math.round((f + frames[i]) / 2)));
+    const over = (a: number[], b: number[], next: number, share: number) =>
+      mean(a) > 2 * mean(b) && a.filter((v, i) => v > 1.3 * Math.max(b[i], b[i + next] ?? 0)).length >= share * a.length;
+    return (share: number) => ({ on: over(on, between, 1, share), between: over(between, on, -1, share) });
+  };
+  const kick = sides(o.kick)(0.5), snare = sides(o.snare)(0.55);
+  return (kick.on && snare.between) || (kick.between && snare.on);
+}
+
+/** How far a song's own tempo is looked for around its main one (a third
+ * faster or slower), in steps of half a percent. */
+const TEMPO_REACH = 60;
+const TEMPO_STEP = 0.005;
+/** A tempo within this much of the main one is the main one. */
+const TEMPO_SAME = 0.015;
+
+/**
+ * The beat period around every frame of a song whose tempo moves, or null
+ * when one holds all through: the envelope's own repeat (beat, half bar and
+ * bar, as estimateTempo adds them) in windows of eight seconds, one a
+ * second, joined by the path that keeps to strong repeats and does not jump
+ * for a window or two.
+ */
+export function localPeriods(env: Float32Array, fps: number, period: number): Float64Array | null {
+  const n = env.length, W = Math.round(Math.max(8 * fps, 10 * period)), hop = Math.round(fps);
+  if (!(period > 0) || n < 2 * W) return null;
+  const x = gaussianSmooth(env, 0.02 * fps);
+  const K = 2 * TEMPO_REACH + 1, ratio = (k: number) => Math.exp((k - TEMPO_REACH) * TEMPO_STEP);
+  const maxLag = Math.min(W - 2, Math.ceil(4 * period * ratio(K - 1)) + 1), minLag = Math.floor(period * ratio(0));
+  const steps = Math.floor((n - W) / hop) + 1;
+  const JUMP = 0.04;
+  let score = new Float64Array(K);
+  const from: Int16Array[] = [];
+  const acf = new Float64Array(maxLag + 2), w = new Float64Array(W);
+  for (let s = 0; s < steps; s++) {
+    let m = 0, power = 0;
+    for (let i = 0; i < W; i++) m += x[s * hop + i] / W;
+    for (let i = 0; i < W; i++) power += (w[i] = x[s * hop + i] - m) ** 2 / W;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let sum = 0;
+      for (let i = 0; i + lag < W; i++) sum += w[i] * w[i + lag];
+      acf[lag] = power > 0 ? sum / (W - lag) / power : 0;
+    }
+    const read = (lag: number) => {
+      const j = Math.floor(lag);
+      return j + 1 <= maxLag ? acf[j] + (acf[j + 1] - acf[j]) * (lag - j) : 0;
+    };
+    // The best way here from any tempo, paying JUMP a step apart: one pass up, one down.
+    const back = Int16Array.from({ length: K }, (_, k) => k), best = Float64Array.from(score);
+    for (let k = 1; k < K; k++) if (best[k - 1] - JUMP > best[k]) [best[k], back[k]] = [best[k - 1] - JUMP, back[k - 1]];
+    for (let k = K - 2; k >= 0; k--) if (best[k + 1] - JUMP > best[k]) [best[k], back[k]] = [best[k + 1] - JUMP, back[k + 1]];
+    for (let k = 0; k < K; k++) {
+      const p = period * ratio(k);
+      best[k] += (read(p) + read(2 * p) + read(4 * p)) / 3;
+    }
+    from.push(back);
+    score = best;
+  }
+  const path = new Array<number>(steps);
+  path[steps - 1] = score.indexOf(Math.max(...score));
+  for (let s = steps - 1; s > 0; s--) path[s - 1] = from[s][path[s]];
+  const sorted = [...path].sort((a, b) => a - b), middle = sorted[steps >> 1];
+  if (path.every((k) => Math.abs(k - middle) * TEMPO_STEP <= TEMPO_SAME)) return null;
+  // Each window's period stands at its middle.
+  return Float64Array.from({ length: n }, (_, i) => {
+    const u = Math.min(steps - 1, Math.max(0, (i - W / 2) / hop)), j = Math.min(steps - 2, Math.floor(u));
+    return period * ratio(path[j] + (path[j + 1] - path[j]) * (u - j));
+  });
 }
 
 function gaussianSmooth(env: ArrayLike<number>, sigma: number): Float64Array {
@@ -214,8 +328,9 @@ export interface BeatOptions extends TempoOptions {
 export const BEAT_DEFAULTS: BeatOptions = { ...TEMPO_DEFAULTS, tightness: 100, trim: true };
 
 /** Ellis's DP: the best chain of beats that both lands on strong onsets and
- * keeps the spacing close to `period`. Returns beat frames. */
-export function trackBeats(env: Float32Array, period: number, tightness = 100, trim = true): number[] {
+ * keeps the spacing close to `period` (or to the one around each frame,
+ * localPeriods). Returns beat frames. */
+export function trackBeats(env: Float32Array, period: number, tightness = 100, trim = true, local?: Float64Array | null): number[] {
   const n = env.length;
   if (!n || !(period > 0)) return [];
   // Normalize, then smooth with a narrow Gaussian (sigma = period / 32).
@@ -227,25 +342,29 @@ export function trackBeats(env: Float32Array, period: number, tightness = 100, t
   if (!(std > 0)) return [];
   const r = Math.round(period);
   const kernel = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-0.5 * (((i - r) * 32) / period) ** 2));
-  const local = new Float64Array(n);
+  const onset = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     let s = 0;
     for (let k = -r; k <= r; k++) if (i + k >= 0 && i + k < n) s += (env[i + k] / std) * kernel[k + r];
-    local[i] = s;
+    onset[i] = s;
   }
-  let maxLocal = 0;
-  for (const v of local) maxLocal = Math.max(maxLocal, v);
+  let maxOnset = 0;
+  for (const v of onset) maxOnset = Math.max(maxOnset, v);
 
-  // cum[i] = local[i] + best over predecessors j in [i - 2p, i - p/2] of
+  // cum[i] = onset[i] + best over predecessors j in [i - 2p, i - p/2] of
   // cum[j] - tightness * log((i - j) / p)^2.
   const dMin = Math.max(1, Math.round(period / 2));
   const dMax = Math.round(2 * period);
   const cost = new Float64Array(dMax + 1);
-  for (let d = dMin; d <= dMax; d++) cost[d] = -tightness * Math.log(d / period) ** 2;
+  const price = (p: number) => {
+    for (let d = dMin; d <= dMax; d++) cost[d] = -tightness * Math.log(d / p) ** 2;
+  };
+  price(period);
   const cum = new Float64Array(n);
   const back = new Int32Array(n).fill(-1);
   let first = true;
   for (let i = 0; i < n; i++) {
+    if (local) price(local[i]);
     let best = -Infinity;
     let from = -1;
     for (let d = dMin; d <= dMax; d++) {
@@ -256,9 +375,9 @@ export function trackBeats(env: Float32Array, period: number, tightness = 100, t
         from = j;
       }
     }
-    cum[i] = local[i] + best;
+    cum[i] = onset[i] + best;
     // Nothing before the first real onset can be a beat.
-    if (first && local[i] < 0.01 * maxLocal) back[i] = -1;
+    if (first && onset[i] < 0.01 * maxOnset) back[i] = -1;
     else {
       back[i] = from;
       first = false;
@@ -290,7 +409,7 @@ export function trackBeats(env: Float32Array, period: number, tightness = 100, t
   const beats: number[] = [];
   for (let b = last; b >= 0; b = back[b]) beats.push(b);
   beats.reverse();
-  return trim ? trimWeak(beats, local) : beats;
+  return trim ? trimWeak(beats, onset) : beats;
 }
 
 /** Drop leading and trailing beats whose onset strength is below half the
@@ -316,11 +435,26 @@ export interface BeatResult {
   bpm: number;
 }
 
+/** The beats of an envelope, as frames, and the beat period: the tempo
+ * found (or the one given), checked for half of it, then tracked, around
+ * the song's own tempo where it moves. */
+function hearBeats(on: OnsetEnvelope, o: BeatOptions, bpm?: number): { frames: number[]; period: number } {
+  const { env, fps } = on;
+  if (bpm) return { frames: trackBeats(env, (60 * fps) / bpm, o.tightness, o.trim), period: (60 * fps) / bpm };
+  let period = estimateTempo(env, fps, o).period;
+  const track = () => trackBeats(env, period, o.tightness, o.trim, localPeriods(env, fps, period));
+  let frames = track();
+  if (2 * ((60 * fps) / period) <= Math.min(o.maxBpm, DOUBLE_MAX_BPM) && readAtHalf(on, frames)) {
+    period /= 2;
+    frames = track();
+  }
+  return { frames, period };
+}
+
 export function detectBeats(pcm: Float32Array, rate: number, options: Partial<BeatOptions> = {}): BeatResult {
   const o = { ...BEAT_DEFAULTS, ...options };
-  const { env, fps, offset } = onsetEnvelope(pcm, rate);
-  const { period } = estimateTempo(env, fps, o);
-  const frames = trackBeats(env, period, o.tightness, o.trim);
+  const on = onsetEnvelope(pcm, rate), { fps, offset } = on;
+  const { frames, period } = hearBeats(on, o);
   const beats = frames.map((f) => Math.max(0, Math.round((f / fps + offset) * 1e4) / 1e4));
   const bpm = beats.length < 2 ? 0 : tempoOf(beats, (60 * fps) / period);
   return { beats, bpm: Math.round(bpm * 10) / 10 };
@@ -348,11 +482,12 @@ export function tempoOf(beats: number[], fallback = 0): number {
  * half a beat off the line the rest of the song keeps: the promo's Liftoff
  * read its intro's beats and bars on the "and" (233 ms late at 128 BPM).
  * When most beats sit within a tenth of a beat of one straight line (one
- * tempo), a run of four or more a quarter beat or further off it is moved
- * onto the line, with the beats either side still a tenth of a beat off
- * (the tracker's way back). A song that changes tempo is left as tracked.
+ * tempo), a run of four or more off it is moved onto the line. A run that
+ * gets more than half a beat away is another tempo and stays as tracked,
+ * unless most of it lands on no onset (`heard`): a tracker left alone in a
+ * fading end. A song that changes tempo is left as tracked.
  */
-export function keepPhase(times: number[]): number[] {
+export function keepPhase(times: number[], heard: boolean[] = times.map(() => true)): number[] {
   const n = times.length;
   if (n < 16) return times;
   const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
@@ -394,29 +529,128 @@ export function keepPhase(times: number[]): number[] {
   if (off.filter((r) => Math.abs(r) < 0.1).length < 0.7 * n) return times;
   const out = times.slice();
   for (let i = 0; i < n; ) {
-    if (Math.abs(off[i]) < 0.25) {
-      i++;
-      continue;
-    }
     let j = i;
-    while (j < n && Math.abs(off[j]) >= 0.25) j++;
-    if (j - i >= 4) {
-      // With the beats either side that were still on their way back.
-      let lo = i, hi = j;
-      while (lo > 0 && Math.abs(off[lo - 1]) >= 0.1) lo--;
-      while (hi < n && Math.abs(off[hi]) >= 0.1) hi++;
-      for (let k = lo; k < hi; k++) out[k] = Math.max(0, a + b * idx[k]);
-      j = hi;
-    }
-    i = j;
+    while (j < n && Math.abs(off[j]) >= 0.1) j++;
+    const near = off.slice(i, j).every((r) => Math.abs(r) < 0.6), alone = heard.slice(i, j).filter(Boolean).length < (j - i) / 2;
+    if (j - i >= 4 && (near || alone)) for (let k = i; k < j; k++) out[k] = Math.max(0, a + b * idx[k]);
+    i = Math.max(j, i + 1);
   }
+  return out;
+}
+
+/** Bins of a beat for steadyPulse, the beats of its windows, and the share of
+ * windows that have to keep the pulse. */
+const PULSE_BINS = 48, PULSE_BEATS = 16, PULSE_SHARE = 0.8;
+
+/**
+ * The one pulse a whole song keeps, near one of the `periods` (frames), or
+ * null when it keeps none: its period, and a frame with a beat on it. Music
+ * made to a click keeps one through dotted rhythms and off-beat parts that
+ * lead a tracker astray. The envelope is folded over each period: with the
+ * right one, nearly every stretch of 16 beats has its attacks at the same
+ * point of the beat. A tempo that moves, or a beat that slips, puts them
+ * somewhere else from then on.
+ */
+export function steadyPulse(env: Float32Array, fps: number, periods: number[]): { period: number; at: number } | null {
+  const x = gaussianSmooth(env, 0.02 * fps), n = x.length;
+  const fold = (p: number) => {
+    const windows = Math.floor(n / (PULSE_BEATS * p)), total = new Float64Array(PULSE_BINS), shapes: Float64Array[] = [];
+    for (let w = 0; w < windows; w++) {
+      // Read between frames: at a whole number of them to a beat, some bins would get none.
+      const sum = new Float64Array(PULSE_BINS);
+      for (let k = 0; k < PULSE_BEATS; k++) for (let b = 0; b < PULSE_BINS; b++) {
+        const at = (w * PULSE_BEATS + k + b / PULSE_BINS) * p, i = Math.floor(at);
+        sum[b] += x[i] + (x[Math.min(n - 1, i + 1)] - x[i]) * (at - i);
+      }
+      const m = mean(sum), shape = sum.map((v) => v - m), power = Math.sqrt(mean(shape.map((v) => v * v)));
+      // A held chord or silence has no attacks to put anywhere.
+      if (!(power > 0.05 * m)) continue;
+      shapes.push(shape.map((v) => v / power));
+      shapes[shapes.length - 1].forEach((v, b) => (total[b] += v));
+    }
+    let top = 0;
+    for (let b = 1; b < PULSE_BINS; b++) if (total[b] > total[top]) top = b;
+    const near = (s: Float64Array) => Math.max(s[(top + PULSE_BINS - 1) % PULSE_BINS], s[top], s[(top + 1) % PULSE_BINS]);
+    return { period: p, at: (top / PULSE_BINS) * p, score: total[top], windows: shapes.length, keep: shapes.filter((s) => near(s) > 0.5 * Math.max(...s)).length };
+  };
+  let best: ReturnType<typeof fold> | null = null;
+  const search = (middle: number, reach: number, step: number) => {
+    for (let k = -Math.round(reach / step); k * step <= reach; k++) {
+      const f = fold(middle * (1 + k * step));
+      if (!best || f.score > best.score) best = f;
+    }
+  };
+  // Steps a tenth of a beat apart at the far end of the song, then finer.
+  for (const p of periods) search(p, 0.02, (0.2 * p) / n);
+  if (!best) return null;
+  search((best as ReturnType<typeof fold>).period, (0.2 * periods[0]) / n, (0.02 * periods[0]) / n);
+  const { period, at, windows, keep } = best as ReturnType<typeof fold>;
+  return windows >= 4 && keep >= PULSE_SHARE * windows ? { period, at } : null;
+}
+
+/** A stretch of a song at one tempo, from `at` seconds to the next one's. */
+export interface TempoPart {
+  at: number;
+  bpm: number;
+}
+
+/** The tempo a song keeps longest, of its parts up to `end` seconds. */
+export function mainTempo(parts: TempoPart[], end: number): { from: number; to: number; bpm: number } {
+  const spans = parts.map((p, i) => ({ from: p.at, to: parts[i + 1]?.at ?? end, bpm: p.bpm }));
+  return spans.reduce((best, p) => (p.to - p.from > best.to - best.from ? p : best));
+}
+
+/** Fewest beats a stretch of its own tempo has: two bars. */
+const TEMPO_PART_BEATS = 8;
+/** How far from a straight line beats may run, in beats, before one tempo
+ * no longer places them: 50 ms at 120 BPM, which an ear and a cut notice. */
+const TEMPO_DRIFT = 0.1;
+
+/**
+ * The tempos a song's beats keep, in order: one when a single straight line
+ * holds them all, more where the tempo changes, climbs or wanders, or where
+ * the beat slips (the same tempo twice, off the first one's line). Each
+ * stretch is the longest its line holds: beats that leave it (the middle of
+ * any nine, so a fill does not count) split it where two lines fit best.
+ * `heard` says which beats land on an onset; the others are the tracker's
+ * own and prove nothing.
+ */
+export function tempoParts(times: number[], heard: boolean[] = times.map(() => true)): TempoPart[] {
+  const xs = times.map((_, i) => i).filter((i) => heard[i]);
+  // Sums from the start, so the line through any run of beats costs nothing.
+  const sums = [[0, 0, 0, 0, 0]];
+  for (const i of xs) {
+    const [x, y, xx, xy, yy] = sums[sums.length - 1], t = times[i];
+    sums.push([x + i, y + t, xx + i * i, xy + i * t, yy + t * t]);
+  }
+  const line = (a: number, b: number) => {
+    const n = b - a, [x, y, xx, xy, yy] = sums[b].map((v, k) => v - sums[a][k]);
+    const den = xx - (x * x) / n, step = den > 0 ? (xy - (x * y) / n) / den : 0;
+    return { step, start: (y - step * x) / n, error: Math.max(0, yy - (y * y) / n - step * (xy - (x * y) / n)) };
+  };
+  const out: TempoPart[] = [];
+  const split = (a: number, b: number) => {
+    const { step, start } = line(a, b);
+    const off = xs.slice(a, b).map((i) => (times[i] - start - step * i) / step);
+    const strays = off.some((_, i) => i >= 4 && i + 4 < off.length && Math.abs(off.slice(i - 4, i + 5).sort((p, q) => p - q)[4]) > TEMPO_DRIFT);
+    if (strays && b - a >= 2 * TEMPO_PART_BEATS) {
+      let at = a + TEMPO_PART_BEATS, least = Infinity;
+      for (let k = a + TEMPO_PART_BEATS; k <= b - TEMPO_PART_BEATS; k++) {
+        const e = line(a, k).error + line(k, b).error;
+        if (e < least) [least, at] = [e, k];
+      }
+      split(a, at);
+      split(at, b);
+    } else if (step > 0) out.push({ at: round4(times[a ? xs[a] : 0]), bpm: Math.round((60 / step) * 10) / 10 });
+  };
+  if (xs.length >= TEMPO_PART_BEATS) split(0, xs.length);
   return out;
 }
 
 // ---- music structure (analyze_music) ---------------------------------------------
 // Final Cut's beat grid is the model: song parts, bars, beats. The beats
-// above are grouped into bars of four by where the accents fall (a louder
-// onset, more bass, the sound changing), bars into phrases of four, and
+// above are grouped into bars of four by the whole song's evidence
+// (barPhase: kick, backbeat, chords, parts), bars into phrases of four, and
 // the song into sections where its sound changes for good (Foote's
 // novelty idea, measured as the change between the two bars before a bar
 // line and the two after it). Sections are named by loudness: what is
@@ -440,7 +674,11 @@ export interface MusicSection {
 }
 
 export interface MusicStructure {
+  /** The tempo; of its longest stretch when it does not hold. */
   bpm: number;
+  /** The tempos the song keeps in turn, when one does not hold all through
+   * (tempoParts): no single grid fits it, its own beats do. */
+  tempo_changes?: TempoPart[];
   /** Seconds. */
   beats: number[];
   /** Each bar's first beat, seconds. */
@@ -560,24 +798,111 @@ function meanRows(rows: number[][], from: number, to: number): number[] {
   return out;
 }
 
+/** The twelve pitch classes sounding through one Hann window centered where
+ * it is asked (130 Hz to 2 kHz, magnitudes so the loudest note does not
+ * decide alone), less their mean: a drum, which is all of them, is none. */
+function chromaMeter(pcm: Float32Array, rate: number, fftSize = 4096) {
+  const half = fftSize >> 1;
+  const win = Float64Array.from({ length: fftSize }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / fftSize));
+  const re = new Float64Array(fftSize), im = new Float64Array(fftSize);
+  const from = Math.ceil((130 * fftSize) / rate), to = Math.min(half, Math.floor((2000 * fftSize) / rate));
+  const classOf = Array.from({ length: to }, (_, k) => (k ? ((Math.round(12 * Math.log2((k * rate) / fftSize / 440)) % 12) + 12) % 12 : 0));
+  return (seconds: number): number[] => {
+    const start = Math.round(seconds * rate) - half;
+    for (let i = 0; i < fftSize; i++) {
+      re[i] = (pcm[start + i] ?? 0) * win[i];
+      im[i] = 0;
+    }
+    fft(re, im);
+    const out = new Array<number>(12).fill(0);
+    for (let k = from; k < to; k++) out[classOf[k]] += Math.sqrt(re[k] * re[k] + im[k] * im[k]);
+    return out;
+  };
+}
+
+/** 1 less the correlation of two chords' pitch classes: 0 the same chord, about 1 an unrelated one. */
+function chordChange(a: number[], b: number[]): number {
+  const [ma, mb] = [mean(a), mean(b)];
+  let ab = 0, aa = 0, bb = 0;
+  a.forEach((x, i) => {
+    ab += (x - ma) * (b[i] - mb);
+    aa += (x - ma) ** 2;
+    bb += (b[i] - mb) ** 2;
+  });
+  return aa > 0 && bb > 0 ? 1 - ab / Math.sqrt(aa * bb) : 0;
+}
+
+/** What tells a bar's first beat, for each beat. */
+interface BarCues {
+  /** The kick and the bass note (OnsetEnvelope.kick). */
+  kick: number[];
+  /** Snare and clap (OnsetEnvelope.snare), on two and four. */
+  snare: number[];
+  /** Onset strength over all bands. */
+  accent: number[];
+  /** How much the chord changes there (chordChange). */
+  chord: number[];
+  /** Where a part of the song starts, by how much the sound changes (0 elsewhere). */
+  part: number[];
+}
+
 /**
- * The beat (0..3) bars start on: the phase whose beats are most accented,
- * by onset strength (a fifth stronger counts one point), bass (2 dB) and
- * how much the sound changes there (2 dB). Without a clear winner (a point
- * ahead of phase 0) the first beat starts the first bar: a steady loop's
- * beats differ only by rounding, and pure tones beat against each other in
- * patterns that repeat every few beats.
+ * The beat (0..3) bars start on, from the whole song's evidence, bar by
+ * bar: where the kick and the accents fall, a snare on two and four, the
+ * chord changing, and parts starting. Each bar's four beats are compared
+ * with each other, so a loud chorus does not outvote the verses, and a cue
+ * that says something else in every bar cancels itself out. Without a
+ * winner the first beat starts the first bar: a steady loop's beats differ
+ * only by rounding. `sure` is how far the winner leads, times the share of
+ * the song (in eighths) that says the same.
  */
-function barPhase(accent: number[], bass: number[], change: number[]): { phase: number; sure: number } {
-  const [ma, mb, mc] = [mean(accent), mean(bass), mean(change)];
-  const at = (xs: number[], ph: number) => mean(xs.filter((_, i) => i % BEATS_PER_BAR === ph));
-  const score = [0, 1, 2, 3].map((ph) => (at(accent, ph) / Math.max(1e-9, ma) - 1) / 0.2 + (at(bass, ph) - mb) / 2 + (at(change, ph) - mc) / 2);
-  let best = 0;
-  for (let ph = 1; ph < BEATS_PER_BAR; ph++) if (score[ph] > score[best]) best = ph;
-  if (score[best] - score[0] < 1) best = 0;
-  // Sure by how far the winner leads the runner-up, in points (three is plain).
+function barPhase(num: number[], cues: BarCues): { phase: number; sure: number } {
+  const n = num.length, mod = (i: number) => ((i % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR;
+  const parts = cues.part.reduce((a, b) => a + b, 0);
+  // Chords count where they are held for part of a bar, and change by nearly
+  // nothing there; noise and drums alone change at every beat.
+  const least = Array.from({ length: Math.floor(n / BEATS_PER_BAR) }, (_, g) => Math.min(...cues.chord.slice(g * BEATS_PER_BAR, (g + 1) * BEATS_PER_BAR)));
+  const held = Math.max(0, 1 - 8 * percentile(least, 50));
+  const total = (from: number, to: number) => {
+    const score = [0, 0, 0, 0];
+    let bars = 0;
+    for (let g = from; g + BEATS_PER_BAR <= to; g += BEATS_PER_BAR, bars++) {
+      const of = (xs: number[]) => xs.slice(g, g + BEATS_PER_BAR);
+      // How far each beat stands over the bar's mean, against `scale`.
+      const over = (v: number[], scale: number, weight: number) => {
+        const m = mean(v);
+        v.forEach((x, j) => (score[mod(num[g + j])] += weight * Math.max(-1, Math.min(1, (x - m) / Math.max(1e-9, scale)))));
+      };
+      const [kick, snare, accent, chord] = [of(cues.kick), of(cues.snare), of(cues.accent), of(cues.chord)];
+      over(kick, Math.max(...kick), 1);
+      over(accent, Math.max(...accent), 0.5);
+      // A snare on both two and four, over both one and three, says one or
+      // three (not which); a snare on a loud first beat says nothing.
+      const pair = (a: number) => (Math.min(snare[a], snare[a + 2]) - Math.max(snare[1 - a], snare[3 - a])) / Math.max(1e-9, ...snare);
+      for (let j = 0; j < BEATS_PER_BAR; j++) score[mod(num[g + j])] += Math.max(0, pair(1 - (j % 2)));
+      over(chord, 0.5, 1.5 * held);
+    }
+    return score.map((x) => (bars ? x / bars : 0));
+  };
+  const score = total(0, n);
+  // The parts vote together: sure of themselves by how much the sound changes at them.
+  if (parts > 0) {
+    const weight = 2 * Math.min(1, parts / (3 * SECTION_CHANGE_DB)) / parts;
+    cues.part.forEach((v, i) => v && (score[mod(num[i])] += v * weight));
+  }
+  const winner = (xs: number[]) => xs.indexOf(Math.max(...xs));
+  let best = winner(score);
+  const home = mod(num[0] ?? 0);
+  if (score[best] - score[home] < 0.2) best = home;
   const lead = score[best] - Math.max(...score.filter((_, ph) => ph !== best));
-  return { phase: best, sure: clamp01(lead / 3) };
+  const eighth = Math.max(2 * BEATS_PER_BAR, Math.ceil(n / 8 / BEATS_PER_BAR) * BEATS_PER_BAR);
+  let agree = 0, heard = 0;
+  for (let a = 0; a + eighth <= n; a += eighth) {
+    const x = total(a, a + eighth);
+    heard++;
+    if (winner(x) === best) agree++;
+  }
+  return { phase: best, sure: clamp01(lead / 0.5) * (heard ? agree / heard : 0) };
 }
 
 /** The span [a, b) of beats left once leading and trailing beats with next
@@ -606,13 +931,14 @@ function nearest(ts: number[], t: number): number {
 export function musicStructure(pcm: Float32Array, rate: number, options: Partial<TempoOptions & { tightness: number }> & StructureHints = {}): MusicStructure {
   const o = { ...BEAT_DEFAULTS, ...options };
   const duration = pcm.length / rate;
-  const { env, fps, offset } = onsetEnvelope(pcm, rate);
-  const period = o.bpm ? (60 * fps) / o.bpm : estimateTempo(env, fps, o).period;
-  const peakNear = (f: number) => {
-    let m = 0;
-    for (let j = Math.max(0, f - 3); j <= Math.min(env.length - 1, f + 3); j++) m = Math.max(m, env[j]);
-    return m;
-  };
+  const on = onsetEnvelope(pcm, rate), { env, fps, offset } = on;
+  let period = o.bpm ? (60 * fps) / o.bpm : 0;
+  const onsetAt = (f: number) => peakNear(env, f);
+  const frameOf = (t: number) => Math.max(0, Math.min(env.length - 1, Math.round((t - offset) * fps)));
+  const envMean = mean(env);
+  const envSd = Math.sqrt(mean(Array.from(env, (x) => (x - envMean) ** 2)));
+  /** Does a beat land on an onset? */
+  const lands = (t: number) => onsetAt(frameOf(t)) > envMean + 0.5 * envSd;
   // With the tempo and a downbeat given, the grid is given: every beat from
   // the downbeat, both ways. Otherwise the tracker places the beats.
   let times: number[];
@@ -625,22 +951,43 @@ export function musicStructure(pcm: Float32Array, rate: number, options: Partial
     times = [];
     for (let k = 0; first + k * step < duration; k++) times.push(first + k * step);
   } else {
-    heard = trackBeats(env, period, o.tightness, false).map((f) => f / fps + offset);
-    times = keepPhase(heard);
+    const tracked = hearBeats(on, { ...o, trim: false }, o.bpm);
+    period = tracked.period;
+    heard = tracked.frames.map((f) => f / fps + offset);
+    times = keepPhase(heard, heard.map(lands));
+    const moves = o.bpm ? [] : tempoParts(times, times.map(lands));
+    const pulse = moves.length > 1 ? steadyPulse(env, fps, [period, (60 * fps) / mainTempo(moves, duration).bpm]) : null;
+    if (pulse) {
+      const step = pulse.period / fps, first = pulse.at / fps + offset, grid: number[] = [];
+      for (let t = first + Math.ceil((heard[0] - first) / step - 0.5) * step; t < heard[heard.length - 1] + step / 2; t += step) grid.push(t);
+      // Its beats have to land on the attacks about as well as the tracked
+      // ones, which go wherever those are: 0.95 of the strength and more on
+      // songs made to a click, 0.83 at most on ones whose tempo moves.
+      const strength = (ts: number[]) => mean(ts.map((t) => onsetAt(frameOf(t)))), landing = (ts: number[]) => ts.filter(lands).length / ts.length;
+      if (strength(grid) >= 0.85 * strength(times) || landing(grid) >= 0.92 * landing(times)) [times, heard, period] = [grid, grid, pulse.period];
+    }
   }
-  const frameOf = (t: number) => Math.max(0, Math.min(env.length - 1, Math.round((t - offset) * fps)));
-  const allFrames = times.map(frameOf);
-  const [ta, tb] = heard ? trimSilent(heard.map(frameOf), peakNear) : [0, times.length];
-  const frames = allFrames.slice(ta, tb);
-  const beats = times.slice(ta, tb).map((t) => Math.max(0, round4(t)));
+  if (heard) {
+    const [ta, tb] = trimSilent(heard.map(frameOf), onsetAt);
+    times = times.slice(ta, tb);
+    // An intro with nothing to beat time by (a held pad) keeps the time of
+    // the beats after it: counted back from them to where the sound starts.
+    if (times.length >= 4 * BEATS_PER_BAR) {
+      const step = 60 / tempoOf(times.slice(0, 8 * BEATS_PER_BAR)), level = levelsDb(pcm, rate, 0.05);
+      const from = 0.05 * level.findIndex((d) => d > percentile(level, 95) - 45);
+      while (times[0] - step >= from) times.unshift(times[0] - step);
+    }
+  }
+  const frames = times.map(frameOf);
+  const beats = times.map((t) => Math.max(0, round4(t)));
   const n = beats.length;
   const hits = hitsOf(env, fps, offset);
-  const bpm = o.bpm ?? (n < 2 ? 0 : Math.round(tempoOf(beats, (60 * fps) / period) * 10) / 10);
   // Tempo: the share of beats that land on an onset (a pad with no attacks
   // has a tempo nobody can hear).
-  const envMean = mean(env);
-  const envSd = Math.sqrt(mean(Array.from(env, (x) => (x - envMean) ** 2)));
-  const tempoSure = o.bpm ? 1 : n ? frames.filter((f) => peakNear(f) > envMean + 0.5 * envSd).length / n : 0;
+  const landed = beats.map(lands);
+  const tempoSure = o.bpm ? 1 : n ? landed.filter(Boolean).length / n : 0;
+  const tempos = o.bpm ? [] : tempoParts(beats, landed);
+  const bpm = o.bpm ?? (tempos.length > 1 ? mainTempo(tempos, duration).bpm : n < 2 ? 0 : Math.round(tempoOf(beats, (60 * fps) / period) * 10) / 10);
   if (n < 2 * BEATS_PER_BAR) {
     return { bpm, beats, downbeats: beats.slice(0, 1), phrases: beats.slice(0, 1), energy: beats.map(() => 1), hits, sections: [{ start: 0, end: round4(duration), label: "verse", energy: 1 }], drop: null, drops: [], rises: [], confidence: { tempo: round2(tempoSure), bars: 0, sections: 1 } };
   }
@@ -670,34 +1017,30 @@ export function musicStructure(pcm: Float32Array, rate: number, options: Partial
   // hat) moves a mean by what it lost, not by a hundred dB.
   const floor = Math.max(...power.flat().map(toDb)) - 60;
   const dbOf = (v: number[]) => v.map((x) => Math.max(floor, toDb(x)));
-  const feat = power.map(dbOf);
 
-  // Bars: accents (onset strength at the beat, bass at it, the sound changing).
-  const accent = frames.map(peakNear);
-  const bass = beats.map((t) => {
-    const w = meter(t + span / 2);
-    return toDb(w[0] + w[1]);
-  });
-  const change = feat.map((x, i) => (i ? distance(x, feat[i - 1]) : 0));
   // Novelty: how much the two bars after a beat differ from the two before.
   const w = 2 * BEATS_PER_BAR;
   const nov = beats.map((_, i) => (i < w || i > n - w ? 0 : distance(dbOf(meanRows(power, i, i + w)), dbOf(meanRows(power, i - w, i)))));
   const novelty = (i: number) => nov[i];
-  // A song changes part on a bar line, which beats accents as a cue: the
-  // peaks of novelty vote for the phase; accents decide only without them.
-  // A downbeat given decides it outright.
-  const votes = [0, 0, 0, 0];
-  nov.forEach((v, i) => {
-    if (v >= SECTION_CHANGE_DB && nov.slice(Math.max(0, i - 2), i + 3).every((u) => u <= v)) votes[i % BEATS_PER_BAR] += v;
-  });
-  const voted = votes.indexOf(Math.max(...votes));
+  // A downbeat given decides where bars start; else the whole song does.
   let phase: number, barSure: number;
   if (o.firstDownbeat !== undefined) [phase, barSure] = [nearest(beats, o.firstDownbeat) % BEATS_PER_BAR, 1];
-  else if (votes[voted] > 0) {
-    const [best, next] = [...votes].sort((a, b) => b - a);
-    [phase, barSure] = [voted, clamp01((best - next) / best)];
-  } else {
-    const p = barPhase(accent, bass, change);
+  else {
+    const chordAt = chromaMeter(pcm, rate);
+    // Two windows in each beat, past its attack: the chord, not the drum.
+    const chords = beats.map((t, i) => {
+      const [a, b] = [chordAt(t + 0.4 * (ends[i] - t)), chordAt(t + 0.8 * (ends[i] - t))];
+      return a.map((x, k) => x + b[k]);
+    });
+    const two = (i: number) => chords[i].map((x, k) => x + (chords[i + 1] ?? chords[i])[k]);
+    const p = barPhase(beats.map((_, i) => i), {
+      kick: frames.map((f) => peakNear(on.kick, f)),
+      snare: frames.map((f) => peakNear(on.snare, f)),
+      accent: frames.map(onsetAt),
+      chord: beats.map((_, i) => (i < 2 ? 0 : chordChange(two(i), two(i - 2)))),
+      // A song changes part on a bar line: the peaks of novelty.
+      part: nov.map((v, i) => (v >= SECTION_CHANGE_DB && nov.slice(Math.max(0, i - 2), i + 3).every((u) => u <= v) ? v : 0)),
+    });
     [phase, barSure] = [p.phase, p.sure];
   }
   const barStarts: number[] = [];
@@ -794,5 +1137,5 @@ export function musicStructure(pcm: Float32Array, rate: number, options: Partial
     }
     if (r >= rise) [drop, rise] = [sections[k + 1].start, r];
   });
-  return { bpm, beats, downbeats: barStarts.map((i) => beats[i]), phrases, energy, hits, sections, drop, drops, rises, confidence: { tempo: round2(tempoSure), bars: round2(barSure), sections: round2(sectionSure) } };
+  return { bpm, beats, downbeats: barStarts.map((i) => beats[i]), phrases, energy, hits, sections, drop, drops, rises, ...(tempos.length > 1 ? { tempo_changes: tempos } : {}), confidence: { tempo: round2(tempoSure), bars: round2(barSure), sections: round2(sectionSure) } };
 }

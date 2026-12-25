@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { musicStructure } from "./beats";
-import { confidenceNote, mapMusic, readMusicHints, sourceToTimeline } from "./musicMap";
+import { musicStructure, type MusicStructure } from "./beats";
+import { confidenceNote, mapMusic, readMusicHints, sourceToTimeline, tempoWords } from "./musicMap";
 import type { TimedClip } from "../project/ops";
 
 const RATE = 22050;
@@ -122,5 +122,27 @@ describe("hints", () => {
     expect(readMusicHints({ bpm: 120, first_downbeat: 0, cues: [{ at: 8, label: "drop" }] })).toEqual({ bpm: 120, firstDownbeat: 0, cues: [{ at: 8, label: "drop" }] });
     expect(() => readMusicHints({ bpm: 20 })).toThrow(/bpm/);
     expect(() => readMusicHints({ cues: [{ at: 8, label: "chorus" }] })).toThrow(/label/);
+  });
+});
+
+describe("a song that changes tempo", () => {
+  const m: MusicStructure = {
+    bpm: 126, tempo_changes: [{ at: 0, bpm: 112 }, { at: 20, bpm: 126 }], beats: [], downbeats: [], phrases: [], energy: [], hits: [],
+    sections: [{ start: 0, end: 60, label: "verse", energy: 1 }], drop: null, drops: [], rises: [], confidence: { tempo: 1, bars: 1, sections: 1 },
+  };
+  it("answers the tempos the clip plays, where it plays them", () => {
+    const whole = mapMusic(m, clip({ start: 30, duration: 1800 }), FPS);
+    expect(whole).toMatchObject({ bpm: 126, tempo_changes: [{ at: 1, bpm: 112 }, { at: 21, bpm: 126 }] });
+    expect(confidenceNote(m.confidence, {}, whole.tempo_changes)).toMatch(/112 BPM from 0:01, 126 from 0:21/);
+    // Trimmed to its first tempo it has one, and that one.
+    const first = mapMusic(m, clip({ duration: 300 }), FPS);
+    expect(first.bpm).toBe(112);
+    expect(first.tempo_changes).toBeUndefined();
+    expect(confidenceNote(m.confidence, {}, first.tempo_changes)).toBeUndefined();
+    // Twice as fast, both are.
+    expect(mapMusic(m, clip({ duration: 900, speed: 2 }), FPS)).toMatchObject({ bpm: 252, file_bpm: 126, tempo_changes: [{ at: 0, bpm: 224 }, { at: 10, bpm: 252 }] });
+  });
+  it("says a range when it never settles", () => {
+    expect(tempoWords([100, 104, 108, 112, 116].map((bpm, i) => ({ at: i * 65, bpm })))).toBe("between 100 and 116 BPM, first at 1:05");
   });
 });

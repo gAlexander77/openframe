@@ -203,7 +203,7 @@ async function probeEach(files: ImportedFile[], signal: AbortSignal, role?: Asse
           if (audioRole.role) asset.role = audioRole.role;
         } catch {
           signal.throwIfAborted();
-          audioRole = { reason: "Audio analysis unavailable; role left unset", seconds: 0, pauses: 0, modulation: 0, periodicity: 0 };
+          audioRole = { reason: "Audio analysis unavailable; role left unset", seconds: 0, gaps: 0, dip: 0, pulse: 0, tones: 0 };
         }
         updateToast(toast(`Imported ${asset.name}${audioRole.role ? ` as ${audioRole.role === "dialog" ? "speech" : "music"}` : ""}`), { tip: audioRole.reason });
       }

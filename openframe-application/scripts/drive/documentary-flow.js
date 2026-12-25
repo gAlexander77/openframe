@@ -87,7 +87,9 @@ async (page) => {
 
   // 7. Sound: the talk leveled, the music under it.
   const end = main[2].end;
-  const music = (await call("add_media_clip", { asset_id: song.id, start: 0, duration: end + 6 })).added_clips[0];
+  // A tune on one sine wave: import leaves its role unset, so say it.
+  const bed = (await call("add_track", { kind: "audio", name: "Music", role: "music" })).added_tracks[0].id;
+  const music = (await call("add_media_clip", { asset_id: song.id, start: 0, duration: end + 6, track_id: bed })).added_clips[0];
   const leveled = await call("normalize_loudness", { clip_ids: [sounds[0].id, sounds[1].id] });
   const duck = await call("duck_under_speech", { track_id: music.track, voice_above_music_lu: 12 });
   details.sound = { ok: leveled.length === 2 && duck.voices >= 2 && duck.balance.met === true, voices: duck.voices, margin: duck.balance.voice_above_music_lu };

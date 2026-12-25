@@ -29,7 +29,8 @@ async (page) => {
     const voTrack = vo.added_tracks[0].id;
     await call("add_media_clip", { asset_id: voice.id, start: 0, duration: 4, track_id: voTrack });
     await call("add_media_clip", { asset_id: voice.id, start: 12, in: 4, duration: 4, track_id: voTrack });
-    await call("add_media_clip", { asset_id: song.id, start: 0, duration: 20 });
+    const mu = await call("add_track", { kind: "audio", name: "Music", role: "music" });
+    await call("add_media_clip", { asset_id: song.id, start: 0, duration: 20, track_id: mu.added_tracks[0].id });
     await call("set_param", { clip_ids: [ve.describe().tracks.flatMap((t) => t.clips).find((c) => c.asset === song.id).id], path: "volume", value: 0.3 });
     await call("set_param", { clip_ids: ve.describe().tracks.find((t) => t.id === voTrack).clips.map((c) => c.id), path: "volume", value: 0.25 });
 

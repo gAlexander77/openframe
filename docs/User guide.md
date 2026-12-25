@@ -84,8 +84,9 @@ and edit its hook before publishing.
 
 Imported audio is sampled for up to a minute to distinguish speech from
 music. The import message explains the assigned role; uncertain audio
-stays unclassified. Set an audio track's role yourself when a mixed bed,
-singing or background noise makes the result ambiguous. Agents receive
+stays unclassified, as rain, a room or a single effect does. Songs count as
+music, sung or not, and a voice over quiet music as speech. Set an audio
+track's role yourself when the guess is wrong or missing. Agents receive
 `role` and the analysis reason from `import_media`.
 
 On Home, select projects with their selection boxes and choose **Export
@@ -860,7 +861,9 @@ song's tempo, where its first bar starts (in the song's own seconds) and
 its parts. A generated score already has one. For any other song choose
 **Detect beat grid**: the app reads the song on your computer and draws
 the grid on the clip, a dot on each beat and a line on each bar's first
-beat. If the lines fall between the kicks, correct them:
+beat. A grid holds one tempo: when the song changes tempo, a message says
+where, and the grid fits its longest stretch. **Beat markers** in AI tools
+follow every tempo. If the lines fall between the kicks, correct them:
 
 - **Tempo**: type it, or play the song and click **Tap** along with the
   beat; the tempo shows on the button and is kept when you stop tapping.

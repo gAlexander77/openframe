@@ -20,7 +20,9 @@ async (page) => {
   const music = await page.evaluate(async () => {
     const ve = window.videoEditor;
     const [a] = await ve.import([{ name: "music-30s.mp3", src: "http://localhost:1420/fixtures/media/music-30s.mp3" }]);
-    ve.exec("add_media_clip", { asset_id: a.id, start: 0 });
+    // A tune on one sine wave: import leaves its role unset, so say it.
+    ve.exec("add_track", { kind: "audio", name: "Music", role: "music" });
+    ve.exec("add_media_clip", { asset_id: a.id, track_id: ve.project().tracks.find((t) => t.name === "Music").id, start: 0 });
     return ve.describe().tracks.flatMap((t) => t.clips).find((c) => c.type === "audio").id;
   });
   const vo = await call("add_voiceover", {

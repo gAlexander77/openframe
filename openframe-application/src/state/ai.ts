@@ -26,8 +26,8 @@ import type { Rect01 } from "../lib/analysis/subject";
 import { adoptAndImport } from "./media";
 import { cutOutImage, makeMatte } from "../engine/cutout";
 import { SFX } from "../lib/sfx";
-import { BEATS_PER_BAR, detectBeats, musicStructure, type MusicStructure } from "../lib/analysis/beats";
-import { confidenceNote, gridHints, mapMusic, readMusicHints, sourceToTimeline, type MappedMusic } from "../lib/analysis/musicMap";
+import { BEATS_PER_BAR, detectBeats, mainTempo, musicStructure, type MusicStructure } from "../lib/analysis/beats";
+import { confidenceNote, gridHints, mapMusic, readMusicHints, sourceToTimeline, tempoWords, type MappedMusic } from "../lib/analysis/musicMap";
 import type { StructureHints } from "../lib/analysis/beats";
 import { HIT_KINDS, markMusicClip, MUSIC_MARKERS, type HitKind, type MusicMarkerKind } from "../lib/epic";
 import { beatHits, montage, shotsOf } from "../lib/montage";
@@ -778,12 +778,16 @@ async function readSong(clipId: Id | undefined, given: StructureHints): Promise<
  * (confidenceNote's thresholds).
  */
 export async function readMusicGrid(clipId: Id): Promise<{ grid: MusicGrid; unsure: string[] }> {
-  const { m, from } = await readSong(clipId, {});
+  const { m, from, to } = await readSong(clipId, {});
   const at = (ts: number[]) => ts.map((t) => t + from);
-  const line = fitGrid(at(m.beats), at(m.downbeats), m.bpm);
+  // One grid holds one tempo: the longest stretch's, where the song has more.
+  const main = m.tempo_changes && mainTempo(m.tempo_changes, to - from);
+  const within = (ts: number[]) => (main ? ts.filter((t) => t >= main.from && t < main.to) : ts);
+  const line = fitGrid(at(within(m.beats)), at(within(m.downbeats)), m.bpm);
   const sections = m.sections.map((s) => ({ at: +(s.start + from).toFixed(4), label: s.label }));
   const c = m.confidence;
   const unsure = [
+    ...(main ? [`the tempo changes (${tempoWords(m.tempo_changes!.map((p) => ({ ...p, at: p.at + from })))}) and a grid holds one, so it fits only the ${Math.round(main.bpm)} BPM stretch (mark the beats to follow them all)`] : []),
     ...(c.tempo < 0.5 ? ["the tempo is uncertain (tap along to set it)"] : []),
     ...(c.bars < 0.4 ? ["the bar lines are a guess (set the downbeat on a kick you hear)"] : []),
     ...(c.sections < 0.6 ? ["the parts are faint (add or remove them at the playhead)"] : []),
@@ -795,9 +799,10 @@ export async function readMusicGrid(clipId: Id): Promise<{ grid: MusicGrid; unsu
 export async function analyzeMusic(clipId?: Id, opts: { markers?: MusicMarkerKind[]; bpm?: number; first_downbeat?: number; cues?: unknown } = {}): Promise<MusicAnalysis> {
   const { m, clip, asset, from, to, whole, cached, hints } = await readSong(clipId, readMusicHints(opts));
   const fps = store.get().project.fps;
-  const note = confidenceNote(m.confidence, hints);
+  const mapped = mapMusic(m, clip, fps, from);
+  const note = confidenceNote(m.confidence, hints, mapped.tempo_changes);
   const out: MusicAnalysis = {
-    ...mapMusic(m, clip, fps, from),
+    ...mapped,
     beats_per_bar: BEATS_PER_BAR,
     source: { asset_id: asset.id, analyzed: [+from.toFixed(3), +to.toFixed(3)], whole_file: whole, cached, clip_in: +clip.in.toFixed(3), clip_speed: clip.speedCurve ? "curve" : clip.speed, ...(clip.reverse ? { reversed: true } : {}) },
     confidence: { ...m.confidence, ...(note ? { note } : {}) },

@@ -1152,7 +1152,10 @@ makes a 13 s one). Times are timeline seconds.
   section and Drop markers when asked ([[AI tools]]). The markers follow
   the music clip: trimmed, moved, split or sped up, they stay on the
   song's beats, and reading again replaces them; the tempo answered is the
-  one heard.
+  one heard. Bars are found from the whole song (kick, backbeat, chords,
+  parts) and hold back through an intro with no drums. When the tempo
+  changes or drifts, `tempo_changes` says to what and where, and the beats
+  follow it ([[ADR-165 A sound is known by its gaps, its beat and its held notes, and bars come from the whole song]]).
 - **Give the song's grid** (`set_music_grid`): when the reading is wrong
   (bars between the kicks, a drop missed), its tempo, a bar's first beat
   and its parts, kept with the file; every later reading, `mark_beats` and
@@ -1360,13 +1363,15 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
 ## Sound design and delivery
 
 - **Imported audio roles:** audio files without a known origin are analyzed
-  over their first minute. Irregular syllable energy and pauses suggest
-  dialog; sustained or regularly pulsing energy suggests music. Ambiguous
-  or unreadable audio stays unset, including its track, so it does not
+  over their first minute. Gaps between syllables with no steady beat are
+  dialog; a beat and held notes are music, sung or not. Speech over quiet
+  music is dialog. Ambience, single effects and anything ambiguous
+  or unreadable stay unset, including their track, so they do not
   silently join the music stem. The import toast and `import_media` answer
   explain the result; `update_track role` overrides it. Generated speech,
   music and effects keep their explicit roles. See
-  [[ADR-143 Clip templates repair their checks and imports classify audio conservatively]].
+  [[ADR-143 Clip templates repair their checks and imports classify audio conservatively]]
+  and [[ADR-165 A sound is known by its gaps, its beat and its held notes, and bars come from the whole song]].
 - **Fade curves** (Audio tab, beside Fade in, Fade out and Crossfade;
   `set_fades`, `set_crossfade`): Linear, Equal power, Logarithmic (fast
   rise), Exponential (slow rise) and S curve (smooth at both ends).

@@ -39,7 +39,7 @@ async (page) => {
 
   // 2. The recording, the logo, the song and the brand's font file; the brand kit.
   const [rec, logo, song, font] = await call("import_media", {
-    files: [{ src: `${media}/h264-1080p30.mp4`, name: "App recording" }, { src: `${media}/color-bars.png`, name: "Logo" }, { src: `${media}/music-30s.mp3` }, { src: `${media}/brand-font.ttf`, name: "Brand Display" }],
+    files: [{ src: `${media}/h264-1080p30.mp4`, name: "App recording" }, { src: `${media}/color-bars.png`, name: "Logo" }, { src: `${media}/beat-128.m4a` }, { src: `${media}/brand-font.ttf`, name: "Brand Display" }],
   });
   details.font = { ok: font.kind === "font" && font.font === "Brand Display" && rec.kind === "video" && song.role === "music", font };
   await call("set_brand", { name: "Lapwing", primary: "#E11D48", accent: "#22C55E", background: "#0B0B0F", text: "#FFFFFF", heading_font: "Brand Display", body_font: "Arial", logo: logo.id, url: "lapwing.example" });

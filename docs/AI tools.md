@@ -163,7 +163,12 @@ behavior, no code was copied). Beat This! (MIT) is the planned upgrade for
 downbeats and tempo changes; madmom (non-commercial models), aubio (GPL)
 and Essentia (AGPL) are ruled out ([[AI and automation]] §2.6).
 
-**Gaps.** One tempo per clip and no tempo changes; bars and song parts
+Since ADR-165 the tempo's score adds the lags of two and four beats
+(Percival and Tzanetakis 2014), a song read at half its tempo is doubled when
+kick and snare take turns on and between the beats, and the tracker follows a
+tempo that moves ([[ADR-165 A sound is known by its gaps, its beat and its held notes, and bars come from the whole song]]).
+
+**Gaps.** Bars and song parts
 are the next section's. The Beat markers card and `mark_beats` now read
 the song as `analyze_music` does (the next section) and mark its beats
 following the clip: moved, trimmed, split or sped up, the markers stay on
@@ -194,12 +199,14 @@ Beat, Bar, Phrase, section and Drop markers, one undo step.
 3. **Novelty.** At each beat, the RMS dB difference between the two bars
    after it and the two before (Foote's idea, as a moving pair of
    windows). A song changes part where it peaks.
-4. **Bars.** Parts change on bar lines, so novelty peaks of 3 dB or more
-   vote for the phase of the bar (which beat of four is the first).
-   Without them, accents decide: onset strength at the beat (a fifth
-   stronger counts one point), bass at it (2 dB) and how much the sound
-   changes there (2 dB); a phase must lead the first beat's by a point, or
-   the first beat starts bar one.
+4. **Bars.** Every bar votes alike for which beat of four is the first
+   (`barPhase`, ADR-165): the kick (what starts below 130 Hz and lasts), a
+   snare on both two and four (what starts from 1.5 to 6 kHz and lasts: a
+   kick's beater is as bright but over in 10 ms), the chord changing (twelve
+   pitch classes, two beats against two), accents, and parts starting at
+   novelty peaks of 3 dB or more. A phase must lead the first beat's by 0.2,
+   or the first beat starts bar one. Before the drums, beats are counted
+   back from the ones after them to where the sound starts.
 5. **Phrases** are every fourth bar, counted from where the parts change.
 6. **Sections** start at bar lines with novelty of 3 dB or more, at least
    four bars apart. Each is named by its loudness against the loudest
@@ -225,7 +232,7 @@ next beat's attack, so a part seemed to start a beat early. Pure test
 tones also beat against each other in patterns that repeat every few
 beats, which is why accents need a clear lead.
 
-**Gaps.** 4/4 only; one tempo; section names come from loudness alone,
+**Gaps.** 4/4 only; section names come from loudness alone,
 so a loud verse reads as a drop. Beat This! (MIT) remains the upgrade for
 downbeats in real music.
 
