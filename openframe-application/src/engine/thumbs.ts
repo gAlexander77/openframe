@@ -11,7 +11,7 @@ import { sourceForPurpose } from "./playbackProxies";
 // Separate mediabunny Inputs are used here (not the playback ones), so a
 // thumbnail scan never moves a playback decoder.
 
-import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input } from "mediabunny";
+import { ALL_FORMATS, AudioSampleSink, CanvasSink, EncodedPacketSink, Input } from "mediabunny";
 import type { Asset } from "../lib/project/types";
 import { platform } from "../platform";
 import { store } from "../state/store";
@@ -97,10 +97,10 @@ async function quiet(signal: AbortSignal) {
     signal.throwIfAborted();
   }
 }
-async function* whenQuiet(times: number[], signal: AbortSignal) {
+async function* whenQuiet(times: number[], signal: AbortSignal, near?: (t: number) => Promise<number>) {
   for (const t of times) {
     await quiet(signal);
-    yield t;
+    yield near ? await near(t) : t;
   }
 }
 
@@ -241,23 +241,39 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
       await setPoster(asset.src, poster, signal);
       bump();
     }
-    const times = Array.from({ length: count }, (_, i) => start + i * step);
-    let i = 0;
+    // A key frame decodes alone, any other needs every frame since its key: ten
+    // minutes of 4K took a minute. So the nearest key frames fill the strip
+    // first, and pictures over an eighth of a step off are then decoded again:
+    // more, and a thumbnail beside a cut shows the wrong shot.
+    const keys = new EncodedPacketSink(track), off: number[] = [];
     let lastBump = performance.now();
-    for await (const wrapped of sink.canvasesAtTimestamps(whenQuiet(times, signal))) {
-      signal.throwIfAborted();
-      if (strips.peek(src) !== strip) return;
-      if (wrapped) {
-        const bitmap = await createImageBitmap(wrapped.canvas);
-        if (signal.aborted || strips.peek(src) !== strip) { bitmap.close(); return; }
-        strip.frames[i] = bitmap;
+    const fill = async (which: number[], near?: (t: number) => Promise<number>) => {
+      let n = 0;
+      for await (const wrapped of sink.canvasesAtTimestamps(whenQuiet(which.map((i) => start + i * step), signal, near))) {
+        signal.throwIfAborted();
+        if (strips.peek(src) !== strip) return;
+        const i = which[n++];
+        if (wrapped) {
+          const bitmap = await createImageBitmap(wrapped.canvas);
+          if (signal.aborted || strips.peek(src) !== strip) { bitmap.close(); return; }
+          strip.frames[i]?.close();
+          strip.frames[i] = bitmap;
+        }
+        if (performance.now() - lastBump > 250) {
+          lastBump = performance.now();
+          bump();
+        }
       }
-      i++;
-      if (performance.now() - lastBump > 250) {
-        lastBump = performance.now();
-        bump();
-      }
-    }
+    };
+    await fill([...strip.frames.keys()], async (t) => {
+      const key = await keys.getKeyPacket(t, { metadataOnly: true });
+      const next = key && (await keys.getNextKeyPacket(key, { metadataOnly: true }));
+      const at = !key ? t : next && next.timestamp - t < t - key.timestamp ? next.timestamp : key.timestamp;
+      if (Math.abs(at - t) > step / 8) off.push(Math.round((t - start) / step));
+      return at;
+    });
+    await fill(off);
+    if (strips.peek(src) !== strip) return;
     if (poster) await keepStrip(asset, strip, width, poster);
     if (strips.peek(src) !== strip) return;
     strip.frames.forEach((f, i) => { if (i % k) f?.close(); });

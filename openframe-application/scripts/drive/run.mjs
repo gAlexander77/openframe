@@ -53,6 +53,8 @@ try {
   const page = cdp ? browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith(base)) : await browser.newPage({ viewport: { width, height } });
   if (!page) throw new Error(`No page of ${base} at ${cdp}: start the app with its debugging port (docs/Driving the app.md)`);
   if (cdp) await page.setViewportSize({ width, height });
+  // A busy machine loads the app in more than the few seconds drives allow.
+  page.setDefaultNavigationTimeout(60_000);
   // Drives find the app's own module URLs in resource timing; its default
   // 250 entries filled before /src/engine/audio.ts once the app grew (trap 31).
   await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));

@@ -112,7 +112,8 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   an installed FFmpeg with libx264; the browser clearly refuses generation
   and deletion ([[ADR-131 Playback proxies are purpose scoped and disposable cache]]).
 - Background filmstrips and waveforms, two files at a time: kept between
-  sessions, and pictures decoded only while nothing plays
+  sessions, filled from key frames first so a long file shows within seconds,
+  and pictures decoded only while nothing plays
   ([[ADR-173 Nothing in the background competes with playback]]).
 - **Hover scrub** on video cards, as in CapCut: moving across a card shows
   the frame under the pointer, with a line, from the timeline's

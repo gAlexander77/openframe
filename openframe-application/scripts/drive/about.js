@@ -29,15 +29,18 @@ async (page) => {
   details.credits = { ok: ["mediabunny", "react", "lucide-react", "tauri", "serde"].every(has) && rows.length >= 10, rows: rows.length, sample: rows.slice(0, 3) };
   details.licenses = { ok: rows.some((r) => /mediabunny.*MPL-2\.0/.test(r)) && rows.some((r) => /react\s.*MIT/.test(r)), };
   await dialog.screenshot({ path: "scratch/about.png" });
-  await dialog.getByRole("button", { name: /Read the license/ }).click();
-  await dialog.getByRole("button", { name: /Source code/ }).click();
-  await dialog.getByRole("button", { name: /User guide/ }).click();
-  await dialog.getByRole("button", { name: /Third-party licenses/ }).click();
-  const opened = await page.evaluate(() => window.__opened);
-  details.links = {
-    ok: opened.length === 4 && opened[0] === "https://www.gnu.org/licenses/gpl-3.0.html" && opened[1] === "https://github.com/gAlexander77/openframe" && opened[2].endsWith("/docs/User%20guide.md") && opened[3].endsWith("/docs/Third-party%20licenses.md"),
-    opened,
-  };
+  // The desktop app opens links in the person's own browser: not from a drive.
+  if (!(await page.evaluate(() => "__TAURI_INTERNALS__" in window))) {
+    await dialog.getByRole("button", { name: /Read the license/ }).click();
+    await dialog.getByRole("button", { name: /Source code/ }).click();
+    await dialog.getByRole("button", { name: /User guide/ }).click();
+    await dialog.getByRole("button", { name: /Third-party licenses/ }).click();
+    const opened = await page.evaluate(() => window.__opened);
+    details.links = {
+      ok: opened.length === 4 && opened[0] === "https://www.gnu.org/licenses/gpl-3.0.html" && opened[1] === "https://github.com/gAlexander77/openframe" && opened[2].endsWith("/docs/User%20guide.md") && opened[3].endsWith("/docs/Third-party%20licenses.md"),
+      opened,
+    };
+  }
   await page.keyboard.press("Escape");
   details.closes = { ok: (await page.locator("dialog.about-dialog").count()) === 0 };
 
