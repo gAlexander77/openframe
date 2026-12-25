@@ -1,7 +1,23 @@
 # Next agent handoff - OpenFrame
 
-**Updated:** 2026-12-24. This is the current owner direction for the next
+**Updated:** 2026-12-25. This is the current owner direction for the next
 Claude Code or Codex pickup. Read it before resuming previous tasks.
+
+## State at 2026-12-25
+
+- **The owner asked** for the app to go on becoming the best editor it can be.
+  The round took the limits written down after the last one and set a finish
+  line of six points ([[History]], this date): tracked masks that grow and turn,
+  a queue that outlives the app, transparent headless renders, faster ProRes and
+  DNxHR, optical flow that stops tearing, and the desktop checks nobody had run.
+- **Firefox is a browser we now test** (`run.mjs --browser firefox`). Safari is
+  not: Playwright's WebKit for Windows cannot run the app, so it takes a Mac.
+- **H.264 files exported in Firefox before this are faulty** (a bad header, and
+  each picture one frame late). Export them again. Files from the desktop app,
+  Edge and Chrome were right.
+- **mediabunny stays at 1.61.6 on purpose.** Later versions change how decode
+  times are written ([[Web media engine]], 4.6).
+- **Which drives cannot pass in the desktop app** is in [[Driving the app]].
 
 ## State at 2026-12-24, second round
 
@@ -27,7 +43,7 @@ Claude Code or Codex pickup. Read it before resuming previous tasks.
   full run: one that
   has reloaded edited files hands a drive a second copy of them (`monitor-mute`
   and `film5-layout` fail on it), and one left running for half a day kept a
-  processor core busy. The `sizes-` sweeps, `generate-music` and
+  processor core busy (it watched `scratch/`; fixed on 2026-12-25). The `sizes-` sweeps, `generate-music` and
   `voice-review-fixes` take over four minutes each.
 - **Known limits, and what was not tried,** are in [[Roadmap]], "Left from the
   2026-12-24 round" and the entry after it.

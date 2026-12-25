@@ -68,6 +68,7 @@ async function render(p: Project, k: Compound, strip: Filmstrip, session: number
   const view = compoundView(p, k.id);
   const h = THUMB_H;
   const w = Math.min(512, Math.max(2, Math.round(h * strip.aspect)));
+  if (comp?.lost) { comp.dispose(); comp = null; warm = null; }
   comp ??= new Compositor(new OffscreenCanvas(w, h));
   // Shaders compile off the main thread before the first frame needs them.
   await (warm ??= comp.warm().catch(() => undefined));

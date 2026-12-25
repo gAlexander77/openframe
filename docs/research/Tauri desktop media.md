@@ -814,7 +814,7 @@ The test machine is Windows 11 Pro with an RTX 5080 and has the Microsoft HEVC, 
 
 - **JS heap is capped at about 4 GB per renderer** (V8 pointer-compression cage; 4192 MB measured). `ArrayBuffer`s live outside that heap but count toward renderer memory. Keep big buffers in Rust and frames on the GPU.
 - `VideoFrame`s pin decoder or GPU surfaces. Close them deterministically ([[Conventions]] rule 9).
-- On hybrid laptops the GPU process may run on the iGPU. Chromium's `--force_high_performance_gpu` exists *(unverified in WebView2)*. Otherwise users pick the GPU per app in Windows Graphics settings.
+- On hybrid laptops the GPU process may run on the iGPU. It does: WebView2 ignores `powerPreference` for WebGL and WebGPU alike, and obeys Chromium's `--force_high_performance_gpu` *(measured 2026-12-25, [[ADR-177 The desktop app asks Windows for the fast GPU]])*. Otherwise users pick the GPU per app in Windows Graphics settings.
 - Development-only flags in Microsoft's list: `--ignore-gpu-blocklist`, `--disable-gpu` (repro), `--disable-background-timer-throttling`, `--enable-logging`, `--log-net-log`. Chromium also has `--disable-renderer-backgrounding` and `--disable-backgrounding-occluded-windows` *(not in Microsoft's list)*.
 
 ### 6.3 Debug port for Playwright and CDP (verified)

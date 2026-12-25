@@ -354,7 +354,10 @@ function sceneA(): Promise<Scene> {
 // ---- rendering ------------------------------------------------------------------------
 
 let comp: Compositor | null = null;
-const compositor = () => (comp ??= new Compositor(new OffscreenCanvas(2, 2)));
+function compositor() {
+  if (comp?.lost) { comp.dispose(); comp = null; warming = null; }
+  return (comp ??= new Compositor(new OffscreenCanvas(2, 2)));
+}
 
 function sceneAsset(sc: Scene): Asset {
   return { id: sc.key, kind: "image", name: sc.key, src: sc.key, duration: 0, width: sc.width, height: sc.height, hasVideo: true, hasAudio: false };

@@ -2679,3 +2679,69 @@ LUT whenever the editor let go of the cache; closing the app during a master
 left its two part files; a lost GPU context gave a transparent export black
 frames; four blend modes went past white; in the browser, a picked file that
 could not be kept, or was still being copied, was lost without a word.
+
+## 2026-12-25 - The limits the last round left
+
+The owner's goal for the app is the best editor it can be. A goal like that has
+no end, so the round took the limits the last one had written down and set a
+finish line: six points, each done and measured, or not done.
+
+**The export queue outlives the app, and a render can be transparent**
+([[ADR-168 Mastering codecs, transparent files and an export queue]]). Closing
+the window lost every waiting export.
+
+**A collected project brings its fonts**, so it looks the same on a computer
+that lacks them.
+
+**A long file's thumbnails show within seconds** ([[ADR-173 Nothing in the
+background competes with playback]]): ten minutes of 4K filled its strip in 2.5
+s, not 41. Every place gets the nearest key frame first, and the exact picture
+after.
+
+- **A shortcut that is almost right shows at a cut.** Taking any key frame
+  within half a step gained nothing and showed the wrong shot.
+
+**Firefox, tried for the first time.** The drives take `--browser firefox`.
+Files exported there had a malformed header and every picture one frame late,
+opening a project froze the page for up to 19 s, and upright letters in a
+vertical title had their marks in the wrong corner.
+
+- **A player that forgives hides a broken file.** FFmpeg played the bad header
+  without a word. Reading the bytes found it, and comparing each frame's number
+  found the other.
+- **Look for the fix upstream before writing one.** Both export faults were
+  repaired in a patch release two versions on.
+
+**Every drive, in the real desktop app.** Until now a handful had been. Most of
+what failed there was the drives': many wait for a browser's file picker or
+download, or look for the project in a browser's storage ([[Driving the app]]).
+Two drives that missed real time there and never in the browser led to the find
+of the round.
+
+**The desktop app ran on the slow graphics chip**
+([[ADR-177 The desktop app asks Windows for the fast GPU]]). Exports are 1.5 times
+as fast on the other, and a background is removed 1.8 times as fast. A driver
+that stopped left the viewer black until a restart; it comes back by itself now.
+
+- **One drive's leftovers are the next one's failure.** The desktop app keeps
+  its settings; `run.mjs` puts them aside for the drive and back after it.
+
+- **Ask the running app what it runs on.** The code asked for the fast chip and
+  the browser drives got it, so everybody believed it.
+- **Writing down a claim is when to check it.** "The compositor recovers from a
+  lost context" was a sentence in the ADR until it was tried.
+
+**The dev server kept a core or two busy** reading the test app's browser cache,
+which it watched for changes. A request took 320 ms, not 3, so drives timed out,
+and for hours that looked like a loaded machine.
+
+- **An edit that matched nothing says nothing.** The first fix was never written,
+  and a quiet minute looked like proof of it. Read the diff, and measure the
+  cause (the files watched), not only the effect.
+
+**A guide is code, so run it.** The `epic_edit` playbook had been read many
+times and never followed. Five of its steps failed as written.
+
+**A locked track holds against every control**
+([[ADR-152 One check guards locked tracks, and set_param writes only what
+reopens]]), and a compound clip takes a clip and its matte together or neither.

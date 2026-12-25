@@ -51,9 +51,9 @@ const browser = cdp ? await engines.chromium.connectOverCDP(cdp) : other ? await
   headless: true,
   args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--force_high_performance_gpu"],
 });
-let result;
+let result, page, settings;
 try {
-  const page = cdp ? browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith(base)) : await browser.newPage({ viewport: { width, height } });
+  page = cdp ? browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith(base)) : await browser.newPage({ viewport: { width, height } });
   if (!page) throw new Error(`No page of ${base} at ${cdp}: start the app with its debugging port (docs/Driving the app.md)`);
   if (cdp) await page.setViewportSize({ width, height });
   // A busy machine loads the app in more than the few seconds drives allow.
@@ -68,8 +68,24 @@ try {
   // Drives written for an attached page (the desktop WebView) start with a
   // reload, which needs a page already on the app.
   await page.goto(`${base}/`);
+  // The desktop app keeps its settings from one drive to the next, where a
+  // browser starts clean: put them aside, and back afterwards.
+  if (cdp) {
+    settings = await page.evaluate(() => {
+      const kept = { ...localStorage };
+      localStorage.clear();
+      return kept;
+    });
+    await page.goto(`${base}/`);
+  }
   result = await drive(page);
 } finally {
+  if (settings) {
+    await page.evaluate((kept) => {
+      localStorage.clear();
+      for (const [k, v] of Object.entries(kept)) localStorage.setItem(k, v);
+    }, settings).catch((e) => console.error("the app's settings were not put back:", e.message));
+  }
   await browser.close();
 }
 

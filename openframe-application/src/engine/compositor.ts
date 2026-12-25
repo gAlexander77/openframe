@@ -280,6 +280,11 @@ export class Compositor {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   }
 
+  /** The graphics driver stopped, and this one draws nothing any more. */
+  get lost() {
+    return this.gl.isContextLost();
+  }
+
   get memoryBytes() {
     const fullTargets = [...this.levels, ...this.baked, ...this.matteTargets].reduce((n, level) => n + level.length, 0) + (this.flood ? 2 : 0) + (this.masked ? 1 : 0) + (this.straight ? 1 : 0);
     const targets = (fullTargets * 4 + (this.accum ? 8 : 0) + (this.shown ? 4 : 0) + (this.i420 ? 1.5 : 0)) * this.width * this.height;

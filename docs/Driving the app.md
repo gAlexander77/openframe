@@ -45,6 +45,18 @@ serves both ([[ADR-081 The app and the website each have a folder, the docs stay
   any other, in the open desktop app with `--cdp http://127.0.0.1:9222`. Give
   that app its own folders first (`appDirectoriesOverride`, below): drives
   leave projects behind.
+  **What cannot pass there** (every drive was run in it on 2026-12-25): one that
+  waits for a browser's file picker or download, or reads the project from a
+  browser's storage (`project-backups`, `project-file`, `project-lifecycle`,
+  `project-races`, `compound-clips`, `folder-import`, `interchange`,
+  `marker-export` and the `export-` drives that save by download), one that
+  checks the browser build's own words (`proxies-ui`, `mcp-io-surface`) or
+  plays the desktop app itself (`window-header`), and
+  one that hands Rust a file by its web address (`mp3-timing`,
+  `find-highlights`, `memory-long-media`): the desktop app only ever gets
+  paths, and by its path the same MP3 is exact. An export with no save dialog
+  goes to the user's `Videos\OpenFrame`, whatever folders the app was given:
+  delete what a run leaves there, and nothing else.
 - **This page**: the desktop app over WebView2's debug port. Anything that
   crosses IPC: the `media:` protocol, projects, exports, FFmpeg proxies,
   OS drops.
@@ -74,7 +86,7 @@ and Linux WebKitGTK do not, and have no equivalent of this page yet.
    and add:
 
    ```json
-   "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=9222"
+   "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --force_high_performance_gpu --remote-debugging-port=9222"
    ```
 
    The first two are what the webview gets by default; the setting replaces

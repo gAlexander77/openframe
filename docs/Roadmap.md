@@ -13,11 +13,11 @@ None.
 
 - **Desktop check of the 2026-10-16 features**: most of the CapCut parity
   pass was verified in the web build only. Text to speech, export and the
-  MCP tools have since run in the desktop app (2026-10-17); still to check
-  there: the microphone permission (voiceover), the camera and screen
-  capture permissions (Record), the EyeDropper API (color fields' pipette),
-  WebGPU background removal and installed fonts (Local Font Access in
-  WebView2).
+  MCP tools have since run in the desktop app (2026-10-17), and the pipette,
+  background removal and installed fonts too (2026-12-25, the fonts with the
+  permission given over the debug port). Still to check there, as WebView2 asks
+  a person first: the microphone (voiceover), the camera and the screen
+  (Record).
 - **A packaged release** when the owner asks: installer, signing, release
   notes ([[Release preparation]]). The rename is done and the source is
   public ([[Renaming]]); CI runs the gates when the owner starts it

@@ -72,8 +72,23 @@ export function PlayerPanel() {
   const [box, setBox] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
-    player.attach(canvasRef.current);
-    return () => player.attach(null);
+    const canvas = canvasRef.current!;
+    // The graphics driver stopped (a reset, an update, its memory full): what
+    // was on the GPU is gone, and the viewer starts again once it is back.
+    // Unless the loss is answered here, the browser never gives it back.
+    const lost = (e: Event) => e.preventDefault();
+    const back = () => {
+      player.attach(null);
+      player.attach(canvas);
+    };
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", back);
+    player.attach(canvas);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", back);
+      player.attach(null);
+    };
   }, []);
 
   useEffect(() => {

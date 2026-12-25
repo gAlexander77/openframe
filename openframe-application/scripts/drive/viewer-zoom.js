@@ -38,10 +38,12 @@ async (page) => {
   details.zoomAtPointer = { ok: zoomed.width > before.width * 1.1 && Math.abs(u2 - u) < 0.005 && Math.abs(v2 - v) < 0.005, u, u2, v, v2 };
 
   // The wheel pans; a middle drag pans.
+  // By what the event says: on a scaled display the desktop app gets more.
+  await page.evaluate(() => addEventListener("wheel", (e) => { window.__wheeled = e.deltaY; }, { once: true, capture: true }));
   await page.mouse.wheel(0, 120);
   await page.waitForTimeout(80);
-  const wheeled = await frame();
-  details.wheelPans = { ok: Math.abs(wheeled.y - (zoomed.y - 120)) < 2 && Math.abs(wheeled.width - zoomed.width) < 1 };
+  const wheeled = await frame(), by = await page.evaluate(() => window.__wheeled);
+  details.wheelPans = { ok: by > 0 && Math.abs(wheeled.y - (zoomed.y - by)) < 2 && Math.abs(wheeled.width - zoomed.width) < 1, by };
   await page.mouse.move(cx, cy);
   await page.mouse.down({ button: "middle" });
   await page.mouse.move(cx + 80, cy + 30, { steps: 4 });

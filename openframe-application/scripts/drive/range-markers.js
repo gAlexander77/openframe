@@ -10,7 +10,8 @@ async (page) => {
     return ve.project().markers[0].id;
   });
   const details = {};
-  await page.locator(".tl-marker").first().dblclick();
+  // Its right half: at frame 0 the timeline's corner covers the left one.
+  await page.locator(".tl-marker").first().dblclick({ position: { x: 8, y: 4 } });
   await page.getByRole("textbox", { name: "Marker duration", exact: true }).fill("1.5s");
   await page.getByRole("switch", { name: "Chapter", exact: true }).check();
   await page.getByRole("button", { name: "Save marker", exact: true }).click();

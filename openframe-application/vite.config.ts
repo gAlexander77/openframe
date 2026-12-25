@@ -54,6 +54,8 @@ export default defineConfig({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    watch: { ignored: ["**/src-tauri/**"] },
+    // scratch/ holds the test apps' browser profiles: every write to their
+    // caches had Vite read whole folders again.
+    watch: { ignored: ["**/src-tauri/**", "**/scratch/**"] },
   },
 });
