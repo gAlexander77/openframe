@@ -580,7 +580,7 @@ export async function makeShort(a: ShortRequest): Promise<ShortAnswer> {
     const quiet = (e: unknown) => { signal.throwIfAborted(); notes.push(e instanceof Error ? e.message : String(e)); return undefined; };
     // Three readings of one recording, none of which edits: side by side.
     const [cuts, silences, heard] = await Promise.all([
-      knownCuts(media.src) ?? each((c) => analyzeScenes(c.id)).then((all) => all.flatMap((s) => s?.cuts ?? [])),
+      knownCuts(media) ?? each((c) => analyzeScenes(c.id)).then((all) => all.flatMap((s) => s?.cuts ?? [])),
       media.hasAudio && !a.keep_pauses ? each((c) => analyzeSilences(c.id, { minSilence: style.pause, padding: 0.1 })) : [],
       media.hasAudio ? each((c) => hearClip(store.get().project, c, {}, signal)) : [],
     ]);

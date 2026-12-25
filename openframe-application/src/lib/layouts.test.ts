@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { applyLayout, coverCell, LAYOUTS, layoutCells } from "./layouts";
 import { createColorClip, createProject, createTrack } from "./project/defaults";
+import type { VisualClip } from "./project/types";
+import { layerAt } from "./render/plan";
+import { fittedSize } from "./render/size";
 
 describe("layout cells", () => {
   for (const [width, height] of [[1920, 1080], [1080, 1920], [1080, 1080], [1080, 1350]]) {
@@ -38,6 +41,39 @@ describe("layout cells", () => {
     expect(() => applyLayout(p, [b.id, a.id], "pip-top-right")).toThrow(/main-track clip stays underneath/);
     const split = applyLayout(p, [b.id, a.id], "split-vertical");
     expect(split.tracks.find(t => t.main)!.clips.map(c => c.id)).toEqual([a.id, after.id]);
+  });
+  it("centers a cell on the point asked for, and follows it, never past the picture's edge", () => {
+    const cell = { x: 0, y: 960, w: 1080, h: 960 }, source = { w: 1080, h: 607.5 };
+    // What the cell shows: its window over the picture, and where that lands.
+    const seen = (f: ReturnType<typeof coverCell>) => ({ x: (f.crop.left + 1 - f.crop.right) / 2, w: 1 - f.crop.left - f.crop.right, at: (0.5 + f.x) * 1080 + ((f.crop.left + 1 - f.crop.right) / 2 - 0.5) * source.w * f.scale });
+    const near = seen(coverCell(source, cell, 1080, 1920, { x: 0.45, y: 0.5 }));
+    expect(near.x).toBeCloseTo(0.45);
+    expect(near.at).toBeCloseTo(540);
+    const edge = seen(coverCell(source, cell, 1080, 1920, { x: 0.02, y: 0.5, zoom: 1.5 }));
+    expect(edge.x).toBeCloseTo(edge.w / 2);
+    expect(edge.at).toBeCloseTo(540);
+    const p = createProject(); const a = createColorClip("red", 0, 60), b = createColorClip("blue", 0, 60);
+    p.tracks = [a, b].map(c => ({ ...createTrack("video", "Picture"), clips: [c] }));
+    const q = applyLayout(p, [a.id, b.id], "split-vertical", { focus: [{ clip_id: a.id, x: 0.3, y: 0.5 }, { clip_id: a.id, x: 0.6, y: 0.5, at: 1 }] });
+    const followed = q.tracks.flatMap(t => t.clips).find(c => c.id === a.id)! as VisualClip;
+    // As drawn: the window the mask leaves stays on the cell all the way.
+    const window = (f: number) => {
+      const l = layerAt(q, followed, f)!, size = fittedSize(q, followed);
+      return { on: l.x * q.width + l.mask!.x * size.w * l.scale, wide: l.mask!.width * size.w * l.scale, point: 0.5 + l.mask!.x };
+    };
+    const [was, half, now] = [0, 15, 30].map(window);
+    expect(was.point).toBeCloseTo(0.3);
+    expect(half.point).toBeCloseTo(0.45);
+    expect(now.point).toBeCloseTo(0.6);
+    expect(half.on).toBeCloseTo(was.on);
+    expect(now.on).toBeCloseTo(was.on);
+    expect(now.wide).toBeCloseTo(was.wide);
+    // Solid up to the cell's own edge: the mask's soft edge lies outside it.
+    const cellWide = layoutCells("split-vertical", 2, q.width, q.height)[0].w, soft = 0.002 * fittedSize(q, followed).w * layerAt(q, followed, 0)!.scale;
+    expect(was.wide).toBeCloseTo(cellWide + soft);
+    expect(followed.crop).toMatchObject({ left: 0, right: 0 });
+    expect(() => applyLayout(p, [a.id, b.id], "split-vertical", { animate: "slide", focus: [{ clip_id: a.id, x: 0.3, y: 0.5 }] })).toThrow(/animate none/);
+    expect(() => applyLayout(p, [a.id, b.id], "split-vertical", { focus: [{ clip_id: "nope", x: 0.3, y: 0.5 }] })).toThrow(/not in clip_ids/);
   });
   it("adds editable borders and entrance keys atomically", () => {
     const p = createProject(); const a = createColorClip("red", 0, 30), b = createColorClip("blue", 0, 30);

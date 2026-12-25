@@ -352,7 +352,9 @@ step names its number (`step 2 (set_animation): no clip with id nope`).
 cell, `contain` shows the whole picture centered in it (screen
 recordings), with `background` (a CSS color) filling the cell behind it as
 an editable shape. The Layout tracks go directly above the highest of the
-chosen clips' tracks, so titles already above them stay on top.
+chosen clips' tracks, so titles already above them stay on top. `focus`
+`[{clip_id, x, y, at?, zoom?}]` centers a cell on a point of its picture
+instead of the middle; several with `at` are followed.
 
 `set_sound`'s `compressor` evens out a video's or audio clip's sound: `{"clip_ids":
 [...], "compressor": {"preset": "voice"}}` (voice, gentle, strong or off), with threshold,
@@ -610,9 +612,10 @@ Epic edits ([[Features]], Epic edits), music-synced montages in a few calls:
   `first_downbeat` (a bar's first beat; with `bpm`, the whole grid) and
   `cues` (`[{at, label}]`, each part to the next; a drop cue after another
   part is a drop).
-- `cut_to_beats` `{media: [{asset_id, in?, beats?}], grid?, beats?,
-  every?, pattern?, start?, end?}`: shots end to end on the main track,
-  every cut on a beat, bar or phrase.
+- `cut_to_beats` `{media: [{asset_id, in? | hit?, hit_beat?, speed?,
+  beats?}], grid?, beats?, every?, pattern?, start?, end?}`: shots end to
+  end on the main track, every cut on a beat, bar or phrase; `hit` puts
+  that source second on a beat inside the shot.
 - `add_beat_hits` `{effect | effects, times? | at_cuts? | marker_label?,
   every?, from?, to?, duration?, intensity?}`: flash, zoom, shake,
   rgbSplit, glow or zoomBlur hits on a Hits track; at most three flashes

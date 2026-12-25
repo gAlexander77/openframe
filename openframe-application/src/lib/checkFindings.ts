@@ -65,6 +65,7 @@ const GROUP: Record<string, CheckGroup> = {
   media_missing: "timing",
   callout_off_frame: "timing",
   source_upscaled: "timing",
+  stray_frames: "timing",
   cuts_off_beat: "timing",
   no_beat_grid: "timing",
   no_sound: "sound",
@@ -231,7 +232,7 @@ function words(f: Finding, name: string, inCompound: boolean, caption: boolean, 
       return {
         title: "Black gap on the main track",
         detail: secs ? `${secs} s of black where nothing plays.` : undefined,
-        action: "Right-click the gap on the main track and choose Close gap, or fill it with a clip.",
+        action: "Right-click the gap on the main track and choose Close gap, or fill it with a clip. If the black is meant, put a black color clip there.",
       };
     }
     case "black_at_end": {
@@ -256,6 +257,14 @@ function words(f: Finding, name: string, inCompound: boolean, caption: boolean, 
         title: word ? `A cut goes through “${word}”` : "A cut goes through a word",
         detail: lost ? `About ${lost} s of the word is left out.` : undefined,
         action: "Drag that edge of the clip out until the whole word is heard, or trim it further so the word is gone.",
+      };
+    }
+    case "stray_frames": {
+      const frames = num(m, /shows (\d+) frames?/), edge = num(m, /another shot at its (start|end)/);
+      return {
+        title: `${name} flashes another shot at its ${edge ?? "edge"}`,
+        detail: frames ? `Its file cuts to a different shot there, and ${frames} ${frames === "1" ? "frame" : "frames"} of it show.` : undefined,
+        action: `Drag with the Slip tool until the ${edge ?? "edge"} shows one shot, or trim that edge past the cut.`,
       };
     }
     case "source_upscaled":

@@ -668,7 +668,9 @@ it, shows every other piece a little larger, so the jump cuts look meant;
 **Cut to the beat:** mark the beats of your music with **Beat markers**.
 Then select clips on the timeline, or check videos and pictures in Media,
 and choose **Cut clips to beat**: they become one run of shots with every
-cut on a beat (or every 2 or 4, in the card's settings). **Add beat hits**
+cut on a beat (or every 2 or 4, in the card's settings). Set **On the
+beat** to **Cuts and action** to also put the moment something hits in each
+video on a beat. **Add beat hits**
 puts a zoom, a flash or a shake on every marked beat; choosing it again
 replaces them.
 

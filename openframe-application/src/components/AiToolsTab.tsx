@@ -378,6 +378,7 @@ function BeatSettings() {
     <>
       <Segmented label="Marker on" value={s.every} options={[[1, "Every beat"], [2, "Every 2"], [4, "Every 4"]]} onChange={(v) => set({ every: v })} />
       <Segmented label="Cut clips every" value={s.cut} options={[[1, "Beat"], [2, "2 beats"], [4, "4 beats"]]} onChange={(v) => set({ cut: v })} />
+      <Segmented label="On the beat" value={s.land} options={[["cut", "Cuts"], ["action", "Cuts and action"]]} onChange={(v) => set({ land: v })} />
       <Segmented label="Beat hit" value={s.hit} options={[["zoom", "Zoom"], ["flash", "Flash"], ["shake", "Shake"]]} onChange={(v) => set({ hit: v })} />
     </>
   );
@@ -391,7 +392,7 @@ function BeatActions() {
   const why = !beats ? "Mark the beats of your music first" : n ? null : "Select clips on the timeline, or tick videos and pictures in Media";
   return (
     <div className="ai-more">
-      <button className="btn" disabled={!!why} data-tip={why ?? `${n} ${n === 1 ? "shot" : "shots"}, one after another on the beat`} onClick={() => cutToBeat(from)}>Cut clips to beat</button>
+      <button className="btn" disabled={!!why} data-tip={why ?? `${n} ${n === 1 ? "shot" : "shots"}, one after another on the beat`} onClick={() => void cutToBeat(from)}>Cut clips to beat</button>
       <button className="btn" disabled={!beats} data-tip={beats ? "An effect on every marked beat" : why!} onClick={hitTheBeats}>Add beat hits</button>
       {why && beats && <p className="ai-hint">{why}.</p>}
     </div>

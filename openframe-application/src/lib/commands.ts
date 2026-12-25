@@ -72,7 +72,7 @@ import { alignClips, ALIGNS, distributeClips, enlargement, frameClips, frameMove
 import { MASK_SHAPES, maskReach, newMask, sizeForAspect, type MaskShape } from "./mask";
 import { cropClips, cropToRatio, CROP_RATIOS, MIN_CROP, validCrop, type CropRatio } from "./crop";
 import { cutMusic, MAX_CROSSFADE, MUSIC_CROSSFADE, MusicCutError, repeatMusic, setCrossfade, type MusicCut } from "./musicCut";
-import { addBeatHits, addCinematicBars, cutToBeats, EpicError, fitMusic, HIT_KINDS, isEffectTrack, markMusicClip, MAX_FLASHES_PER_SECOND, MUSIC_MARKERS, SECTION_NAMES, setSpeedRamp, type BeatHits, type CinematicBars, type CutToBeats, type FitMusic, type HitKind, type MusicMarkerKind, type SpeedRamp } from "./epic";
+import { addBeatHits, addCinematicBars, cutToBeats, EpicError, fitMusic, HIT_KINDS, isEffectTrack, layerTrack, markMusicClip, MAX_FLASHES_PER_SECOND, MUSIC_MARKERS, SECTION_NAMES, setSpeedRamp, type BeatHits, type CinematicBars, type CutToBeats, type FitMusic, type HitKind, type MusicMarkerKind, type SpeedRamp } from "./epic";
 import { gridStructure, readMusicGrid, sourceToTimeline } from "./analysis/musicMap";
 import { isDialog } from "./analysis/balance";
 import { KINETIC_ORDERS, KINETIC_UNITS } from "./kinetic";
@@ -347,6 +347,9 @@ function landingTrack(p: Project, clip: Clip, trackId?: unknown): [Project, Id] 
     const r = roleTrack(p, assetRole(ops.getAsset(p, clip.assetId)), clip.start, clip.duration);
     return [r.project, r.trackId];
   }
+  // Below a layout's cell or a cutaway, a grade missed that picture.
+  const over = clip.type === "adjustment" ? layerTrack(p, clip.start, ops.clipEnd(clip)) : null;
+  if (over) return over;
   const media = clip.type === "video" || clip.type === "image";
   const main = ops.mainTrack(p);
   if (media && !main.locked && ops.rangeFree(main, clip.start, clip.duration)) return [p, main.id];
@@ -1156,7 +1159,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "add_adjustment_clip",
-    description: "Add an adjustment layer: its color settings, filter and effects apply to every layer below it for its duration.",
+    description: "Add an adjustment layer: its color settings, filter and effects apply to every layer below it for its duration. Without track_id it goes over all the footage of that time and under the titles.",
     input: S.obj({ start: S.num("Seconds", { minimum: 0 }), duration: S.num("Seconds", { minimum: 0.001 }), track_id: S.str("Track id") }, ["start", "duration"]),
     run: (p, a) => {
       const clip = createAdjustmentClip(f(p, a.start), span(p, a.start, a.duration));
@@ -1172,9 +1175,14 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "delete_clips",
-    description: "Remove clips. ripple=true closes the gaps they leave on their tracks.",
+    description: "Remove clips. ripple=true closes the gaps they leave on their tracks. A track this empties goes too, except the main one.",
     input: S.obj({ clip_ids: S.ids("Clips to remove"), ripple: S.bool("Close the gaps") }, ["clip_ids"]),
-    run: (p, a) => ops.deleteClips(p, a.clip_ids as Id[], a.ripple === true),
+    run: (p, a) => {
+      const next = ops.deleteClips(p, a.clip_ids as Id[], a.ripple === true);
+      // Only those it emptied: one made empty is waiting for its clips.
+      const empty = new Set(p.tracks.filter((t) => !t.clips.length).map((t) => t.id));
+      return next === p ? p : { ...next, tracks: next.tracks.filter((t) => t.main || t.clips.length || empty.has(t.id)) };
+    },
   },
   {
     name: "move_clip",
@@ -1724,6 +1732,7 @@ export const COMMANDS: Command[] = [
       animate: S.str("Entrance over 0.4 seconds, clipped to clip duration; default none", { enum: ["none", "slide", "scale"] }),
       fit: S.str("cover (default): fill each cell, cropping the picture; contain: the whole picture, centered in its cell (the PIP's full-frame picture always covers)", { enum: ["cover", "contain"] }),
       background: S.str("With fit contain: a CSS color filling each cell behind its picture, as an editable shape"),
+      focus: { type: "array", description: "What each cell shows instead of its picture's middle: a point of that clip's picture, which the cell centers on as far as the picture reaches. Several for one clip, with at, are followed in straight lines: a player at the edge of a wide shot stays in its panel. With fit cover and animate none", items: S.obj({ clip_id: S.str("One of clip_ids"), x: S.num("Fraction across its picture", { minimum: 0, maximum: 1 }), y: S.num("Fraction down its picture", { minimum: 0, maximum: 1 }), at: S.num("Timeline seconds the point is centered at", { minimum: 0 }), zoom: S.num("Shows less of the picture, larger; the clip's first point's zoom holds for all of it (default 1)", { minimum: 1, maximum: 8 }) }, ["clip_id", "x", "y"]) },
     }, ["clip_ids", "layout"]),
     run: (p, a) => commandError(() => applyLayout(p, a.clip_ids as string[], a.layout as Layout, a as LayoutOptions)),
   },
@@ -3148,7 +3157,7 @@ export const COMMANDS: Command[] = [
   {
     name: "cut_to_beats",
     description:
-      "Cut a montage to the music in one call: lay shots end to end on the main track so every cut lands on the beat grid. The grid is the Beat markers (from analyze_music with markers [\"beats\"]), Bar or Phrase markers (grid bars or phrases, from analyze_music with markers [\"bars\"] or [\"phrases\"]), or beats: your own timeline seconds. Each shot lasts `every` grid steps (default 2 beats, or 1 bar or phrase), or the steps in `pattern` in turn ([4, 4, 2, 2, 1, 1] speeds up), or its own `beats`. The first shot starts at `start`; when no grid point is there, the first one after it counts as beat one, so an intro stays inside the first shot. A shot reads its media from `in` (default: where the last shot of the same file ended, so one long clip gives many different shots), slid back inside the file if it would run past the end; media too short for its slot ends on an earlier grid point. Stops when the shots or the grid run out, or at `end` (an explicit end is also the final boundary, so the last shot can cover the score's ring-out); clips already there are overwritten. Video shots are muted (mute false keeps their sound). Example: {\"media\": [{\"asset_id\": \"a_1\"}, {\"asset_id\": \"a_2\", \"in\": 3}, {\"asset_id\": \"a_1\", \"beats\": 4}], \"pattern\": [2, 2, 1, 1]}.",
+      "Cut a montage to the music in one call: lay shots end to end on the main track so every cut lands on the beat grid. The grid is the Beat markers (from analyze_music with markers [\"beats\"]), Bar or Phrase markers (grid bars or phrases, from analyze_music with markers [\"bars\"] or [\"phrases\"]), or beats: your own timeline seconds. Each shot lasts `every` grid steps (default 2 beats, or 1 bar or phrase), or the steps in `pattern` in turn ([4, 4, 2, 2, 1, 1] speeds up), or its own `beats`. The first shot starts at `start`; when no grid point is there, the first one after it counts as beat one, so an intro stays inside the first shot. A shot reads its media from `in` (default: where the last shot of the same file ended, so one long clip gives many different shots), slid back inside the file if it would run past the end; media too short for its slot ends on an earlier grid point. Stops when the shots or the grid run out, or at `end` (an explicit end is also the final boundary, so the last shot can cover the score's ring-out); clips already there are overwritten. Video shots are muted (mute false keeps their sound). An action edit puts the moment of contact on the beat rather than the cut: give hit instead of in, the source second a blow lands or a ball is struck (preview_media with shots lists each shot's impacts), and the shot starts as much earlier as it needs. Example: {\"media\": [{\"asset_id\": \"a_1\"}, {\"asset_id\": \"a_2\", \"in\": 3}, {\"asset_id\": \"a_1\", \"hit\": 21.4, \"beats\": 4}], \"pattern\": [2, 2, 1, 1]}.",
     input: S.obj(
       {
         media: {
@@ -3159,6 +3168,9 @@ export const COMMANDS: Command[] = [
               asset_id: S.str("Video or picture asset id (import_media)"),
               in: S.num("Source seconds the shot starts at (default: where this media's previous shot ended, else 0)", { minimum: 0 }),
               beats: { type: "integer", minimum: 1, description: "Grid steps this shot lasts, overriding pattern and every" },
+              hit: S.num("Instead of in: the source second that lands on a grid point inside the shot", { minimum: 0 }),
+              hit_beat: { type: "integer", minimum: 0, description: "The grid point hit lands on, counted from the shot's cut, which is 0 (default the middle one: 1 of 2 or 3 steps, 2 of 4)" },
+              speed: S.num("Playing speed of this shot (default 1)", { minimum: 0.1, maximum: 10 }),
             },
             ["asset_id"],
           ),

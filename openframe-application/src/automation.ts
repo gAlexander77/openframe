@@ -58,6 +58,7 @@ import { sourceFrames } from "./engine/analyze";
 import { checkProject, type CheckKind } from "./lib/designCheck";
 import { measureForCheck } from "./state/check";
 import { staleDuckNote, staleDucks } from "./lib/analysis/duck";
+import { evenSpeeds } from "./lib/analysis/action";
 import { pictureInsideBars } from "./lib/analysis/bars";
 import { readFileChapters } from "./lib/chapters";
 import { probe } from "./engine/media";
@@ -406,7 +407,8 @@ const mcpHost: McpHost = {
     const w = o.tileWidth, h = Math.max(2, Math.round((w * (a.height || 9)) / (a.width || 16)));
     const g = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true })!;
     const picture = pictureInsideBars(pics.flatMap((pic) => (pic ? [(g.drawImage(pic, 0, 0, w, h), g.getImageData(0, 0, w, h).data)] : [])), w, h);
-    return { ...(picture ? { picture } : {}), image, shots: shots.map((s) => (tilesOf.get(s)! > 1 ? { ...s, tiles: tilesOf.get(s) } : s)), total: all.length, ...(inside.length > shots.length ? { more_from: shots[shots.length - 1].end } : {}) };
+    const even = evenSpeeds(a.fps ?? 0, store.get().project.fps.num / store.get().project.fps.den);
+    return { ...(picture ? { picture } : {}), ...(even.length ? { even_speeds: even } : {}), image, shots: shots.map((s) => (tilesOf.get(s)! > 1 ? { ...s, tiles: tilesOf.get(s) } : s)), total: all.length, ...(inside.length > shots.length ? { more_from: shots[shots.length - 1].end } : {}) };
   },
   fileSheet: async (src, given, count, tileWidth, columns) => {
     const signal = projectWork.capture();

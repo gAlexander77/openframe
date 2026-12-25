@@ -1147,9 +1147,18 @@ makes a 13 s one). Times are timeline seconds.
   up, or a shot's own count. One long clip gives many shots (each reads on
   from where the last stopped); a source window past the file's end slides
   back, and a file too short for its slot ends on an earlier beat.
+  A shot can give the moment that must land instead (`hit`: a foot
+  touching down, a ball struck) and starts as much earlier as that needs;
+  the shot list of `preview_media` names each shot's impacts
+  ([[ADR-162 An action edit lands the moment of contact on the beat]]).
   For a person: **Cut clips to beat** on the Beat markers card, from the
   clips selected on the timeline (which keep their looks) or the files
-  checked in Media; **Add beat hits** beside it replaces its own hits.
+  checked in Media, with **On the beat: Cuts and action** to land each
+  video's impact too; **Add beat hits** beside it replaces its own hits.
+- **A sliver of another shot** (`check_project`, `stray_frames`): a clip
+  that starts or ends a few frames past a cut in its own file flashes the
+  neighboring shot; the finding gives the slip that removes it. It knows the
+  cuts of files whose shots were listed once, in this session or before.
 - **Hits on the beat** (`add_beat_hits`): flash (blown out to white),
   zoom punch, camera shake, RGB split, glow or zoom blur, several as one
   hit, on beats, bars, the main track's cuts or given times. Each is a

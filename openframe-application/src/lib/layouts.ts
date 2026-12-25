@@ -1,7 +1,8 @@
 import { fittedSize } from "./render/size";
 import { createColorClip, createTrack, uid } from "./project/defaults";
 import { addClip, addTrack, findClip, updateClip } from "./project/ops";
-import type { Clip, Project, VisualClip } from "./project/types";
+import type { Clip, Id, Project, VisualClip } from "./project/types";
+import { secondsToFrames } from "./time";
 
 export const LAYOUTS = ["split-vertical", "split-horizontal", "grid-2x2", "triptych", "pip-top-right", "pip-top-left", "pip-bottom-right", "pip-bottom-left", "pip-center-card"] as const;
 export type Layout = typeof LAYOUTS[number];
@@ -9,7 +10,11 @@ export interface Cell { x: number; y: number; w: number; h: number }
 /** cover fills the cell, cropping the picture; contain shows the whole
  * picture inside it (a screen recording), centered. */
 export type LayoutFit = "cover" | "contain";
-export interface LayoutOptions { gap?: number; margin?: number; radius?: number; border?: { width: number; color: string }; animate?: "none" | "slide" | "scale"; fit?: LayoutFit; background?: string }
+/** A point of a clip's picture (fractions) its cell centers on, as far as the
+ * picture reaches; several with `at` (timeline seconds) are followed. zoom
+ * (the first point's) shows less of the picture, larger. */
+export interface LayoutFocus { clip_id: Id; x: number; y: number; at?: number; zoom?: number }
+export interface LayoutOptions { focus?: LayoutFocus[]; gap?: number; margin?: number; radius?: number; border?: { width: number; color: string }; animate?: "none" | "slide" | "scale"; fit?: LayoutFit; background?: string }
 
 /** Gap and margin are fractions of the shorter canvas side: equal pixel gutters. */
 export function layoutCells(layout: Layout, count: number, width: number, height: number, gap = 0.02, margin = 0.04): Cell[] {
@@ -36,10 +41,16 @@ export function layoutCells(layout: Layout, count: number, width: number, height
   return cells;
 }
 
-export function coverCell(source: { w: number; h: number }, cell: Cell, width: number, height: number) {
-  const scale = Math.max(cell.w / source.w, cell.h / source.h);
-  const x = Math.max(0, (1 - cell.w / (source.w * scale)) / 2), y = Math.max(0, (1 - cell.h / (source.h * scale)) / 2);
-  return { scale, x: (cell.x + cell.w / 2) / width - 0.5, y: (cell.y + cell.h / 2) / height - 0.5, crop: { left: x, right: x, top: y, bottom: y } };
+export function coverCell(source: { w: number; h: number }, cell: Cell, width: number, height: number, focus: { x: number; y: number; zoom?: number } = { x: 0.5, y: 0.5 }) {
+  const scale = Math.max(cell.w / source.w, cell.h / source.h) * (focus.zoom ?? 1);
+  const w = Math.min(1, cell.w / (source.w * scale)), h = Math.min(1, cell.h / (source.h * scale));
+  const left = Math.max(0, Math.min(1 - w, focus.x - w / 2)), top = Math.max(0, Math.min(1 - h, focus.y - h / 2));
+  return {
+    scale,
+    x: (cell.x + cell.w / 2) / width - 0.5 - ((left + w / 2 - 0.5) * source.w * scale) / width,
+    y: (cell.y + cell.h / 2) / height - 0.5 - ((top + h / 2 - 0.5) * source.h * scale) / height,
+    crop: { left, right: 1 - w - left, top, bottom: 1 - h - top },
+  };
 }
 
 /** The whole picture inside the cell, centered: no crop, the cell's empty
@@ -67,6 +78,11 @@ function stackAt(p: Project, clips: Clip[], at: number, name: string): Project {
   return p;
 }
 
+/** A mask's edge is soft over this much of the picture (the shader's least
+ * feather). Kept outside the cell: on the line two cells share, two
+ * half-clear edges drew a hairline of what lies behind. */
+const SOFT = 0.002;
+
 export function applyLayout(p: Project, ids: string[], layout: Layout, options: LayoutOptions = {}): Project {
   if (new Set(ids).size !== ids.length) throw new Error("Clip ids must be distinct");
   const cells = layoutCells(layout, ids.length, p.width, p.height, options.gap, options.margin);
@@ -76,6 +92,9 @@ export function applyLayout(p: Project, ids: string[], layout: Layout, options: 
     return loc.clip as VisualClip;
   });
   if (Math.max(...clips.map(c => c.start)) >= Math.min(...clips.map(c => c.start + c.duration))) throw new Error("Layout clips must overlap in time");
+  const focus = options.focus ?? [];
+  if (focus.some((f) => !ids.includes(f.clip_id))) throw new Error("focus names a clip that is not in clip_ids");
+  if (focus.length && (options.fit === "contain" || (options.animate ?? "none") !== "none")) throw new Error("focus works with fit cover and animate none");
   // A clip on the main track stays there, refit in place: taking it off left
   // a gap, and with the magnet on rippled every later shot. The others stack
   // above it, so in picture in picture it must be the full-frame picture.
@@ -90,10 +109,24 @@ export function applyLayout(p: Project, ids: string[], layout: Layout, options: 
   clips.forEach((c, i) => {
     const cell = cells[i], main = layout.startsWith("pip-") && i === 0;
     const contain = options.fit === "contain" && !main;
-    const fit = contain ? containCell(fittedSize(p, c), cell, p.width, p.height) : { ...coverCell(fittedSize(p, c), cell, p.width, p.height), w: cell.w, h: cell.h };
+    const points = focus.filter((f) => f.clip_id === c.id).map((f) => ({ ...f, f: Math.max(0, Math.min(c.duration - 1, f.at === undefined ? 0 : secondsToFrames(f.at, p.fps) - c.start)) })).sort((a, b) => a.f - b.f);
+    const shown = points.map((f) => coverCell(fittedSize(p, c), cell, p.width, p.height, { x: f.x, y: f.y, zoom: points[0].zoom }));
+    const fit = contain ? containCell(fittedSize(p, c), cell, p.width, p.height) : { ...(shown[0] ?? coverCell(fittedSize(p, c), cell, p.width, p.height)), w: cell.w, h: cell.h };
     const backed = contain && !!options.background;
     const group = ((options.border?.width || backed) && !main) ? c.group ?? uid("g") : c.group;
     const keyframes = Object.fromEntries(Object.entries(c.keyframes ?? {}).filter(([path]) => !path.startsWith("transform.") && !path.startsWith("crop.") && !path.startsWith("mask.")));
+    // Followed, the cell is the clip's mask (a crop has no keyframes): it
+    // slides over the picture and the picture slides back under it, both in
+    // straight lines between points, so the cell stays exactly filled.
+    const follows = shown.length > 1;
+    const middle = (crop: { left: number; right: number; top: number; bottom: number }) => ({ x: (crop.left - crop.right) / 2, y: (crop.top - crop.bottom) / 2 });
+    if (follows) {
+      const keyed = (path: string, v: (q: (typeof shown)[number]) => number) => (keyframes[path] = points.map((f, j) => ({ f: f.f, v: v(shown[j]) })));
+      keyed("transform.x", (q) => q.x);
+      keyed("transform.y", (q) => q.y);
+      keyed("mask.x", (q) => middle(q.crop).x);
+      keyed("mask.y", (q) => middle(q.crop).y);
+    }
     const duration = Math.min(c.duration - 1, Math.max(1, Math.round(p.fps.num / p.fps.den * 0.4)));
     const animate = (clip: VisualClip): VisualClip => {
       if (!duration || !options.animate || options.animate === "none" || main) return clip;
@@ -102,9 +135,9 @@ export function applyLayout(p: Project, ids: string[], layout: Layout, options: 
       const from = options.animate === "slide" ? target + 0.12 : target * 0.8;
       return { ...clip, keyframes: { ...clip.keyframes, [path]: [{ f: 0, v: from, ease: "easeOut" }, { f: duration, v: target }] } };
     };
-    const next = animate({ ...c, group, keyframes, crop: fit.crop,
+    const next = animate({ ...c, group, keyframes, crop: follows ? { left: 0, right: 0, top: 0, bottom: 0 } : fit.crop,
       transform: { ...c.transform, x: fit.x, y: fit.y, scale: fit.scale, scaleY: undefined, rotation: 0, anchorX: 0, anchorY: 0, rotateX: 0, rotateY: 0 },
-      mask: { shape: "rectangle", x: 0, y: 0, width: 1, height: 1, rotation: 0, feather: 0, invert: false, radius: main ? 0 : options.radius ?? 0 },
+      mask: { shape: "rectangle", x: 0, y: 0, width: 1, height: 1, ...(follows ? { ...middle(fit.crop), width: 1 - fit.crop.left - fit.crop.right + SOFT, height: 1 - fit.crop.top - fit.crop.bottom + SOFT } : {}), rotation: 0, feather: 0, invert: false, radius: main ? 0 : options.radius ?? 0 },
       animIn: undefined, animOut: undefined, animLoop: undefined, canvas: undefined, edge: undefined, wiggle: undefined,
     });
     p = updateClip(p, c.id, () => next);

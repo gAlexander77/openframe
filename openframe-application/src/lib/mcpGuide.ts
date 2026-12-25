@@ -260,7 +260,7 @@ export const EXAMPLES: Record<string, Record<string, unknown>> = {
   analyze_music: { clip_id: "c_3", correct: true, bpm: 128, first_downbeat: 0.12, cues: [{ at: 0, label: "intro" }, { at: 7.62, label: "build" }, { at: 15.12, label: "drop" }], markers: ["bars", "drop"] },
   cut_music: { clip_id: "c_3", from: 14, to: 30 },
   fit_music: { clip_id: "c_3", drop_at: 8.4, end: "bar", fade_out: 1.5 },
-  cut_to_beats: { media: [{ asset_id: "a_1", in: 2 }, { asset_id: "a_2" }, { asset_id: "a_1", in: 9, beats: 4 }], grid: "beats", pattern: [4, 4, 2, 2, 1, 1] },
+  cut_to_beats: { media: [{ asset_id: "a_1", in: 2 }, { asset_id: "a_2", hit: 7.4 }, { asset_id: "a_1", in: 9, beats: 4 }], grid: "beats", pattern: [4, 4, 2, 2, 1, 1] },
   add_beat_hits: { effects: ["flash", "zoom"], marker_label: "Drop" },
   edit_markers: { add: [{ at: 8.4, label: "Drop" }, { at: 30, label: "Part two", chapter: true }] },
   // picture and motion
@@ -465,7 +465,7 @@ ${DESIGN_POINTER}`,
 1. new_project; import_media the clips and one strong track with a clear beat and a drop. No track? generate_music {style: "launch" or "cinematic", sections: [{name: "intro", bars: 4}, {name: "build", bars: 4}, {name: "drop", at: the climax}, {name: "outro", end_at: the length}], markers: ["bars", "drop"]} (plan_only true tries a form first), then go to step 4.
 2. add_media_clip the track, then analyze_music {clip_id, markers: ["bars", "drop"]}: tempo, bars, sections and the drop in timeline seconds, as markers that follow the music. When the bars fall between the kicks or the drop is wrong, correct it with what you know: analyze_music {clip_id, correct: true, bpm, first_downbeat, cues: [{at, label: "drop"}]}, in the file's seconds.
 3. fit_music {clip_id, drop_at} puts the drop at the climax, often 25-40% in. cut_music takes whole bars out of a song that is too long, or repeats them in one too short. No drop? delete_clips {start, end} the beat before a bar about a third in, for a breath of silence, and edit_markers add label "Drop" at that bar.
-4. preview_media each clip for its best moments, then cut_to_beats {media: [{asset_id, in}, ...], grid: "beats", pattern: [4, 4, 2, 2, 1, 1]} lays them end to end, every cut on the beat. Shape it to the song: wide shots and the title in the intro (every 4 beats), faster in the build (2), every beat on the drop, slow motion in the breakdown. One call a section with start and end, or one pattern for all.
+4. preview_media each clip with shots: true for its shots and their impacts, then cut_to_beats {media: [{asset_id, in}, {asset_id, hit: an impact}, ...], grid: "beats", pattern: [4, 4, 2, 2, 1, 1]} lays them end to end, every cut on the beat, and with hit the action too. Shape it to the song: wide shots and the title in the intro (every 4 beats), faster in the build (2), every beat on the drop, slow motion in the breakdown. One call a section with start and end, or one pattern for all.
 5. Speed: set_speed {clip_id, ramp: {at: a beat, moment: "slow"}} lands a slow moment on a hit without moving the cuts.
 6. Hits: add_beat_hits {effects: ["flash", "zoom"], marker_label: "Drop"}, or at_cuts true; it keeps flashes to 3 a second. set_transition whipLeft, whipRight, zoomPunch or spinBlur at a few cuts, in the direction of the motion.
 7. The look: add_adjustment_clip over everything with set_color on it (filter teal, a little adjust.grain); add_cinematic_bars; set_picture {motion_blur: {on: true}, edge: "mirror"} on clips that punch or whip, so no black shows at the edges, and wiggle for a shake on the drop.

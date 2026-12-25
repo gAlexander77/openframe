@@ -106,6 +106,20 @@ function effectTrackIndex(p: Project, covers: (c: Clip) => boolean): number {
   return i >= 0 ? i : p.tracks.findIndex((t) => t.main);
 }
 
+/** Where an adjustment layer lands with no track asked for: over all the
+ * footage that shows while it lasts and under the titles, on a track of
+ * layers there with room, else a new one. Null when it covers no footage. */
+export function layerTrack(p: Project, start: number, end: number): [Project, Id] | null {
+  const top = p.tracks.findIndex((t) => t.kind === "video" && t.clips.some((c) => isPicture(p, c) && c.start < end && ops.clipEnd(c) > start));
+  if (top < 0) return null;
+  for (let i = top - 1; i >= 0 && (isEffectTrack(p.tracks[i]) || !p.tracks[i].clips.length); i--) {
+    const t = p.tracks[i];
+    if (t.kind === "video" && !t.locked && ops.rangeFree(t, start, end - start)) return [p, t.id];
+  }
+  const track = createTrack("video", "Adjustment");
+  return [ops.addTrack(p, track, top), track.id];
+}
+
 /** The first unlocked track named `name...` holding only adjustment layers
  * that has room for every range, else a new one inserted at `index`. */
 function effectTrack(p: Project, name: string, ranges: [number, number][], index: () => number): [Project, Id] {
@@ -133,6 +147,13 @@ export interface Shot {
   in?: number;
   /** Grid steps this shot lasts, overriding pattern and every. */
   beats?: number;
+  /** Instead of `in`: the source second that must land on a grid point, such
+   * as the frame a blow connects (ADR-162). */
+  hit?: number;
+  /** Which grid point of the shot it lands on, counted from its cut (0);
+   * default the middle one. */
+  hit_beat?: number;
+  speed?: number;
 }
 
 export interface CutToBeats {
@@ -156,7 +177,9 @@ export interface CutToBeats {
  * grid's first beat, so a song's pickup or intro stays inside shot one.
  * A shot whose media is too short ends on the last grid point it can fill
  * (slowed to fill one step if it cannot fill even that); a source window
- * past the media's end slides back inside it. Stops when the shots or the
+ * past the media's end slides back inside it. A shot with a `hit` starts as
+ * much earlier in its media as that moment needs to land on its grid point,
+ * and is refused where the media does not reach. Stops when the shots or the
  * grid run out, or at `end`.
  */
 export function cutToBeats(p: Project, o: CutToBeats): Project {
@@ -183,18 +206,29 @@ export function cutToBeats(p: Project, o: CutToBeats): Project {
     const asset = ops.getAsset(p, shot.asset_id);
     if (!asset) throw new EpicError(`no media with id ${shot.asset_id}`);
     if (asset.kind === "audio") throw new EpicError(`${asset.name} is audio: shots are video or pictures`);
+    if (shot.hit !== undefined && (asset.kind !== "video" || shot.in !== undefined)) throw new EpicError(`shot ${k + 1} (${asset.name}): ${shot.in !== undefined ? "give in or hit, not both" : "a picture has no moment to hit"}`);
     // The lowest grid point that can end this shot.
     const lowest = idx < q.length && q[idx] > at ? idx : idx + 1;
     if (lowest >= q.length) break;
     let j = Math.max(lowest, Math.min(idx + steps(k, shot), q.length - 1));
     let source = shot.in ?? nextIn.get(asset.id) ?? 0;
-    let speed = 1;
-    const seconds = (to: number) => framesToSeconds(q[to] - at, fps);
-    if (asset.kind === "video" && asset.duration > 0) {
+    let speed = shot.speed ?? 1;
+    const seconds = (to: number) => framesToSeconds(q[to] - at, fps) * speed;
+    if (shot.hit !== undefined) {
+      const points = [at, ...q.slice(lowest, j)], on = shot.hit_beat ?? points.length >> 1;
+      if (on >= points.length) throw new EpicError(`shot ${k + 1} (${asset.name}) has ${points.length} grid ${points.length === 1 ? "point, its cut" : "points, its cut first"}: hit_beat is 0${points.length > 1 ? ` to ${points.length - 1}` : ""}`);
+      const before = framesToSeconds(points[on] - at, fps) * speed, after = seconds(j) - before;
+      source = shot.hit - before;
+      if (source < -1e-6 || shot.hit + after > asset.duration + 1e-6) {
+        const short = source < 0 ? `only ${+shot.hit.toFixed(2)} s before it, and hit_beat ${on} needs ${before.toFixed(2)}` : `only ${Math.max(0, asset.duration - shot.hit).toFixed(2)} s from it on, and hit_beat ${on} needs ${after.toFixed(2)}`;
+        throw new EpicError(`shot ${k + 1} (${asset.name}): its hit at ${shot.hit} s has ${short}. Give another hit_beat, fewer beats or a lower speed`);
+      }
+      source = Math.max(0, source);
+    } else if (asset.kind === "video" && asset.duration > 0) {
       const d = asset.duration;
       while (j > lowest && seconds(j) > d + 1e-9) j--;
       const need = seconds(j);
-      if (need > d) [speed, source] = [Math.max(0.05, d / need), 0];
+      if (need > d) [speed, source] = [Math.max(0.05, (speed * d) / need), 0];
       else source = Math.min(Math.max(0, source), d - need);
     }
     const len = q[j] - at;

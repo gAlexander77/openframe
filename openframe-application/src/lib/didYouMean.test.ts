@@ -22,6 +22,11 @@ describe("didYouMean", () => {
     expect(didYouMean("set_fade", ["set_fades", "set_filter"])).toBe("set_fades");
   });
 
+  it("finds the tool a longer wrong name goes on from", () => {
+    expect(didYouMean("set_text_style", ["set_text", "set_mask", "add_text"])).toBe("set_text");
+    expect(didYouMean("text_color", ["text", "start"])).toBeUndefined();
+  });
+
   it("suggests nothing rather than a guess", () => {
     expect(didYouMean("banana", ["at", "max_width"])).toBeUndefined();
     expect(didYouMean("xy", ["at"])).toBeUndefined();

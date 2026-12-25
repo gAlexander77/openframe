@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COMMANDS, CommandError, describeProject, runAgentCommand, runCommand, validate, type CommandReport } from "./commands";
-import { createProject } from "./project/defaults";
+import { createProject, createTrack } from "./project/defaults";
 import * as ops from "./project/ops";
 import type { Project } from "./project/types";
 
@@ -431,6 +431,29 @@ describe("what the Claude film test found (2026-10-20, ADR-102)", () => {
     const lifted = runAgentCommand(p, "delete_clips", { clip_ids: [b] });
     expect(lifted.tracks.find((t) => t.main)!.clips.map((x) => x.start / 30)).toEqual([0, 4]);
     expect(runAgentCommand(p, "delete_clips", { clip_ids: [b], ripple: true }).tracks.find((t) => t.main)!.clips.map((x) => x.start / 30)).toEqual([0, 2]);
+  });
+
+  it("puts an adjustment layer over the footage of its time and under the titles", () => {
+    const p = runCommand(film(), "add_text", { text: "Hello", start: 0, duration: 8 });
+    const names = (q: typeof p) => q.tracks.filter((t) => t.kind === "video").map((t) => t.clips[0].type + (t.main ? " main" : ""));
+    expect(names(p)).toEqual(["text", "video", "video main"]);
+    // Over the PiP, which plays from 5 s; then a second one beside it.
+    const graded = runCommand(p, "add_adjustment_clip", { start: 0, duration: 6 });
+    expect(names(graded)).toEqual(["text", "adjustment", "video", "video main"]);
+    const two = runCommand(graded, "add_adjustment_clip", { start: 6, duration: 1 });
+    expect(two.tracks).toHaveLength(graded.tracks.length);
+    // No footage to cover: over the title, as before.
+    const words = runCommand(runCommand(createProject(), "add_text", { text: "Hello", start: 0, duration: 2 }), "add_adjustment_clip", { start: 0, duration: 2 });
+    expect(words.tracks[0].clips[0].type).toBe("adjustment");
+  });
+
+  it("removes a track its delete empties, not the main one or one still waiting", () => {
+    let p = runCommand(film(), "add_text", { text: "Hello", start: 0, duration: 1 });
+    p = { ...p, tracks: [{ ...createTrack("video", "Waiting") }, ...p.tracks] };
+    const title = p.tracks.flatMap((t) => t.clips).find((c) => c.type === "text")!, main = p.tracks.find((t) => t.main)!;
+    const without = runCommand(p, "delete_clips", { clip_ids: [title.id, ...main.clips.map((c) => c.id)] });
+    expect(without.tracks.map((t) => t.id)).toEqual(p.tracks.filter((t) => !t.clips.includes(title)).map((t) => t.id));
+    expect(without.tracks.find((t) => t.main)!.clips).toEqual([]);
   });
 
   it("says where a trim stopped and why, and describes a trimmed ramp from 0 to 1", () => {

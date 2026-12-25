@@ -19,6 +19,7 @@ import { checkProject, contrastTargets, joinTargets, seenTexts, tailTargets, wit
 import { getAsset } from "../lib/project/ops";
 import { mediaUsage } from "../lib/mediaLibrary";
 import type { Id, Project } from "../lib/project/types";
+import { sourceCuts } from "./ai";
 import { joinEdge } from "./audition";
 import { fontsOf } from "../lib/textRuns";
 import { splitWords } from "../lib/transcript";
@@ -65,6 +66,7 @@ export async function measureForCheck(p: Project, opts: { progress?: (p: Measure
   const uses = mediaUsage(p.tracks, p.compounds);
   const lost = await findMissing(p.assets.filter((a) => uses.has(a.id)));
   if (lost.length) out.mediaMissing = lost;
+  out.sourceCuts = sourceCuts(p);
   const split = splitWords(p, voices(p), heardWords);
   if (split.length) out.splitWords = split;
   const { targets, skipped } = contrastTargets(p);

@@ -98,5 +98,8 @@ export function didYouMean(name: string, known: readonly string[]): string | und
   if (near.d <= allowed && near.d < norm(near.k).length) return near.k;
   // A part of a longer name: "max" for max_width, when only one has it.
   const parts = known.filter((k) => norm(k).split("_").includes(n));
-  return parts.length === 1 ? parts[0] : undefined;
+  if (parts.length === 1) return parts[0];
+  // A known name of two words or more that the wrong one goes on from:
+  // set_text for set_text_style.
+  return known.filter((k) => norm(k).includes("_") && n.startsWith(`${norm(k)}_`)).sort((a, b) => b.length - a.length)[0];
 }

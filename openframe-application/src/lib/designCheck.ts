@@ -28,6 +28,7 @@ import { CLICK_DB, DIP_DB, TAIL_DB, type EdgeReport } from "./analysis/edges";
 import { continues, wholeSoundEffect } from "./audio";
 import { mediaUsage } from "./mediaLibrary";
 import { crossfadeJoin } from "./crossfadeJoin";
+import { strayFrames, type SourceCut } from "./strayFrames";
 import type { SplitWord } from "./transcript";
 import { calloutsOffFrame, textOverCallouts } from "./versionCallouts";
 import type { Clip, CompoundClip, Id, Project, TextClip, Track, VisualClip } from "./project/types";
@@ -86,6 +87,9 @@ export interface Measured {
   fontsMissing?: string[];
   /** Media whose files cannot be read (ADR-155). */
   mediaMissing?: Id[];
+  /** Every cut inside a media file whose shots were listed, source seconds,
+   * by media id (ADR-162). */
+  sourceCuts?: Record<Id, SourceCut[]>;
   /** Spoken words a cut goes through, for speech that was transcribed. */
   splitWords?: SplitWord[];
 }
@@ -800,6 +804,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   }
 
   // A cut inside a word: the word is clipped, and its caption often gone.
+  for (const s of strayFrames(p, measured.sourceCuts ?? {}, beatFrames(p))) add({ rule: "stray_frames", level: "warning", clip_id: s.clipId, at: +framesToSeconds(s.at, p.fps).toFixed(2), message: `${s.clipId} shows ${s.frames} ${s.frames === 1 ? "frame" : "frames"} of another shot at its ${s.edge}: its file cuts at ${+s.cut.toFixed(2)} s`, fix: `trim_clip {"clip_id": "${s.clipId}", "mode": "slip", "by": ${s.slip}} plays it clear of that cut and keeps its place and length; or trim_clip its ${s.edge}` });
   for (const w of measured.splitWords ?? []) {
     const to = Math.max(0, w.side === "end" ? w.at + w.lost + 0.05 : w.at - w.lost - 0.05);
     add({ rule: "cut_in_word", level: "tip", clip_id: w.clipId, at: +w.at.toFixed(2), message: `The cut at ${w.at.toFixed(2)} s goes through the word "${w.text}": about ${w.lost} s of it is left out`, fix: `trim_clip {clip_id: "${w.clipId}", edge: "${w.side}", to: ${+to.toFixed(2)}, ripple: true} keeps the whole word; or cut the word out. Listen with preview_audio: word times are good to about 0.1 s` });
@@ -809,7 +814,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
   const main = mainTrack(p).clips.slice().sort((a, b) => a.start - b.start);
   let end = 0;
   for (const c of main) {
-    if (c.start > end) add({ rule: "gap_on_main_track", level: "error", at: sec(end), message: `${sec(c.start - end)} s of black on the main track at ${sec(end)} s`, fix: "close_gaps on the main track, or fill it (add_media_clip)" });
+    if (c.start > end) add({ rule: "gap_on_main_track", level: "error", at: sec(end), message: `${sec(c.start - end)} s of black on the main track at ${sec(end)} s`, fix: "close_gaps on the main track, or fill it (add_media_clip); for a black that is meant, such as a breath before a drop, add_color_clip #000000 there" });
     end = Math.max(end, c.start + c.duration);
   }
   // The shots: the visual track with the most of them (on a designed film
@@ -879,14 +884,16 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
     add({ rule: "no_end_card", level: "warning", message: "No title in the last seconds: an ad ends on the brand and a call to action", fix: "add_ad_element end_card over the last 2-3 s" });
 
   if (kind === "epic_edit") {
-    // Any of analyze_music's grids counts: a cut on a bar or phrase is on a
-    // beat. So does a song's given grid (set_music_grid), where its clips play it.
-    const beats = [...p.markers.filter((m) => ["Beat", "Bar", "Phrase", "Drop"].includes(m.label ?? "")).map((m) => m.frame), ...givenBeats(p)];
+    const beats = beatFrames(p);
     if (!beats.length) add({ rule: "no_beat_grid", level: "warning", message: "No beat markers: an epic edit is cut to the music", fix: "analyze_music with markers beats, bars and drop on the music clip" });
     else {
-      // Half-beats count: velocity edits cut on the "and" too.
+      // Half-beats count: velocity edits cut on the "and" too. So do quarters
+      // 8 frames apart or more, where a frame's tolerance still tells a miss.
       const sorted = [...new Set(beats)].sort((x, y) => x - y);
-      const grid = [...sorted, ...sorted.slice(1).map((b, i) => (b + sorted[i]) / 2)];
+      const grid = sorted.flatMap((b, i) => {
+        const gap = (sorted[i + 1] ?? b) - b;
+        return (gap >= 32 ? [0, 0.25, 0.5, 0.75] : [0, 0.5]).map((k) => b + gap * k);
+      });
       const off = cuts.slice(1).filter((c) => !grid.some((b) => Math.abs(b - c.start) <= 1));
       if (off.length) add({ rule: "cuts_off_beat", level: "warning", at: sec(off[0].start), message: `${off.length} of ${cuts.length - 1} cuts on ${cutsWhere} miss a beat (or half-beat) by more than a frame: first at ${sec(off[0].start)} s`, fix: "move_clip or trim_clip so each cut starts on a beat marker, or cut_to_beats" });
     }
@@ -1046,6 +1053,10 @@ function verdictOf(errors: number, warnings: number, tips: number): string {
   if (tips) return `ok: no errors or warnings; ${n(tips, "tip")} to consider.`;
   return "ok: nothing found.";
 }
+
+/** Every beat known, in timeline frames. Any of analyze_music's grids counts:
+ * a bar or phrase is on a beat. So does a song's given grid. */
+const beatFrames = (p: Project): number[] => [...p.markers.filter((m) => ["Beat", "Bar", "Phrase", "Drop"].includes(m.label ?? "")).map((m) => m.frame), ...givenBeats(p)];
 
 /** The beats of every song given a grid (set_music_grid), as timeline
  * frames where its clips play them: the grid an epic edit is cut to, with

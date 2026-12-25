@@ -49,6 +49,16 @@ describe("montage", () => {
     expect(q.tracks.filter((t) => !t.main).flatMap((t) => t.clips)).toEqual([over]);
   });
 
+  it("lands each clip's first impact on the beat in its middle, where the file reaches far enough", () => {
+    const p = film(40), [a, b, c] = ids(p);
+    // a and b play 2 to 6 s of their files: one impact before it, one in it.
+    const m = montage(p, { clips: [a, b, c] }, 2, new Map([["a", [1, 3.2, 5]], ["b", [1.5]]]));
+    expect((mainTrack(m.project).clips as VideoClip[]).map((x) => [x.start, x.in])).toEqual([[0, 2.7], [30, 2], [60, 2]]);
+    // From the library the whole file counts: 0.1 s in is too early to land.
+    const n = montage(film(60), { assets: ["a", "b"] }, 2, new Map([["a", [0.1, 7]], ["b", [19.9]]]));
+    expect((mainTrack(n.project).clips.slice(3) as VideoClip[]).map((x) => [x.start, x.in])).toEqual([[360, 6.5], [390, 0]]);
+  });
+
   it("lays library media after what is there, and says what the beats ran out before", () => {
     const m = montage(film(26), { assets: ["a", "b", "c"] }, 1);
     // Beats run to 12.5 s; the main track ends at 12 s: one shot fits.

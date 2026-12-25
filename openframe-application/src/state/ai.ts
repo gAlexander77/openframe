@@ -38,6 +38,9 @@ import { activeSpan, aimDepths, lineMarginsMet, unmetNote, BALANCE_WINDOWS, duck
 import { cueMoments, cuesUnderLines, DUCK_ATTACK, DUCK_MIN_GAP, DUCK_RELEASE, duckMark, duckWrote, mergeKeys, quietVoiceNote, trackDuckKeys, voicesUnder as voicesUnderMusic, writtenKeys, type VoiceUnder } from "../lib/analysis/duck";
 import { normalizeGain, type Normalization } from "../lib/analysis/loudness";
 import { ceilingFor, LOUDNESS_SPECS, SPEC_IDS, type SpecId } from "../lib/analysis/delivery";
+import { impacts } from "../lib/analysis/action";
+import type { SourceCut } from "../lib/strayFrames";
+import { keepShotList, shotListOf } from "./shotLists";
 import { sceneCuts } from "../lib/analysis/scenes";
 import { findSilences, totalLength, union, type Range } from "../lib/analysis/silence";
 import { FILLERS, fillerRanges } from "../lib/fillers";
@@ -82,6 +85,8 @@ export interface BeatSettings {
   every: 1 | 2 | 4;
   /** Cut clips to beat: beats a shot. */
   cut: 1 | 2 | 4;
+  /** What lands on them: the cuts, or each video's impact too (ADR-162). */
+  land: "cut" | "action";
   /** Add beat hits: which. */
   hit: HitKind;
 }
@@ -136,7 +141,7 @@ export interface AiSettings {
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   silences: { sensitivity: 0.5, minSilence: 0.4, padding: 0.1 },
   scenes: { sensitivity: 0.5, minScene: 0.5, detector: "adaptive", output: "split" },
-  beats: { every: 1, cut: 2, hit: "zoom" },
+  beats: { every: 1, cut: 2, land: "cut", hit: "zoom" },
   // YouTube, TikTok, Spotify and most social players normalize to about -14.
   loudness: { target: -14 },
   // Ducking guides put music 10-15 dB under dialogue.
@@ -374,30 +379,44 @@ export async function analyzeScenes(clipId?: Id, opts: Partial<SceneSettings> = 
   });
 }
 
-const shotLists = new Map<string, { start: number; end: number }[]>();
+/** A video file's shot: source seconds, the moments something hits in it,
+ * and the quick cuts inside it (closer together than a shot may be short). */
+export interface FileShot {
+  start: number;
+  end: number;
+  impacts?: number[];
+  cuts?: number[];
+}
 
 /**
  * A video file's shots, by its own cuts: source seconds, the whole file
  * (preview_media shots, ADR-148). The same detector as Split scenes, run on
  * the file rather than on a clip, so a reel can be read before any of it
- * is on the timeline. Kept for the session by file.
+ * is on the timeline. Each shot names its impacts, from the same scores
+ * (ADR-162). Kept by file (state/shotLists.ts).
  */
-export async function assetShots(assetId: Id): Promise<{ start: number; end: number }[]> {
+export async function assetShots(assetId: Id): Promise<FileShot[]> {
   const asset = ops.getAsset(store.get().project, assetId);
   if (!asset) throw new Error(`No asset ${assetId}; describe_project lists them`);
   if (asset.kind !== "video") throw new Error(`${asset.name} is not a video: shots are found in videos`);
-  const known = shotLists.get(asset.src);
-  if (known) return known;
-  const signal = projectWork.capture(), o = state.settings.scenes;
+  const o = state.settings.scenes, known = shotListOf(asset, o);
+  if (known) return known.shots;
+  const signal = projectWork.capture();
   const id = toast(`Finding the shots in ${asset.name}`, "progress");
   try {
     const { times, scores } = await frameScores(asset, 0, asset.duration, {}, (x) => updateToast(id, { progress: x }), signal);
     signal.throwIfAborted();
     const k = 2 ** (0.5 - o.sensitivity);
-    const cuts = sceneCuts(times, scores, { detector: o.detector, adaptiveThreshold: 3 * k * k, threshold: 27 * k, minContentVal: 15 * k, minScene: o.minScene }).filter((t) => t > 0 && t < asset.duration);
+    const cutsOf = (minScene: number) => sceneCuts(times, scores, { detector: o.detector, adaptiveThreshold: 3 * k * k, threshold: 27 * k, minContentVal: 15 * k, minScene }).filter((t) => t > 0 && t < asset.duration);
+    const cuts = cutsOf(o.minScene);
+    const every = cutsOf(0);
     const edges = [0, ...cuts, asset.duration];
-    const shots = edges.slice(0, -1).map((s, i) => ({ start: +s.toFixed(3), end: +edges[i + 1].toFixed(3) }));
-    shotLists.set(asset.src, shots);
+    const shots = edges.slice(0, -1).map((s, i) => {
+      const hits = impacts(times, scores, s, edges[i + 1]);
+      const quick = every.filter((t) => t > s && t < edges[i + 1]).map((t) => +t.toFixed(3));
+      return { start: +s.toFixed(3), end: +edges[i + 1].toFixed(3), ...(hits.length ? { impacts: hits } : {}), ...(quick.length ? { cuts: quick } : {}) };
+    });
+    keepShotList(asset, o, { shots, every: every.map((t) => +t.toFixed(6)) });
     return shots;
   } finally {
     dismiss(id);
@@ -405,7 +424,14 @@ export async function assetShots(assetId: Id): Promise<{ start: number; end: num
 }
 
 /** Where a file's shots change, if its shots have been listed (assetShots). */
-export const knownCuts = (src: string): number[] | undefined => shotLists.get(src)?.slice(1).map((s) => s.start);
+export const knownCuts = (asset: Asset): number[] | undefined => shotListOf(asset, state.settings.scenes)?.shots.slice(1).map((s) => s.start);
+
+/** The cuts of every listed file a project uses, by media id. */
+export const sourceCuts = (p: Project): Record<Id, SourceCut[]> =>
+  Object.fromEntries(p.assets.flatMap((a) => {
+    const every = shotListOf(a, state.settings.scenes)?.every, sure = new Set(knownCuts(a));
+    return every ? [[a.id, every.map((at) => (sure.has(+at.toFixed(3)) ? { at } : { at, quick: true }))]] : [];
+  }));
 
 export interface BeatAnalysis {
   /** Source seconds. */
@@ -522,12 +548,24 @@ export function montageSources(): { clips?: Id[]; assets?: Id[] } {
   return clips.length ? { clips } : { assets: s.mediaBrowser.selected.filter((id) => (ops.getAsset(s.project, id)?.kind ?? "audio") !== "audio") };
 }
 
-/** Cut the selection to the marked beats, one clip a shot. */
-export function cutToBeat(from = montageSources()) {
-  const { every, cut } = state.settings.beats;
+/** Cut the selection to the marked beats, one clip a shot: every cut on a
+ * beat and, set to land the action, each video's impact on one too. */
+export async function cutToBeat(from = montageSources()) {
+  const { every, cut, land } = state.settings.beats;
   let left = 0, ids: Id[] = [];
+  let impacts: Map<Id, number[]> | undefined;
+  if (land === "action") {
+    const p = store.get().project;
+    const media = new Set(from.clips ? shotsOf(p, from.clips).map((c) => c.assetId) : from.assets);
+    impacts = new Map();
+    try {
+      for (const id of media) if (ops.getAsset(p, id)?.kind === "video") impacts.set(id, (await assetShots(id)).flatMap((s) => s.impacts ?? []));
+    } catch (e) {
+      return e instanceof DOMException && e.name === "AbortError" ? undefined : void toast(e instanceof Error ? e.message : String(e), "error");
+    }
+  }
   if (!attempt("Cut clips to beat", (p) => {
-    const m = montage(p, from, Math.max(1, Math.round(cut / every)));
+    const m = montage(p, from, Math.max(1, Math.round(cut / every)), impacts);
     [left, ids] = [m.left, m.ids];
     return m.project;
   }, "There are no beats after that point to cut to")) return;

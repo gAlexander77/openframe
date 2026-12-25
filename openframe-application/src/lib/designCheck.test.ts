@@ -126,6 +126,16 @@ it("lets countdown digits, half-beat cuts and text on its own card pass", () => 
   expect(rules(p, "epic_edit")).not.toContain("cuts_off_beat");
 });
 
+it("lets a cut on a quarter of a slow beat pass, not one between quarters", () => {
+  const cut = (at: number, beats: number[]) => {
+    return rules(runCommand(runCommand(base(), "split", { at }), "add_markers", { times: beats, label: "Beat" }), "epic_edit");
+  };
+  expect(cut(2.4, [0, 1.6, 3.2])).not.toContain("cuts_off_beat"); // the half
+  expect(cut(2, [0, 1.6, 3.2])).not.toContain("cuts_off_beat"); // a quarter, 12 frames
+  expect(cut(2.2, [0, 1.6, 3.2])).toContain("cuts_off_beat");
+  expect(cut(2.2, [0, 1, 2, 3])).toContain("cuts_off_beat"); // quarters 7.5 frames apart
+});
+
 it("does not call text on its own solid card a contrast risk", () => {
   let p = createProject();
   p = { ...p, assets: [{ id: "v", kind: "video", name: "v.mp4", src: "v.mp4", duration: 10, hasVideo: true, hasAudio: false, width: 1920, height: 1080 }] };

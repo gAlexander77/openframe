@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CommandError, runCommand } from "./commands";
 import { alignPreset, pictureEnd } from "./epic";
 import { createProject } from "./project/defaults";
-import { findClip, sourceRange } from "./project/ops";
+import { findClip, sourceRange, sourceTimeAt } from "./project/ops";
 import type { AdjustmentClip, AudioClip, Project, VideoClip } from "./project/types";
 import { PRESETS, speedAt } from "./speed";
 
@@ -64,6 +64,31 @@ describe("cut_to_beats", () => {
     expect(hi).toBeLessThanOrEqual(10 + 1e-9);
     expect(hi - lo).toBeCloseTo(l.duration / 30, 6);
     expect(l.start + l.duration).toBe(b[6]);
+  });
+
+  it("lands a shot's moment of impact on a beat inside it", () => {
+    const p0 = project(), b = beatFrames(p0);
+    const seen = (c: VideoClip, f: number) => sourceTimeAt(c, f, fps);
+    const p = runCommand(p0, "cut_to_beats", { start: 0.25, media: [
+      { asset_id: "long", hit: 4 }, // two steps: on the beat between
+      { asset_id: "long", hit: 6, beats: 4 }, // the middle one of four
+      { asset_id: "long", hit: 5, beats: 1 }, // one step: on its cut
+      { asset_id: "long", hit: 7, hit_beat: 2, beats: 3, speed: 1.25 },
+    ] });
+    const c = main(p);
+    expect(c.map((x) => x.start)).toEqual([b[0], b[2], b[6], b[7]]);
+    expect([seen(c[0], b[1]), seen(c[1], b[4]), seen(c[2], b[6]), seen(c[3], b[9])].map((t) => +t.toFixed(4))).toEqual([4, 6, 5, 7]);
+    expect(c[3].speed).toBe(1.25);
+    expect(c[3].duration).toBe(b[10] - b[7]);
+  });
+
+  it("refuses a hit the file cannot put on its beat, and says why", () => {
+    const cut = (m: object) => () => runCommand(project(), "cut_to_beats", { start: 0.25, media: [{ asset_id: "long" }, m] });
+    expect(cut({ asset_id: "long", hit: 0.2 })).toThrow(/shot 2 \(long.mp4\): its hit at 0.2 s has only 0.2 s before it, and hit_beat 1 needs 0.4/);
+    expect(cut({ asset_id: "long", hit: 9.9 })).toThrow(/only 0.10 s from it on/);
+    expect(cut({ asset_id: "long", hit: 4, hit_beat: 2 })).toThrow(/has 2 grid points, its cut first: hit_beat is 0 to 1/);
+    expect(cut({ asset_id: "long", hit: 4, in: 3 })).toThrow(/in or hit, not both/);
+    expect(cut({ asset_id: "pic", hit: 4 })).toThrow(/no moment to hit/);
   });
 
   it("cuts on bars or explicit times, and says what is missing", () => {
