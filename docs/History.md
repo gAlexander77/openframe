@@ -2687,8 +2687,19 @@ no end, so the round took the limits the last one had written down and set a
 finish line: six points, each done and measured, or not done.
 
 **The export queue outlives the app, and a render can be transparent**
-([[ADR-168 Mastering codecs, transparent files and an export queue]]). Closing
+([[ADR-168 Masters are encoded by FFmpeg, and exports wait in one queue]]). Closing
 the window lost every waiting export.
+
+**Optical flow stops tearing fast things**
+([[ADR-176 Optical flow knows what passes in front, and blends whole regions it cannot follow]]).
+An arm that jumps 200 px between frames was torn to shreds; it is whole now.
+Lines too thin to follow fade from one place to the next instead of breaking
+into dashes.
+
+- **A score can reward the wrong picture.** Torn pieces that lie in the right
+  place measure better than a clean blend. Count the tears, and look.
+- **Test at the sizes people use.** A bench at 1080p missed a failure at 640 px
+  that the drive caught.
 
 **A collected project brings its fonts**, so it looks the same on a computer
 that lacks them.

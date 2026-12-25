@@ -1,6 +1,8 @@
 # ADR-163: Optical flow is measured on the GPU, between the frames that differ
 
 2026-12-24. Accepted. Extends [[ADR-051 Frame blending draws the layer twice from two cursors]].
+What it does where it cannot follow, its cut test and its known flaws are now
+[[ADR-176 Optical flow knows what passes in front, and blends whole regions it cannot follow]].
 
 ## Context
 

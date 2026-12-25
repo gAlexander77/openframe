@@ -27,8 +27,9 @@ export interface FlowFrames {
 
 /** The two motions between a pair, a to b and b to a: xy the motion in
  * pixels of the measured size (w0 x h0), z whether it is seen in the other
- * frame, w whether it is hidden there. fa, fb: the pictures they came from. */
-interface Motion { ab: Tex; ba: Tex; fa: Tex; fb: Tex; w0: number; h0: number }
+ * frame, w whether it is hidden there (1) or in front (-1). fa, fb: the
+ * pictures they came from. doubt: the regions that cannot be followed. */
+interface Motion { ab: Tex; ba: Tex; fa: Tex; fb: Tex; doubt: Tex; w0: number; h0: number }
 interface Pair { a: object; b: object; pics: [Tex, Tex]; mattes?: [Tex, Tex]; motion: Motion; w?: number; out: Tex[]; used: number }
 
 const sizeOf = (i: TexImageSource): [number, number] =>
@@ -89,7 +90,7 @@ export class FrameFlow {
   sweep() {
     this.pairs = this.pairs.filter((p) => {
       if (p.used === this.tick) return true;
-      this.free(...p.pics, ...(p.mattes ?? []), p.motion.ab, p.motion.ba, p.motion.fa, p.motion.fb, ...p.out);
+      this.free(...p.pics, ...(p.mattes ?? []), p.motion.ab, p.motion.ba, p.motion.fa, p.motion.fb, p.motion.doubt, ...p.out);
       return false;
     });
     this.tick++;
@@ -235,13 +236,27 @@ export class FrameFlow {
     const l = Math.min(1, fa.length - 1), { w, h } = fa[l];
     const inv = (u: Loc) => gl.uniform2f(u("u_inv0"), 1 / fa[0].w, 1 / fa[0].h);
     const ab = this.oneWay(fa, fb, l), ba = this.oneWay(fb, fa, l);
-    const ca = this.pass("check", w, h, "half", { u_flow: ab, u_back: ba }, inv);
-    const cb = this.pass("check", w, h, "half", { u_flow: ba, u_back: ab }, inv);
-    const out = {
-      ab: this.pass("hidden", w, h, "half", { u_flow: ca, u_back: cb }, inv, true),
-      ba: this.pass("hidden", w, h, "half", { u_flow: cb, u_back: ca }, inv, true),
-      fa: fa[l], fb: fb[l], w0: fa[0].w, h0: fa[0].h,
+    const ca = this.pass("check", w, h, "half", { u_flow: ab, u_back: ba }, inv, true);
+    const cb = this.pass("check", w, h, "half", { u_flow: ba, u_back: ab }, inv, true);
+    const ground = (flow: Tex) => {
+      let g: Tex = this.pass("ground", w, h, "half", { u_flow: flow, u_last: flow }, (u) => gl.uniform1i(u("u_first"), 1), true);
+      for (let i = 0; i < 2; i++) {
+        const next = this.pass("ground", w, h, "half", { u_flow: flow, u_last: g }, (u) => gl.uniform1i(u("u_first"), 0), true);
+        this.free(g);
+        g = next;
+      }
+      return g;
     };
+    const ga = ground(ca), gb = ground(cb);
+    const abh = this.pass("hidden", w, h, "half", { u_flow: ca, u_back: cb, u_ground: ga }, inv);
+    const bah = this.pass("hidden", w, h, "half", { u_flow: cb, u_back: ca, u_ground: gb }, inv);
+    const xa = this.pass("change", w, h, "half", { u_a: fa[l], u_b: fb[l], u_flow: abh, u_back: cb, u_ground: ga }, inv, true);
+    const xb = this.pass("change", w, h, "half", { u_a: fb[l], u_b: fa[l], u_flow: bah, u_back: ca, u_ground: gb }, inv, true);
+    this.free(ga, gb);
+    const hard = this.pass("doubt", Math.ceil(w / 8), Math.ceil(h / 8), "half", { u_ca: xa, u_cb: xb });
+    const doubt = this.pass("soft", hard.w, hard.h, "half", { u_doubt: hard, u_ab: ca, u_ba: cb });
+    this.free(xa, xb, hard);
+    const out = { ab: abh, ba: bah, fa: fa[l], fb: fb[l], doubt, w0: fa[0].w, h0: fa[0].h };
     this.free(...[...fa, ...fb].filter((t) => t !== out.fa && t !== out.fb), ab, ba, ca, cb);
     return out;
   }
@@ -293,9 +308,8 @@ export class FrameFlow {
       this.free(f);
       f = next;
     }
-    const gone = this.pass("lost", fw, fh, "half", { u_f: f, u_ab, u_ba }, set, true);
-    const out = [pics, ...(mattes ? [mattes] : [])].map(([a, b]) => this.pass("warp", a.w, a.h, "rgba8", { u_a: a, u_b: b, u_f: f, u_ab, u_ba, u_gone: gone }, set));
-    this.free(sa, sb, f, gone);
+    const out = [pics, ...(mattes ? [mattes] : [])].map(([a, b]) => this.pass("warp", a.w, a.h, "rgba8", { u_a: a, u_b: b, u_f: f, u_doubt: m.doubt }, set));
+    this.free(sa, sb, f);
     return out;
   }
 }

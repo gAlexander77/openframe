@@ -164,19 +164,117 @@ void main() {
   o = vec4(f.xy, ok * (1.0 - smoothstep(0.12, 0.19, f.z)), f.z);
 }`;
 
-/** The second look: a pixel with no match in the other frame is hidden there
- * when what covers it has a match of its own, and lost when it has none. */
-const HIDDEN_FS = `${HEAD}
+/** The motion most of the picture around here shares (a camera's, or none):
+ * the ground's. Its mips hold sums of xy * z over z. Taken again with less
+ * said by motions far from the last answer, it leaves out what moves by
+ * itself. */
+const GROUND_FS = `${HEAD}
+uniform sampler2D u_flow, u_last;
+uniform bool u_first;
+void main() {
+  vec4 f = texture(u_flow, v_uv), d = textureLod(u_last, v_uv, 6.0);
+  float w = f.z + 0.001;
+  if (!u_first) { vec2 g = (f.xy - d.xy / max(d.z, 1e-6)) / 6.0; w /= 1.0 + dot(g, g); }
+  o = vec4(f.xy * w, w, 1.0);
+}`;
+/** Read it near p, from as small a part of the picture as has enough of it. */
+const GROUND = `
+uniform sampler2D u_ground;
+vec2 ground(vec2 p) {
+  vec3 s;
+  for (float l = 3.0; l < 7.0; l++) { s = textureLod(u_ground, p, l).xyz; if (s.z > 0.15) break; }
+  return s.xy / max(s.z, 1e-6);
+}
+`;
+
+/** What passes in front of what. A pixel seen in both frames that moves over
+ * the ground is in front (w down to -1) when the ground it goes to and the
+ * ground it leaves are each seen in one frame only. One not seen in the other
+ * frame moves with the ground, and is hidden there (w = 1) where something
+ * in front covers it. */
+const HIDDEN_FS = `${HEAD}${GROUND}
 uniform sampler2D u_flow, u_back;
 uniform vec2 u_inv0;
 void main() {
   vec4 f = texture(u_flow, v_uv);
-  vec2 q = v_uv + f.xy * u_inv0;
+  vec2 d = ground(v_uv), q = v_uv + d * u_inv0;
+  vec4 c = texture(u_back, q);
   bool out2 = any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)));
-  o = vec4(f.xy, f.z, out2 ? 1.0 : texture(u_back, q).z * (1.0 - f.z));
+  if (f.z > 0.5) f.w = -smoothstep(3.0, 8.0, length(f.xy - d)) * min(1.0, 2.0 - texture(u_flow, v_uv + (f.xy - d) * u_inv0).z - c.z);
+  else if (out2 || c.z * smoothstep(3.0, 8.0, length(c.xy + d)) > 0.5) f = vec4(d, f.z, 1.0);
+  else f.w = 0.0;
+  o = f;
 }`;
 
-/** Each measured motion moves to where its pixel is at this moment. */
+/** x: how much the picture here changes that the ground's motion does not
+ * explain; y: how much of that the measured motions here do not either. */
+const CHANGE_FS = `${HEAD}${GROUND}
+uniform sampler2D u_a, u_b, u_flow, u_back;
+uniform vec2 u_inv0;
+float diff(vec3 a, vec3 b) { vec3 d = abs(a - b); return d.x + d.y + d.z; }
+void main() {
+  vec4 f = texture(u_flow, v_uv);
+  vec2 d = ground(v_uv), q = v_uv + d * u_inv0, px = 1.0 / vec2(textureSize(u_a, 0));
+  vec3 a = texture(u_a, v_uv).rgb;
+  float c = 1.0;
+  for (int i = 0; i < 5; i++) c = min(c, diff(a, texture(u_b, q + (i == 4 ? vec2(0.0) : vec2(i & 1, i >> 1) - 0.5) * 2.0 * px).rgb));
+  c = clamp(c - 0.05, 0.0, 0.25);
+  if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) c = 0.0;
+  float r = f.z > 0.5 || f.w > 0.5 ? 0.0 : c;
+  // Inside one flat color the way there and back ends elsewhere on it, and is
+  // right all the same, as long as that is near by.
+  vec2 p = v_uv + f.xy * u_inv0, there = f.xy + texture(u_back, p).xy;
+  float s = diff(a, texture(u_b, p).rgb);
+  for (int i = 1; i < 5; i++) s = max(s, diff(a, texture(u_a, v_uv + there * float(i) * 0.25 * u_inv0).rgb));
+  r = min(r, max(0.0, s - 0.015) * 4.0 + 0.25 * smoothstep(12.0, 24.0, length(there)));
+  // Folds: neighbors that both move over the ground, and not together, are
+  // patches of a torn picture, each of them sure of itself.
+  float fold = 0.0;
+  for (int i = 0; i < 8; i++) {
+    int k = i < 4 ? i : i + 1;
+    vec4 g = texelFetch(u_flow, clamp(ivec2(gl_FragCoord.xy) + ivec2(k % 3 - 1, k / 3 - 1) * 3, ivec2(0), textureSize(u_flow, 0) - 1), 0);
+    s = 0.0;
+    for (int j = 0; j < 4; j++) {
+      vec2 n = v_uv + (vec2(j & 1, j >> 1) - 0.5) * 2.0 * px;
+      s += 0.25 * diff(texture(u_a, n).rgb, texture(u_b, n + g.xy * u_inv0).rgb);
+    }
+    if (f.z > 0.5 && g.z > 0.5) fold = max(fold, smoothstep(5.0, 10.0, length(f.xy - g.xy)) * smoothstep(3.0, 8.0, min(length(f.xy - d), length(g.xy - d))));
+    if (g.z > 0.5) r = min(r, max(0.0, max(s, diff(a, texture(u_b, v_uv + g.xy * u_inv0).rgb)) - 0.05));
+  }
+  o = vec4(c, max(r, c * fold * 2.0), 0.0, 1.0);
+}`;
+
+/** Which regions cannot be followed: those where the measured motions leave
+ * unexplained much of what changes. (A thing followed is explained, and so is
+ * the ground it covers and uncovers.) Judged pixel by pixel, a picture tears
+ * between two answers; a region holds the whole of a thin line. */
+const DOUBT_FS = `${HEAD}
+uniform sampler2D u_ca, u_cb;
+void main() {
+  vec2 s = vec2(0.0), px = 8.0 / vec2(textureSize(u_ca, 0));
+  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+    vec2 q = v_uv + vec2(x, y) * px;
+    s += exp(-0.35 * float(x * x + y * y)) * (textureLod(u_ca, q, 3.0).xy + textureLod(u_cb, q, 3.0).xy);
+  }
+  o = vec4(smoothstep(0.2, 0.4, s.y / (s.x + 0.05)), 0.0, 0.0, 1.0);
+}`;
+
+/** x: the same with a wide, soft border. y: the share of the whole picture
+ * seen in the other frame, the lower of the two ways. */
+const SOFT_FS = `${HEAD}
+uniform sampler2D u_doubt, u_ab, u_ba;
+void main() {
+  float s = 0.0, n = 0.0;
+  for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+    float w = exp(-0.2 * float(x * x + y * y));
+    s += w * texture(u_doubt, v_uv + vec2(x, y) / vec2(textureSize(u_doubt, 0))).x; n += w;
+  }
+  vec2 mid = vec2(0.5);
+  o = vec4(smoothstep(0.1, 0.6, s / n), min(textureLod(u_ab, mid, 20.0).z, textureLod(u_ba, mid, 20.0).z), 0.0, 1.0);
+}`;
+
+/** Each measured motion moves to where its pixel is at this moment: what is
+ * in front on top, what only one frame shows at the bottom. */
 const SPLAT_VS = `#version 300 es
 precision highp float;
 precision highp sampler2D;
@@ -190,7 +288,7 @@ void main() {
   vec4 f = texelFetch(u_flow, p, 0);
   vec2 uv = (vec2(p) + 0.5) / vec2(n) + f.xy * u_inv0 * u_t;
   v_f = f;
-  float rank = clamp(1.0 - f.z - 0.5 * f.w, 0.0, 0.98);
+  float rank = f.z > 0.5 ? 0.25 + 0.25 * f.w : 0.95 - 0.35 * f.w;
   gl_Position = vec4(uv * 2.0 - 1.0, rank * 2.0 - 1.0, 1.0);
   gl_PointSize = 2.0;
 }`;
@@ -205,7 +303,7 @@ uniform sampler2D u_a, u_b;
 uniform vec2 u_size, u_inv0;
 uniform float u_t;
 /** The price of a motion seen in one frame only: 1 hidden in the other, 2 lost. */
-float one(float z) { return 0.14 + (abs(z) > 1.5 ? 0.1 : 0.0); }
+float one(float z) { return abs(z) > 1.5 ? 0.24 : 0.06; }
 const vec2 P[9] = vec2[](vec2(0.0), vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0), vec2(1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(-1.0));
 /** How unlike the two pictures are that motion f brings here. */
 float mismatch(vec2 f) {
@@ -221,8 +319,10 @@ float mismatch(vec2 f) {
 `;
 
 /** The motion through each point at this moment: of those that landed
- * near it, the one whose two pictures agree best. z: 0 seen in both frames,
- * -1 only in a, 1 only in b. */
+ * near it, the one whose two pictures agree best. What jumps further than its
+ * own width leaves two that agree, itself and the ground behind it: what is in
+ * front wins. z: 0 seen in both frames (to 0.4 in front), -1 only in a, 1 only
+ * in b, -2 and 2 the same without knowing why. */
 const CHOOSE_FS = `${HEAD}${MOMENT}
 uniform sampler2D u_sa, u_sb, u_ab, u_ba;
 uniform int u_tries;
@@ -235,10 +335,10 @@ void offer(vec4 s, float dir, float far) {
   if (s.z <= 0.0) return;
   vec2 f = s.xy * dir;
   float seen = s.z - 1.0;
-  float c = mismatch(f) + far * 0.002 + (1.0 - seen) * 0.05;
-  if (c < e) { e = c; best = vec3(f, 0.0); }
+  float front = far < 1.5 ? max(0.0, -s.w) : 0.0, c = mismatch(f) + far * 0.002 + (1.0 - seen) * 0.05 - front * 0.15;
+  if (c < e) { e = c; best = vec3(f, front * 0.4); }
   c = one(s.w > 0.5 ? 1.0 : 2.0) + far * 0.002;
-  if (seen < 0.5 && c < e) { e = c; best = vec3(f, s.w > 0.5 ? -dir : -2.0 * dir); }
+  if (seen < 0.5 && s.w >= 0.0 && c < e) { e = c; best = vec3(f, s.w > 0.5 ? -dir : -2.0 * dir); }
 }
 void main() {
   for (int i = 0; i < u_tries; i++) {
@@ -265,39 +365,27 @@ void main() {
   float e = 1e9;
   for (int i = 0; i < u_tries; i++) {
     vec4 f = n[i];
-    float own = f.z == 0.0 ? mismatch(f.xy) : one(f.z), s = 0.0;
-    for (int j = 1; j < 9; j++) s += min(length(f.xy - n[j].xy) * 0.25, 2.0) + 0.5 * abs(clamp(f.z, -1.0, 1.0) - clamp(n[j].z, -1.0, 1.0));
+    float own = abs(f.z) < 0.5 ? mismatch(f.xy) : one(f.z), s = i == 0 && f.z > 0.0 && f.z < 0.5 ? -f.z * 18.75 : 0.0;
+    for (int j = 1; j < 9; j++) s += min(length(f.xy - n[j].xy) * 0.25, 2.0) + 0.5 * abs(clamp(round(f.z), -1.0, 1.0) - clamp(round(n[j].z), -1.0, 1.0));
     float c = own + 0.02 * s;
-    if (c < e) { e = c; best = vec4(f.xyz, own); }
+    if (c < e) { e = c; best = vec4(f.xyz, abs(abs(f.z) - 1.0) < 0.3 ? 0.0 : own); }
   }
   o = best;
 }`;
-/** 1 where what stands here in one frame went missing: the picture at this
- * moment does not move by its motion where that would have put it. Its mips
- * tell a missing arm from a missing speck. */
-const LOST_FS = `${HEAD}
-uniform sampler2D u_f, u_ab, u_ba;
-uniform vec2 u_inv0;
-uniform float u_t;
-float lost(sampler2D m, float t, float dir) {
-  vec4 f = textureLod(m, v_uv, 0.0);
-  vec2 g = textureLod(u_f, v_uv + t * f.xy * u_inv0, 0.0).xy;
-  return (1.0 - f.w) * smoothstep(10.0, 20.0, length(g - dir * f.xy));
-}
-void main() { o = vec4(max(lost(u_ab, u_t, 1.0), lost(u_ba, 1.0 - u_t, -1.0)), 0.0, 0.0, 1.0); }`;
 
 /** Full size: the motions around this pixel vote with the pictures they
- * bring from both frames. Where none agrees, or something went missing, the
- * two frames mix as frame blending does. A pair that hardly matches at all
- * is a cut or a flash: the first frame stands until the second's time. */
+ * bring from both frames. Where none agrees, and in a region that cannot be
+ * followed, the two frames mix as frame blending does. A pair that hardly
+ * matches at all is a cut or a flash: the first frame stands until the
+ * second's time. */
 const WARP_FS = `${HEAD}
-uniform sampler2D u_a, u_b, u_f, u_ab, u_ba, u_gone;
+uniform sampler2D u_a, u_b, u_f, u_doubt;
 uniform vec2 u_inv0;
 uniform float u_t;
 vec4 at(sampler2D s, vec2 p) { vec4 c = textureLod(s, p, 0.0); return vec4(c.rgb * c.a, c.a); }
 void main() {
   vec4 a = at(u_a, v_uv), c = a;
-  if (min(textureLod(u_ab, vec2(0.5), 20.0).z, textureLod(u_ba, vec2(0.5), 20.0).z) >= 0.2) {
+  if (texture(u_doubt, v_uv).y >= 0.1) {
     ivec2 n = textureSize(u_f, 0);
     vec2 g = v_uv * vec2(n) - 0.5;
     ivec2 b = ivec2(floor(g));
@@ -309,18 +397,14 @@ void main() {
       vec4 ca = at(u_a, v_uv - u_t * f.xy * u_inv0), cb = at(u_b, v_uv + (1.0 - u_t) * f.xy * u_inv0);
       vec4 k = abs(ca - cb);
       float w = d.x * d.y + 0.01;
-      if (f.z == 0.0) { w *= exp(-(k.x + k.y + k.z) * 6.0) + 0.01; col += w * mix(ca, cb, u_t); }
+      if (abs(f.z) < 0.5) { w *= exp(-(k.x + k.y + k.z) * 6.0) + 0.01; col += w * mix(ca, cb, u_t); }
       else { w *= 0.3; col += w * (f.z < 0.0 ? ca : cb); }
       sum += w;
     }
     float bad = 0.0;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) bad += smoothstep(0.1, 0.22, texture(u_f, v_uv + vec2(x, y) * 1.5 / vec2(n)).w);
-    bad = max(bad / 6.0, smoothstep(0.42, 0.72, textureLod(u_gone, v_uv, 3.0).x));
-    // Neither frame finds the other's picture around here (a panel wiping
-    // in): whatever was chosen tears, patch by patch.
-    bad = max(bad, smoothstep(0.55, 0.85, (1.0 - textureLod(u_ab, v_uv, 4.0).z) * (1.0 - textureLod(u_ba, v_uv, 4.0).z)));
-    // The change-over takes the middle of the way, so two ghosts stand briefly.
-    c = mix(col / sum, mix(a, at(u_b, v_uv), smoothstep(0.25, 0.75, u_t)), min(bad, 1.0));
+    bad = max(bad / 6.0, texture(u_doubt, v_uv).x);
+    c = mix(col / sum, mix(a, at(u_b, v_uv), u_t), min(bad, 1.0));
   }
   o = vec4(c.rgb / max(c.a, 0.001), c.a);
 }`;
@@ -329,5 +413,5 @@ void main() {
 export const FLOW_PROGRAMS = {
   feature: [FLOW_VS, FEATURE_FS], half: [FLOW_VS, HALF_FS], match: [FLOW_VS, MATCH_FS], refine: [FLOW_VS, REFINE_FS], median: [FLOW_VS, MEDIAN_FS],
   check: [FLOW_VS, CHECK_FS], hidden: [FLOW_VS, HIDDEN_FS], splat: [SPLAT_VS, SPLAT_FS], choose: [FLOW_VS, CHOOSE_FS], settle: [FLOW_VS, SETTLE_FS],
-  lost: [FLOW_VS, LOST_FS], warp: [FLOW_VS, WARP_FS],
+  ground: [FLOW_VS, GROUND_FS], change: [FLOW_VS, CHANGE_FS], doubt: [FLOW_VS, DOUBT_FS], soft: [FLOW_VS, SOFT_FS], warp: [FLOW_VS, WARP_FS],
 } as const;

@@ -5,6 +5,8 @@
 // - the figure moves a little on every timeline frame, one figure, not two;
 // - the cut stays a cut, no frame mixes the shots;
 // - backward, a freeze, the file's last frame and a compound clip behave;
+// - what moves too fast to follow is never far worse than blending, and a
+//   limb-sized shape stays whole when it jumps by up to a tenth of the width;
 // - the viewer shows what the export writes;
 // - 1080p at a quarter speed plays as smoothly as with nothing in between.
 async (page) => {
@@ -57,22 +59,58 @@ async (page) => {
       } else g.drawImage(two, -(n - 45) * 6, 0);
     };
     const { platform } = await mod("/src/platform/index.ts");
-    const film = async (name, matte) => {
+    // Fast things over the same wall, four frames of each, filmed at 1920: a
+    // tapered, speckled limb jumping 60, 120 and 200 px a frame, and thin lines
+    // sweeping 90. Drawn here in thirds of that.
+    const JUMPS = [20, 40, 67];
+    const fast = (t) => {
+      const k = Math.min(Math.floor(t / 4), 3), u = t - k * 4 - 1.5;
+      g.drawImage(one, -30, 0);
+      g.save();
+      if (k < 3) {
+        g.translate(320 + JUMPS[k] * u, 380);
+        g.rotate(0.25 + 0.03 * u);
+        g.fillStyle = "#d8966f";
+        g.beginPath();
+        g.moveTo(-28, 0); g.lineTo(-15, -230); g.lineTo(15, -230); g.lineTo(28, 0);
+        g.fill();
+        g.fillStyle = "#7a4a30";
+        seed = 7; // the same specks every time
+        for (let i = 0; i < 60; i++) g.fillRect(rnd() * 28 - 14, -rnd() * 215 - 10, 2 + rnd() * 3, 2 + rnd() * 3);
+      } else {
+        for (let i = 0; i < 12; i++) {
+          g.strokeStyle = i % 2 ? "#15110f" : "#f3ead8";
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.moveTo(40 + i * 50 + 30 * u, -5);
+          g.quadraticCurveTo(40 + i * 50 + 30 * u + ((i * 29) % 60) - 30, 180, 40 + i * 50 + 30 * u, 365);
+          g.stroke();
+        }
+      }
+      g.restore();
+    };
+    const film = async (name, matte, draw = paint, frames = 90, scale = 1) => {
+      canvas.width = W * scale;
+      canvas.height = H * scale;
+      g.setTransform(scale, 0, 0, scale, 0, 0);
       const out = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: "in-memory" }), target: new mb.BufferTarget() });
-      const src = new mb.CanvasSource(canvas, { codec: "avc", bitrate: 4e6, keyFrameInterval: 1 });
+      const src = new mb.CanvasSource(canvas, { codec: "avc", bitrate: 4e6 * scale ** 2, keyFrameInterval: 1 });
       out.addVideoTrack(src, { frameRate: 30 });
       await out.start();
-      for (let n = 0; n < 90; n++) {
-        paint(n, matte);
+      for (let n = 0; n < frames; n++) {
+        draw(n, matte);
         await src.add(n / 30, 1 / 30);
       }
       await out.finalize();
       return (await platform.adoptFiles([new File([out.target.buffer], name, { type: "video/mp4" })]))[0];
     };
-    const file = await film("threes.mp4"), matte = await film("matte.mp4", true);
+    const file = await film("threes.mp4"), matte = await film("matte.mp4", true), quick = await film("fast.mp4", false, fast, 16, 3);
+    canvas.width = W;
+    canvas.height = H;
     const { exportStill } = await mod("/src/engine/export.ts");
     window.flowDrive = {
-      file, matte: matte.src, W, H,
+      file, matte: matte.src, quick, W, H,
+      truth: (t) => (fast(t), g.getImageData(0, 0, W, H).data),
       async still(f) {
         const bmp = await createImageBitmap(await exportStill(window.videoEditor.project(), f, W, H));
         const c = new OffscreenCanvas(W, H).getContext("2d");
@@ -216,6 +254,35 @@ async (page) => {
     api.action("undo");
     return { ok: steps.every((s) => s > 0.5 && s < 14), steps };
   }, id);
+
+  // Halfway between two frames of each fast thing, against what is really
+  // there: the whole picture, and the block where flow is furthest behind blending.
+  details.fastThings = await page.evaluate(async () => {
+    const { still, truth, quick, W, H } = window.flowDrive, api = window.videoEditor;
+    for (const t of api.project().tracks) for (const c of t.clips) api.exec("delete_clips", { clip_ids: [c.id] });
+    const [a] = await api.import([quick]);
+    api.exec("add_media_clip", { asset_id: a.id, start: 0, duration: 16 / 30 });
+    const c = api.project().tracks.find((t) => t.main).clips[0];
+    api.exec("set_speed", { clip_id: c.id, speed: 0.25 });
+    const S = 40, errors = (d, real) => {
+      const blocks = new Float64Array((W / S) * (H / S));
+      for (let i = 0; i < d.length; i++) if (i % 4 < 3) blocks[Math.floor(i / 4 / W / S) * (W / S) + Math.floor(((i >> 2) % W) / S)] += (d[i] - real[i]) ** 2 / (S * S * 3);
+      return { db: 10 * Math.log10(65025 / (blocks.reduce((a, b) => a + b) / blocks.length)), blocks: [...blocks].map(Math.sqrt) };
+    };
+    const out = {};
+    for (const [k, name] of ["limb60", "limb120", "limb200", "lines"].entries()) {
+      const at = {};
+      for (const method of ["blend", "flow"]) {
+        api.exec("set_frame_blending", { clip_ids: [c.id], on: true, method });
+        at[method] = errors(await still((k * 4 + 1.5) * 4), truth(k * 4 + 1.5));
+      }
+      out[name] = { blend: +at.blend.db.toFixed(2), flow: +at.flow.db.toFixed(2), behind: +Math.max(...at.flow.blocks.map((b, i) => b - at.blend.blocks[i])).toFixed(1) };
+    }
+    // At 120 and 200 px the limits lie between the version that tore (3.8 and
+    // 1.1 dB over blending) and this one (5.3 and 3.2).
+    const gains = { limb60: 5.5, limb120: 4.4, limb200: 2.2, lines: -0.3 };
+    return { ok: Object.entries(out).every(([k, l]) => l.flow > l.blend + gains[k] && l.behind < 3), ...out };
+  });
 
   // Real playback of 1080p at a quarter speed.
   const drawn = await page.evaluate(async () => {

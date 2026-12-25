@@ -630,4 +630,5 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-171 An audio visualizer is a shape that reads its sound from the project]] - bars, lines, rings and dots that move with the sound.
 - [[ADR-172 Earlier versions restore in place, and a grade leaves as a LUT of its color]] - backups thinned by age, and the .cube export.
 - [[ADR-173 Nothing in the background competes with playback]] - why the viewer dropped frames after opening a project, and what waits for it now.
+- [[ADR-176 Optical flow knows what passes in front, and blends whole regions it cannot follow]] - why fast limbs and thin lines tore, and what is drawn where the motion is a guess.
 - [[ADR-177 The desktop app asks Windows for the fast GPU]] - which chip a laptop gives the app, what the fast one is worth, and what happens when it stops.

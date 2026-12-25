@@ -866,9 +866,11 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   - **Optical flow** moves the pixels along the motion between them, so fast
     motion stays single and sharp. Footage that holds each picture
     for a few frames moves from one to the next, a cut inside the clip stays a cut, and reversed
-    clips and speed curves work. Where the motion cannot be followed (something
-    that crosses the frame in one step, a thin line whipping past), that part blends
-    ([[ADR-163 Optical flow is measured on the GPU, between the frames that differ]]).
+    clips and speed curves work. An arm or a leg that jumps by a tenth of the
+    width stays whole. Where the motion cannot be followed (a thin line whipping
+    past, a hand that turns as it flies by), that region blends instead of tearing
+    ([[ADR-163 Optical flow is measured on the GPU, between the frames that differ]],
+    [[ADR-176 Optical flow knows what passes in front, and blends whole regions it cannot follow]]).
 - **Curve** (CapCut's curve speed): None, Custom, Montage, Hero time,
   Bullet time, Jump cut, Flash in, Flash out, and a graph editor. The graph
   has a log speed axis from 0.1x to 10x, draggable points, add at the

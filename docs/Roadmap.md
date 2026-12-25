@@ -41,8 +41,8 @@ None.
   - ProRes and DNxHR export at a quarter of H.264's speed: packing 10-bit
     pixels on the GPU is the next thing to try; the queue is not kept between
     runs, and `--render` writes no transparency (ADR-168, ADR-169);
-  - optical flow tears around anything that jumps more than 100 px a frame, and
-    thin lines break up (ADR-163);
+  - optical flow blends, so ghosts, what it cannot follow: thin lines that jump,
+    and a limb faster than about a tenth of the picture a frame (ADR-176);
   - auto reframe ties with a center crop on fast-cut edits: a face model is the
     next thing to try (ADR-164);
   - bars of a solo drummer, and the downbeat of a sparse intro, are guesses
