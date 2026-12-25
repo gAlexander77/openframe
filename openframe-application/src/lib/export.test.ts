@@ -242,6 +242,38 @@ describe("presets made for a canvas shape", () => {
   });
 });
 
+describe("masters and transparency (ADR-168)", () => {
+  const p = withClip(createProject(), 90);
+  const s = defaultExportSettings(p);
+
+  it("plans ProRes and DNxHR as MOV with uncompressed sound at the format's own rate", () => {
+    for (const [format, mbps] of [["prores", 220], ["prores4444", 330], ["dnxhr", 220]] as const) {
+      const plan = planExport(p, { ...withFormat(s, format), quality: "lower" }, noRange);
+      expect(plan).toMatchObject({ container: "mov", video: { codec: format }, audio: { codec: "pcm-s24", bitrate: 2_304_000 } });
+      expect(plan.fileName.endsWith(".mov")).toBe(true);
+      expect(plan.video!.bitrate / 1e6).toBeCloseTo(mbps, -1);
+    }
+  });
+
+  it("leaves the background out only where the file can say so", () => {
+    const clear = { ...s, transparent: true };
+    expect(planExport(p, withFormat(clear, "prores4444"), noRange).video!.transparent).toBe(true);
+    expect(planExport(p, withFormat(clear, "webm"), noRange).video!.transparent).toBe(true);
+    for (const f of ["mp4", "mov", "mkv", "prores", "dnxhr", "gif"]) expect(planExport(p, withFormat(clear, f), noRange).video!.transparent, f).toBeUndefined();
+    expect(planExport(p, { ...withFormat(clear, "webm"), codec: "av1" }, noRange).video!.transparent).toBeUndefined();
+  });
+
+  it("names the transparent presets only while the background is out", () => {
+    const webm = { ...s, ...EXPORT_PRESETS.find((x) => x.id === "webm-alpha")!.settings };
+    expect(matchingPreset(webm, EXPORT_PRESETS)?.id).toBe("webm-alpha");
+    const { transparent: _, ...opaque } = webm;
+    expect(matchingPreset(opaque, EXPORT_PRESETS)).toBeUndefined();
+    const own = { id: "own", label: "WebM", settings: presetOf(opaque) };
+    expect(matchingPreset(opaque, [own])).toBe(own);
+    expect(matchingPreset(webm, [own])).toBeUndefined();
+  });
+});
+
 describe("MP3 and captions on export", () => {
   it("plans an MP3 as an audio-only export", () => {
     const p = withClip(createProject(), 60);

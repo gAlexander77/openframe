@@ -775,6 +775,8 @@ vec3 setSat(vec3 c, float s) {
 }
 
 vec3 blendFn(vec3 b, vec3 s) {
+  // A glow is brighter than its alpha, and setLum divides by zero past white.
+  if (u_mode > 12) { b = min(b, 1.0); s = min(s, 1.0); }
   if (u_mode == 1) return b * s;                                   // multiply
   if (u_mode == 2) return b + s - b * s;                           // screen
   if (u_mode == 3) return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); // overlay
@@ -857,7 +859,7 @@ void main() {
   outColor = vec4(s.rgb + u_background * (1.0 - s.a), 1.0);
 }`;
 
-/** The shown frame as I420 bytes, four to a pixel (startI420): the luma rows
+/** The shown frame as I420 bytes, four to a pixel (startRead): the luma rows
  * from the top, then Cb and Cr at half size. BT.709 in limited range, what
  * video files are expected to hold. */
 export const I420_FS = `#version 300 es
@@ -884,6 +886,28 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy), size = textureSize(u_tex, 0);
   int i = (p.y * u_row + p.x) * 4;
   outColor = vec4(byteAt(i, size), byteAt(i + 1, size), byteAt(i + 2, size), byteAt(i + 3, size));
+}`;
+
+/** The picture with nothing behind it, its alpha straight, as ProRes 4444 and
+ * WebM keep it (ADR-168). Light added over nothing is brighter than its own
+ * alpha, so the alpha rises to hold it. Where there is nothing at all the
+ * color still counts: chroma is stored at half size and every codec smears a
+ * little, and black there would darken each edge. So those pixels take the
+ * color of the nearest picture, from the first mipmap that has any. */
+export const STRAIGHT_FS = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+out vec4 outColor;
+float cover(vec4 s) { return max(s.a, max(s.r, max(s.g, s.b))); }
+void main() {
+  vec4 s = textureLod(u_tex, v_uv, 0.0);
+  float a = cover(s), w = a;
+  for (int l = 1; l <= 6 && w <= 0.0; l++) {
+    s = textureLod(u_tex, v_uv, float(l));
+    w = cover(s);
+  }
+  outColor = vec4(w > 0.0 ? s.rgb / w : vec3(0.0), a);
 }`;
 
 // ---- effects ---------------------------------------------------------------------

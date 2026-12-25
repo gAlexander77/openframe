@@ -20,6 +20,7 @@ import { MenuBar, type MenuItem } from "./Menu";
 import { VIEWER_GUIDES } from "./ViewerGuides";
 import { SaveCopyDialog } from "./SaveCopyDialog";
 import { AboutDialog } from "./AboutDialog";
+import { ExportQueueButton } from "./ExportQueue";
 import { Dialog } from "./Dialog";
 
 /** The frameless window's title bar: menus, the project name, export, and
@@ -226,6 +227,7 @@ export function TitleBar(props: { saveState: string; home: boolean; onShortcuts:
         {!props.home && <span className="save-state">{props.saveState}</span>}
       </div>
       <div className="titlebar-right">
+        <ExportQueueButton />
         {!props.home && (
           <button
             className="btn ghost assistant-btn"

@@ -87,7 +87,7 @@ pub fn tools_for(path: &str) -> Option<Option<String>> {
 /// A random hex token from the OS-seeded hasher std already has.
 // ponytail: RandomState is seeded from OS randomness; a dedicated CSPRNG
 // crate is the upgrade if the token ever guards more than local editing.
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
     (0..2)

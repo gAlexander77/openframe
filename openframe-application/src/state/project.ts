@@ -13,6 +13,7 @@ import { platform, type ProjectSummary } from "../platform";
 import { provide } from "./actions";
 import { store } from "./store";
 import { dismiss, updateToast, toast } from "./toast";
+import { holdForExports } from "./exportQueue";
 import { projectWork } from "./projectWork";
 import { copyProject } from "../lib/project/copy";
 import { markDeleted, markRestored, splitTrash } from "../lib/projectTrash";
@@ -201,6 +202,7 @@ if (typeof document !== "undefined") {
 }
 let warned = false;
 platform.onClose?.(async () => {
+  if (holdForExports()) return false;
   if (!unsaved()) return true;
   const kept = keep();
   const saved = await Promise.race([saveNow(), new Promise<boolean>((done) => setTimeout(done, 4000, false))]);

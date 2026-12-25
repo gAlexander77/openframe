@@ -6,8 +6,8 @@
 
 Two things were wrong with exported files' making:
 
-- **Every H.264 file from the desktop app was full range** (`yuvj420p`, range
-  `pc`). Given RGB, Windows' encoder keeps black at 0 and white at 255.
+- **Every exported file was full range** (range `pc`; H.264, VP9 and AV1, on
+  two graphics cards). Given RGB, the encoders keep black at 0 and white at 255.
   Phones, televisions and upload sites expect 16 to 235. A player that
   ignores the tag shows such a file with crushed blacks and clipped whites.
 - **The export stood still most of the time.** Timing its loop on a layered
@@ -17,12 +17,12 @@ Two things were wrong with exported files' making:
 
 ## Decision
 
-**The GPU converts.** `Compositor.startI420` packs the finished frame as I420
+**The GPU converts.** `Compositor.startRead` packs the finished frame as I420
 in BT.709 limited range with one shader pass, and the encoder gets those
 bytes with matching tags. It also reads back 1.5 bytes a pixel instead of 4.
 
-**Nothing waits for one frame.** `startI420` copies into a pixel buffer and
-returns; `finishI420` gives the bytes once a fence says the GPU has written
+**Nothing waits for one frame.** `startRead` copies into a pixel buffer and
+returns; `finishRead` gives the bytes once a fence says the GPU has written
 them all, which is what keeps ADR-161's damage out. The loop keeps three
 frames in flight, and decodes the next frame's sources while the oldest is
 encoded.

@@ -7,7 +7,7 @@ import { findClip } from "../lib/project/ops";
 import type { SourceRegion } from "../lib/streamLayout";
 import { createClips } from "../state/clips";
 import { beginStreamCrop } from "../state/cropEdit";
-import { exportProjects } from "../state/export";
+import { queueProjects } from "../state/export";
 import { store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { Dialog } from "./Dialog";
@@ -79,16 +79,16 @@ export function ExportProjectsDialog({ ids, onClose }: { ids: string[]; onClose:
   return <Dialog title="Export selected projects" busy={busy} onClose={onClose}><form className="dialog-form" onSubmit={async e => {
     e.preventDefault(); if (busy) return;
     setBusy(true); setError("");
-    try { await exportProjects({ project_ids: ids, ...(folder.trim() ? { folder: folder.trim() } : {}), loudness, ...(ratio !== "original" ? { ratios: [ratio] } : {}) }); onClose(); }
+    try { await queueProjects({ project_ids: ids, ...(folder.trim() ? { folder: folder.trim() } : {}), loudness, ...(ratio !== "original" ? { ratios: [ratio] } : {}) }); onClose(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }}>
-    <p className="lib-hint">Export {ids.length} projects in order. Each keeps its original shape; optionally add another version. Follow progress in the export toast.</p>
+    <p className="lib-hint">Exports {ids.length === 1 ? "the project" : `${ids.length} projects, one after another,`} as saved now: later edits are not in the files. Each keeps its shape; optionally add another. Go on working meanwhile and follow them in the title bar; one that fails does not stop the rest.</p>
     <label>Folder (desktop; blank uses the default)<input className="field" disabled={busy} value={folder} onChange={e => setFolder(e.target.value)} /></label>
     <label>Loudness (LUFS)<input className="field" type="number" min={-40} max={-5} value={loudness} disabled={busy} onChange={e => setLoudness(Number(e.target.value))} /></label>
     <label>Additional shape<select className="field" disabled={busy} value={ratio} onChange={e => setRatio(e.target.value as typeof ratio)}>{["original", "16:9", "9:16", "1:1", "4:5"].map(r => <option key={r} value={r}>{r === "original" ? "Original only" : r}</option>)}</select></label>
     {error && <p className="dialog-error" role="alert">{error}</p>}
-    <footer><button type="button" className="btn ghost" disabled={busy} onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy}>{busy ? "Exporting…" : "Export selected"}</button></footer>
+    <footer><button type="button" className="btn ghost" disabled={busy} onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy}>{busy ? "Preparing…" : "Export selected"}</button></footer>
   </form></Dialog>;
 }
 

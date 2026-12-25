@@ -1596,6 +1596,24 @@ A quiet recording need not leave the music nearly silent.
 - CapCut's export dialog: MP4/MOV/WebM/MKV, H.264/HEVC/VP9/AV1 by what
   the device can encode, 480p to 4K, quality levels or a bitrate, frame
   rate, in/out range, audio-only (AAC in M4A, MP3, WAV) and still frames.
+- **Masters** (desktop, needs FFmpeg; MOV with 24-bit PCM sound): ProRes
+  422 HQ, ProRes 4444 and DNxHR HQX, as presets and codecs in the dialog and
+  as `export_video` formats `prores`, `prores4444` and `dnxhr`. Drawn at 8
+  bits and stored at 10, which keeps the picture exact and adds no
+  detail ([[ADR-168 Masters are encoded by FFmpeg, and exports wait in one queue]]).
+- **Transparent background** (Video > Background, `transparent` for agents):
+  titles, lower thirds and stickers to lay over video in another editor, as
+  ProRes 4444 (desktop) or VP9 in WebM. Straight alpha, checked over white,
+  black and a color against what the app draws there.
+- **Export queue** (**Add to queue** in the dialog, `queue: true` for agents,
+  and Home's **Export selected**): exports run one after another while the
+  person edits, opens another project or waits on Home. The title bar shows
+  how far it is; a click lists every export with its progress, Cancel, and
+  its error if it failed. Each is of the project as it was when it was added,
+  and one that fails stops none of the others.
+- **Video-range color in every format**: BT.709 at video levels, and tagged
+  so, as other editors deliver
+  ([[ADR-169 The GPU draws ahead, and hands the encoder video-range pictures]]).
 - **MP3** (audio only, and the Audio only (MP3) preset): 256 kbps, 48 kHz
   stereo, encoded by LAME in WebAssembly (`@mediabunny/mp3-encoder`), loaded
   by the first MP3 export, on the desktop and the web alike;
@@ -1629,8 +1647,9 @@ A quiet recording need not leave the music nearly silent.
   and Shorts, and Check on Social short; a person's own choice is kept, for
   9:16 and for the other shapes apart (ADR-156).
 - **Presets** at the top of the dialog: YouTube 1080p and 4K, TikTok,
-  Reels and Shorts, Small file (720p), High quality master (HEVC),
-  Animated GIF and Audio only (WAV); changed settings read Custom and can
+  Reels and Shorts, Small file (720p), High quality master (HEVC), ProRes
+  422 HQ and DNxHR HQX masters, Transparent background (ProRes 4444 or
+  WebM), Animated GIF and Audio only (WAV); changed settings read Custom and can
   be saved under a name (per viewer) and deleted. TikTok, Reels and Shorts
   is made for 9:16: it is never named for a canvas of another shape, and
   picked there it says what will export (16:9 stays 1920×1080) and offers

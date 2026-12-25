@@ -4,15 +4,15 @@ import { planProjectExports, type ExportProjectsRequest } from "../lib/clipProje
 import { createdClipProjects } from "./clips";
 // The export job: the dialog's open/progress/done state, and the two ways an
 // export starts — the dialog (writes where the platform says) and
-// automation (`window.videoEditor.render`, writes to memory). One job at a
-// time, so a second export cannot fight the first for the encoder.
+// automation (`window.videoEditor.render`, writes to memory). One export at a
+// time (exportQueue.ts), so a second cannot fight the first for the encoder.
 
 import { projectWork } from "./projectWork";
 import { measureForCheck } from "./check";
 import { useSyncExternalStore } from "react";
-import { exportProject as exportVideo, exportStill, memoryTarget, type ExportProgress, type ExportResult } from "../engine/export";
-import { exportGif } from "../engine/gif";
-import { captionPlan, defaultExportSettings, outputSize, planExport, renamedNote, replacedNote, RESOLUTIONS, safeFileName, withFormat, type AudioFormat, type ExportPlan, type ExportSettings, type VideoFormat } from "../lib/export";
+import { exportStill, memoryTarget, type ExportProgress, type ExportResult } from "../engine/export";
+import { cancelQueued, enqueue, exportProject, turns, writeSidecar, type Planned } from "./exportQueue";
+import { canBeTransparent, captionPlan, defaultExportSettings, outputSize, planExport, renamedNote, replacedNote, RESOLUTIONS, safeFileName, withFormat, type AudioFormat, type ExportPlan, type ExportSettings, type VideoFormat } from "../lib/export";
 import { captionsInRange, currentCaptions, toSrt, withoutCaptions } from "../lib/captions";
 import type { Project } from "../lib/project/types";
 import { toOtio } from "../lib/interchange/otio";
@@ -52,21 +52,6 @@ function captionsFor(project: Project, settings: Pick<ExportSettings, "video" | 
   const caps = c.sidecar ? captionsInRange(currentCaptions(project), framesToSeconds(plan.range.from, project.fps), framesToSeconds(plan.range.to, project.fps)) : [];
   return { project: c.burn ? project : withoutCaptions(project), srt: caps.length ? toSrt(caps) : null };
 }
-
-/** Write the SRT beside a finished export; a failure is a note, since the
- * file itself is done. */
-async function writeSidecar(target: { sidecar?(ext: string, text: string): Promise<string> }, srt: string | null): Promise<{ file?: string; note?: string }> {
-  if (!srt) return {};
-  if (!target.sidecar) return { note: "This build cannot write the captions file." };
-  try {
-    return { file: await target.sidecar("srt", srt) };
-  } catch (e) {
-    return { note: `The captions file was not saved: ${e instanceof Error ? e.message : e}` };
-  }
-}
-
-/** A GIF has its own encoder; everything else goes through mediabunny. */
-const exportProject = (...a: Parameters<typeof exportVideo>) => (a[1].container === "gif" ? exportGif(...a) : exportVideo(...a));
 
 export type ExportView =
   | { phase: "closed" }
@@ -115,19 +100,36 @@ export function cancelExport() {
 
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
+/** The dialog's export, planned: what is drawn, and the SRT beside it. */
+function planned(settings: ExportSettings) {
+  const s = exportSubject();
+  const plan = planExport(s.project, settings, s);
+  return { plan, ...captionsFor(s.project, settings, plan), createTarget: () => platform.createExportTarget(plan.fileName.replace(/\.[^.]+$/, ""), plan.extension) };
+}
+
+/**
+ * Put an export with the dialog's settings in the queue; false when its save
+ * dialog was canceled. Like startExport, call it straight from the click.
+ */
+export async function queueExport(settings: ExportSettings): Promise<boolean> {
+  const { plan, project, srt, createTarget } = planned(settings);
+  const target = await createTarget();
+  if (target) enqueue(project.name, project.id, { project, plan, target, srt });
+  return !!target;
+}
+
 /**
  * Export with the dialog's settings. Must be called straight from the click
  * handler: the web's save dialog needs that user gesture.
  */
 export async function startExport(settings: ExportSettings) {
-  if (job) return;
-  const s = exportSubject();
-  const plan = planExport(s.project, settings, s);
-  const { project, srt } = captionsFor(s.project, settings, plan);
+  if (turns.busy()) return;
+  const { plan, project, srt, createTarget } = planned(settings);
+  turns.take();
   const controller = new AbortController();
   job = controller;
   try {
-    const target = await platform.createExportTarget(plan.fileName.replace(/\.[^.]+$/, ""), plan.extension);
+    const target = await createTarget();
     if (!target) {
       set({ phase: "settings" }); // save dialog canceled
       return;
@@ -144,6 +146,7 @@ export async function startExport(settings: ExportSettings) {
     else set({ phase: "failed", message: e instanceof Error ? e.message : String(e) });
   } finally {
     job = null;
+    turns.release();
   }
 }
 
@@ -152,7 +155,9 @@ export async function startExport(settings: ExportSettings) {
 export type RenderOptions = Partial<Omit<ExportSettings, "format">> & { format?: VideoFormat | AudioFormat; start?: number; end?: number };
 
 /** An agent's export: the options, plus the folder to write into (desktop). */
-export type AgentExportOptions = RenderOptions & { folder?: string; replace?: boolean };
+export type AgentExportOptions = RenderOptions & { folder?: string; replace?: boolean; queue?: boolean };
+
+const BUSY = "An export is already running. job_status lists what is queued and running; export_video with queue true adds this one after it.";
 
 /** Why a folder cannot be honored here, said rather than ignored (ADR-095). */
 const FOLDER_DESKTOP_ONLY = "folder is desktop only: the browser cannot write into a folder of your choosing. Leave folder out, or export from the desktop app.";
@@ -162,7 +167,7 @@ const FOLDER_DESKTOP_ONLY = "folder is desktop only: the browser cannot write in
  * renderer and the drive scripts use this; the project is not changed.
  */
 export async function renderToUrl(options: RenderOptions = {}) {
-  if (job) throw new Error("An export is already running.");
+  if (turns.busy()) throw new Error(BUSY);
   const s = exportSubject();
   const p = s.project;
   const { start, end, format, ...rest } = options;
@@ -175,6 +180,7 @@ export async function renderToUrl(options: RenderOptions = {}) {
   const plan = planExport(p, settings, inOut);
   const drawn = captionsFor(p, settings, plan);
   const mem = memoryTarget();
+  turns.take();
   job = new AbortController();
   try {
     const signal = AbortSignal.any([job.signal, projectWork.capture()]);
@@ -186,6 +192,7 @@ export async function renderToUrl(options: RenderOptions = {}) {
   } finally {
     mem.dispose();
     job = null;
+    turns.release();
   }
 }
 
@@ -194,7 +201,8 @@ export type AgentExport =
   | { state: "running"; path: string; fraction: number; eta: number | null; version?: string }
   | ({ state: "done"; path: string; captions_file?: string } & ExportResult)
   | { state: "done"; path: string; versions: VersionFile[] }
-  | { state: "done"; path: string; projects: ProjectExportFile[] }
+  | { state: "done"; path: string; projects: ProjectExportFile[]; failed?: ProjectExportFailure[] }
+  | { state: "queued"; job_id: string; path: string; note: string }
   | { state: "failed"; message: string; versions?: VersionFile[]; projects?: ProjectExportFile[] };
 
 let agentExport: AgentExport | null = null;
@@ -208,24 +216,32 @@ export const agentExportStatus = () => agentExport;
 export async function exportForAgent(options: AgentExportOptions = {}): Promise<AgentExport> {
   const make = platform.createAgentExportTarget;
   if (!make) throw new Error(options.folder !== undefined ? FOLDER_DESKTOP_ONLY : "Agents can export from the desktop app only.");
-  if (job) throw new Error("An export is already running.");
+  const { start, end, format, folder, replace, queue, ...rest } = options;
+  if (!queue && turns.busy()) throw new Error(BUSY);
   const s = exportSubject();
   const p = s.project;
-  const { start, end, format, folder, replace, ...rest } = options;
   const settings: ExportSettings = withFormat({ ...defaultExportSettings(p), ...rest }, format);
   const ranged = start !== undefined || end !== undefined;
   const inOut = ranged
     ? { inPoint: start !== undefined ? secondsToFrames(start, p.fps) : null, outPoint: end !== undefined ? secondsToFrames(end, p.fps) : null }
     : { inPoint: null, outPoint: null };
   if (ranged) settings.range = "inout";
+  if (settings.transparent && !(settings.video && canBeTransparent(settings.format, settings.codec))) throw new Error("transparent needs format prores4444 (another editor) or webm (browsers, OBS): the others cannot keep a see-through background");
   const plan = planExport(p, settings, inOut);
   const drawn = captionsFor(p, settings, plan);
+  const createTarget = () => make.call(platform, safeFileName(settings.name), plan.extension, folder, replace);
+  if (queue) {
+    const target = await createTarget();
+    const { jobId } = enqueue(p.name, p.id, { project: drawn.project, plan, target, srt: drawn.srt });
+    return { state: "queued", job_id: jobId, path: target.displayName, note: `Exports one after another, with the project as it is now: later edits are not in it. job_status with {"job_id":"${jobId}","wait":45} follows it; cancel true stops it.` };
+  }
+  turns.take();
   job = new AbortController();
   const signal = AbortSignal.any([job.signal, projectWork.capture()]);
   agentExport = { state: "running", path: "", fraction: 0, eta: null };
   const tid = toast("Exporting the video", "progress", undefined, { label: "Cancel", run: cancelExport });
   try {
-    const target = await make.call(platform, safeFileName(settings.name), plan.extension, folder, replace);
+    const target = await createTarget();
     signal.throwIfAborted();
     const path = target.displayName;
     const renamed = target.replaced ? replacedNote(path) : renamedNote(`${safeFileName(settings.name)}.${plan.extension}`, path);
@@ -245,6 +261,7 @@ export async function exportForAgent(options: AgentExportOptions = {}): Promise<
     throw e;
   } finally {
     job = null;
+    turns.release();
     dismiss(tid);
   }
 }
@@ -338,12 +355,12 @@ export async function saveOtio(): Promise<string | null> {
 }
 
 /** The current frame (or `frame`) as a PNG Blob URL at a preset size. */
-export async function stillToUrl(frame?: number, resolution: ExportSettings["resolution"] = "1080p") {
+export async function stillToUrl(frame?: number, resolution: ExportSettings["resolution"] = "1080p", transparent = false) {
   const s = store.get();
   const short = RESOLUTIONS.find((r) => r.id === resolution)?.short ?? 1080;
   const { width, height } = outputSize(s.project, short);
   const signal = projectWork.capture();
-  const blob = await exportStill(s.project, frame ?? s.playhead, width, height, signal);
+  const blob = await exportStill(s.project, frame ?? s.playhead, width, height, signal, transparent);
   signal.throwIfAborted();
   return { url: answerUrl(blob), size: blob.size, width, height };
 }
@@ -545,7 +562,7 @@ function titleReports(q: Project, hidden: Hidden[], master: Hidden[], off: strin
  */
 export async function exportVersions(o: VersionsOptions): Promise<AgentExport> {
   if (o.folder !== undefined && !platform.createAgentExportTarget) throw new Error(FOLDER_DESKTOP_ONLY);
-  if (job) throw new Error("An export is already running.");
+  if (!turns.take()) throw new Error(BUSY);
   const made: VersionFile[] = [];
   job = new AbortController();
   const signal = AbortSignal.any([job.signal, projectWork.capture()]);
@@ -581,6 +598,7 @@ export async function exportVersions(o: VersionsOptions): Promise<AgentExport> {
     throw e;
   } finally {
     job = null;
+    turns.release();
     dismiss(tid);
   }
 }
@@ -808,51 +826,82 @@ provide({ export: openExportDialog, saveFrame: () => void saveFrame() });
 
 export interface ProjectExportFile extends VersionFile { project_id: string; findings: Finding[] }
 
-/** Export detached documents under the same encoder lock as every other
- * export. The editor never navigates; partial results survive a failure. */
-export async function exportProjects(o: ExportProjectsRequest = {}): Promise<AgentExport> {
+export interface ProjectExportFailure { project_id: string; name: string; ratio: string; error: string }
+
+/** Queue saved projects, and other shapes of them, as they are now. All of
+ * them are read before any is added; one that cannot be read or made ready is
+ * listed as failed, and the others go on. */
+export async function queueProjects(o: ExportProjectsRequest = {}, signal = new AbortController().signal, onProgress?: (at: { index: number; count: number; path: string; fraction: number; eta: number | null }) => void) {
   if (o.replace && !o.folder) throw new Error("replace needs folder");
   if (o.folder !== undefined && !platform.createAgentExportTarget) throw new Error(FOLDER_DESKTOP_ONLY);
   const sequence = planProjectExports(o.project_ids ?? createdClipProjects(), o.ratios);
-  if (job) throw new Error("An export is already running.");
-  const controller = new AbortController();
-  job = controller;
-  const signal = AbortSignal.any([controller.signal, projectWork.capture()]);
-  agentExport = { state: "running", path: "", fraction: 0, eta: null };
-  const tid = toast(`Exporting ${sequence.length} project files`, "progress", undefined, { label: "Cancel", run: cancelExport });
-  const made: ProjectExportFile[] = [];
-  try {
-    // Capture each saved document once, and validate all IDs before writing.
-    const projects = new Map<string, Project>();
-    for (const { id } of sequence) if (!projects.has(id)) projects.set(id, normalizeProject(await platform.loadProject(id)));
-    for (const [i, item] of sequence.entries()) {
+  const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
+  const projects = new Map<string, Project | Error>();
+  for (const { id } of sequence) if (!projects.has(id)) projects.set(id, await platform.loadProject(id).then(normalizeProject).catch(asError));
+  const queued = [];
+  for (const [index, item] of sequence.entries()) {
+    const master = projects.get(item.id)!;
+    let path = "", label = item.id, renamed: string | undefined, planned: Planned | Error;
+    try {
       signal.throwIfAborted();
-      const master = projects.get(item.id)!;
-      const q = item.ratio === "original" ? master : (await versionProjects({ versions: [{ ratio: item.ratio }] }, master, signal))[0].project;
+      if (master instanceof Error) throw master;
+      let q = master;
+      label = master.name;
+      if (item.ratio !== "original") q = (await versionProjects({ versions: [{ ratio: item.ratio }] }, master, signal))[0].project;
       const settings = { ...defaultExportSettings(q), name: `${q.name} (${q.id})`, loudness: o.loudness ?? -14, ...(o.resolution ? { resolution: o.resolution } : {}) };
       const plan = planExport(q, settings, { inPoint: null, outPoint: null });
       const name = safeFileName(settings.name);
       const target = platform.createAgentExportTarget ? await platform.createAgentExportTarget(name, plan.extension, o.folder, o.replace) : await platform.createExportTarget(name, plan.extension);
       if (!target) throw new Error("The save dialog was canceled");
-      const path = target.displayName;
-      const version = `${i + 1} of ${sequence.length}`;
-      agentExport = { state: "running", path, fraction: i / sequence.length, eta: null, version };
-      const findings = checkProject(q, "social_short").findings;
-      const result = await exportProject(q, plan, target, pr => {
-        const fraction = (i + pr.fraction) / sequence.length;
-        agentExport = { state: "running", path, fraction, eta: pr.eta, version };
-        updateToast(tid, { text: `Exporting ${version}`, progress: fraction });
-      }, signal);
-      if (target.revealLabel === "Download") await target.reveal();
-      const note = platform.createAgentExportTarget ? target.replaced ? replacedNote(path) : renamedNote(`${name}.${plan.extension}`, path) : undefined;
-      made.push({ project_id: item.id, name: q.name, path, ratio: item.ratio, width: plan.video?.width ?? 0, height: plan.video?.height ?? 0, seconds: plan.seconds, bytes: result.bytes,
-        ...versionSound(result, note), findings });
+      path = target.displayName;
+      if (platform.createAgentExportTarget) renamed = target.replaced ? replacedNote(path) : renamedNote(`${name}.${plan.extension}`, path);
+      planned = { project: q, plan, target };
+    } catch (e) {
+      if (signal.aborted) {
+        for (const x of queued) cancelQueued(x.jobId);
+        throw e;
+      }
+      planned = asError(e);
     }
-    agentExport = { state: "done", path: made.at(-1)!.path, projects: made };
-    toast(`Exported ${made.length} project files`);
+    queued.push({ ...item, name: label, planned, renamed, ...enqueue(label, item.id, planned, (fraction, eta) => onProgress?.({ index, count: sequence.length, path, fraction, eta })) });
+  }
+  return queued;
+}
+
+/** export_projects: the same through the queue, waited for, with a report on
+ * every file made and every one that failed. */
+export async function exportProjects(o: ExportProjectsRequest = {}): Promise<AgentExport> {
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, projectWork.capture()]);
+  const tid = toast("Preparing the project files", "progress", undefined, { label: "Cancel", run: () => stop.abort() });
+  const made: ProjectExportFile[] = [], failed: ProjectExportFailure[] = [];
+  agentExport = { state: "running", path: "", fraction: 0, eta: null };
+  try {
+    const queued = await queueProjects(o, signal, (at) => {
+      const version = `${at.index + 1} of ${at.count}`, fraction = (at.index + at.fraction) / at.count;
+      agentExport = { state: "running", path: at.path, fraction, eta: at.eta, version };
+      updateToast(tid, { text: `Exporting ${version}`, progress: fraction });
+    });
+    const cancel = () => queued.forEach((x) => cancelQueued(x.jobId));
+    signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) cancel();
+    for (const { id, ratio, name, planned, renamed, done } of queued) {
+      try {
+        const { path, result } = await done;
+        const { plan, project } = planned as Planned;
+        made.push({ project_id: id, name: project.name, path, ratio, width: plan.video?.width ?? 0, height: plan.video?.height ?? 0, seconds: plan.seconds, bytes: result.bytes,
+          ...versionSound(result, renamed), findings: checkProject(project, "social_short").findings });
+      } catch (e) {
+        failed.push({ project_id: id, name, ratio, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    signal.removeEventListener("abort", cancel);
+    signal.throwIfAborted();
+    if (!made.length) throw new Error(failed.map((f) => `${f.name}: ${f.error}`).join("\n"));
+    agentExport = { state: "done", path: made.at(-1)!.path, projects: made, ...(failed.length ? { failed } : {}) };
     return agentExport;
   } catch (e) {
     agentExport = { state: "failed", message: e instanceof Error ? e.message : String(e), projects: made };
     throw e;
-  } finally { job = null; dismiss(tid); }
+  } finally { dismiss(tid); }
 }

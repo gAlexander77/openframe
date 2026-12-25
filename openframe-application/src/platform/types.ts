@@ -5,6 +5,7 @@
 import type { Source, StreamTargetChunk } from "mediabunny";
 import type { AboutLink } from "../lib/about";
 import type { AgentCli, AgentCliResult } from "../lib/agentSetup";
+import type { MasterCodec } from "../lib/export";
 import type { Asset, PlaybackProxy, PlaybackProxySize, Project } from "../lib/project/types";
 
 export interface ImportedFile {
@@ -33,6 +34,10 @@ export interface ProjectSummary {
 export interface ExportTarget {
   /** Positional chunks from mediabunny's StreamTarget. */
   writable: WritableStream<StreamTargetChunk>;
+  /** Desktop: have FFmpeg write the file from whole frames, in place of
+   * chunks on `writable`, which then only keeps it (close) or drops it
+   * (abort) (ProRes and DNxHR, ADR-168). */
+  master?(spec: MasterSpec): Promise<MasterWriter>;
   /** Where the file landed, for the "show in folder" prompt. */
   displayName: string;
   /** Reveal the finished file (desktop) or download it (web fallback). */
@@ -47,6 +52,22 @@ export interface ExportTarget {
   sidecar?(extension: string, text: string): Promise<string>;
   /** An agent asked to replace a file of the name, and one was there. */
   replaced?: boolean;
+}
+
+/** What a master is made as; `fps` a fraction, `sound` 48 kHz stereo. */
+export interface MasterSpec { codec: MasterCodec; width: number; height: number; fps: [number, number]; sound: boolean; alpha: boolean }
+
+/** A master being written: all the sound, then picture(), then every frame.
+ * Each call resolves once FFmpeg's side has taken the bytes. */
+export interface MasterWriter {
+  /** Sound as interleaved f32, or one frame as RGBA rows from the top (its
+   * alpha straight). */
+  write(bytes: BufferSource): Promise<unknown>;
+  picture(): Promise<unknown>;
+  /** The end of the picture; answers the file's size. */
+  finish(): Promise<number>;
+  /** Give the export up; resolves when FFmpeg has let go of the file. */
+  stop(): Promise<void>;
 }
 
 export interface DescriberStatus {
@@ -127,8 +148,8 @@ export interface Platform {
   /** Desktop only: the job when the app was started with --render (ADR-029). */
   headless?: {
     job(): Promise<RenderJob | null>;
-    /** The job's output file, opened for positional writes. */
-    output(): Promise<WritableStream<StreamTargetChunk>>;
+    /** The job's output file. */
+    output(): Promise<Pick<ExportTarget, "writable" | "master">>;
     report(line: string): Promise<void>;
     finish(ok: boolean, line: string): Promise<void>;
   };
@@ -147,6 +168,8 @@ export interface Platform {
   saveProject(project: Project, summary: ProjectSummary): Promise<void>;
   deleteProject(id: string): Promise<void>;
 
+  /** Desktop: whether FFmpeg is here to write masters (ProRes, DNxHR). */
+  canMaster?(): Promise<boolean>;
   /** Where exports go, in a few words, for the export dialog. */
   exportLocation?: string;
   /** Ask where to save an export; null when the user cancels. */

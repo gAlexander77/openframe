@@ -275,19 +275,17 @@ export const web: Platform = {
 
   async createExportTarget(suggestedName, extension) {
     const picker = savePicker();
-    let handle: FileSystemFileHandle;
-    let viaOpfs = false;
-    if (picker) {
-      try {
-        handle = await picker({ suggestedName: `${suggestedName}.${extension}` });
-      } catch {
-        return null; // canceled
-      }
-    } else {
-      // No save dialog (Firefox, Safari): render into OPFS, then download.
-      handle = await (await dir("media")).getFileHandle(`export-${Date.now()}.${extension}`, { create: true });
-      viaOpfs = true;
+    let picked: FileSystemFileHandle | undefined;
+    try {
+      picked = await picker?.({ suggestedName: `${suggestedName}.${extension}` });
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return null; // canceled
+      // The dialog opens only right after a click, so a batch's second file
+      // cannot ask: it is downloaded, as where there is no dialog.
     }
+    // No save dialog (Firefox, Safari): render into OPFS, then download.
+    const viaOpfs = !picked;
+    const handle = picked ?? await (await dir("media")).getFileHandle(`export-${crypto.randomUUID()}.${extension}`, { create: true });
     const sink = await handle.createWritable();
     const writable = new WritableStream<StreamTargetChunk>({
       // Positional writes: MP4 patches its header at the end, so chunks

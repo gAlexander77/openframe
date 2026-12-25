@@ -11,6 +11,8 @@ import { encodableVideoCodecs } from "../engine/export";
 import { Check, ChevronDown, CircleAlert, Download, Clock, Film, FolderOpen, ImageDown, Loader2, X } from "../icons";
 import {
   AUDIO_FORMATS,
+  AUDIO_LABELS,
+  canBeTransparent,
   CAPTION_EXPORTS,
   captionPlan,
   CODEC_LABELS,
@@ -32,6 +34,7 @@ import {
   fpsLabel,
   fpsOptions,
   GIF_FPS,
+  isMaster,
   LOUDNESS_TARGETS,
   outputSize,
   planExport,
@@ -50,7 +53,8 @@ import { canvasSize } from "../lib/canvas";
 import { withCanvas } from "../lib/versions";
 import { formatDuration } from "../lib/time";
 import { platform } from "../platform";
-import { backToSettings, cancelExport, closeExportDialog, saveStill, startExport, STILL_NAMES, STILL_TIPS, stillToUrl, type StillFormat, useExportView, type ExportView } from "../state/export";
+import { backToSettings, cancelExport, closeExportDialog, queueExport, saveStill, startExport, STILL_NAMES, STILL_TIPS, stillToUrl, type StillFormat, useExportView, type ExportView } from "../state/export";
+import { isUnfinished, turns, useExportQueue } from "../state/exportQueue";
 import { documentOf, rootInPoint, rootOutPoint, store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { chordFor } from "../state/actions";
@@ -68,7 +72,7 @@ const markKey = (id: "markIn" | "markOut") => {
 
 /** Choices remembered between exports (not the name, rate or range, which
  * belong to the project). */
-const REMEMBERED = ["video", "format", "codec", "resolution", "quality", "customMbps", "audio", "audioFormat", "loudness", "captions"] as const;
+const REMEMBERED = ["video", "format", "codec", "transparent", "resolution", "quality", "customMbps", "audio", "audioFormat", "loudness", "captions"] as const;
 
 /** A phone video's choices are remembered apart from the others': picking
  * YouTube 4K for one film must not undo the 9:16 default. */
@@ -200,6 +204,7 @@ function SettingsView() {
   const plan = useMemo(() => planExport(project, s, inOut), [project, s, inPoint, outPoint]);
   const hasRange = inPoint !== null || outPoint !== null;
 
+  const formatCodecs = VIDEO_FORMATS[s.format].codecs.filter((c) => platform.canMaster || !isMaster(c));
   // What this device can encode at this size and rate (greys out the rest).
   const [codecs, setCodecs] = useState<VideoCodec[] | null>(null);
   const v = plan.video;
@@ -208,8 +213,8 @@ function SettingsView() {
     let live = true;
     // Unknown until probed: the last answer was for another format or size.
     setCodecs(null);
-    encodableVideoCodecs(s.format, v.width, v.height, s.fps, v.bitrate)
-      .then((c) => live && setCodecs(c))
+    Promise.all([encodableVideoCodecs(s.format, v.width, v.height, s.fps, v.bitrate), formatCodecs.some(isMaster) && platform.canMaster?.()])
+      .then(([c, masters]) => live && setCodecs(masters ? [...c, ...formatCodecs.filter(isMaster)] : c))
       .catch(() => live && setCodecs(VIDEO_FORMATS[s.format].codecs));
     return () => {
       live = false;
@@ -221,7 +226,8 @@ function SettingsView() {
   const [swap, setSwap] = useState<{ from: VideoCodec; to: VideoCodec; preset?: string } | null>(null);
   useEffect(() => {
     if (codecs?.length && !codecs.includes(s.codec)) {
-      setSwap({ from: s.codec, to: codecs[0], preset: presets.find((x) => x.id === picked)?.label });
+      // Another format's codec is not this device's fault: nothing to explain.
+      if (formatCodecs.includes(s.codec)) setSwap({ from: s.codec, to: codecs[0], preset: presets.find((x) => x.id === picked)?.label });
       set({ codec: codecs[0] });
     }
   }, [codecs]);
@@ -232,12 +238,14 @@ function SettingsView() {
   // on a canvas of another shape (with a warning); settings remembered
   // from another project only name a preset made for this shape.
   const [picked, setPicked] = useState<string | null>(null);
-  const presets = [...EXPORT_PRESETS, ...own];
+  // The browser has no FFmpeg: ProRes and DNxHR are not offered there.
+  const builtIn = EXPORT_PRESETS.filter((x) => platform.canMaster || !isMaster(x.settings.codec));
+  const presets = [...builtIn, ...own];
   const preset = presets.find((x) => x.id === picked && presetMatches(s, x)) ?? matchingPreset(s, presets, project);
   const applyPreset = (pr: ExportPreset) => {
     setPicked(pr.id);
     setSwap(null);
-    set({ fps: project.fps, ...pr.settings });
+    set({ fps: project.fps, transparent: false, ...pr.settings });
   };
   const shapeNote = preset && s.video ? shapeWarning(preset, project, v ? { width: v.width, height: v.height } : null) : null;
   // Only on this explicit click: the canvas takes the preset's shape at
@@ -257,8 +265,8 @@ function SettingsView() {
     setOwn(next);
     saveOwnPresets(next);
   };
-  const formatCodecs = VIDEO_FORMATS[s.format].codecs;
   const gif = s.video && s.format === "gif";
+  const master = s.video && isMaster(s.codec);
   const rates = gif ? GIF_FPS : fpsOptions(project.fps);
   // Into GIF: its usual size and rate; out of it: the project's rate.
   const setFormat = (format: VideoFormat) =>
@@ -270,9 +278,19 @@ function SettingsView() {
   const cannotEncode = s.video && codecs !== null && codecs.length === 0 ? `This device can't encode ${VIDEO_FORMATS[s.format].label} video at ${v?.width}×${v?.height}.` : null;
   const blocker = exportBlocker(project, s, inOut) ?? cannotEncode;
 
+  const queue = useExportQueue();
+  const waits = queue.filter(isUnfinished).length;
+  const settings = { ...s, codec: formatCodecs.includes(s.codec) ? s.codec : formatCodecs[0] };
+  const addToQueue = async () => {
+    try {
+      await queueExport(settings);
+    } catch (e) {
+      toast(`Couldn't add it to the queue: ${e instanceof Error ? e.message : e}`, "error");
+    }
+  };
   const go = () => {
     if (blocker) return;
-    void startExport({ ...s, codec: formatCodecs.includes(s.codec) ? s.codec : formatCodecs[0] });
+    void (turns.busy() ? addToQueue() : startExport(settings));
   };
   const saveFrame = async (format: StillFormat) => {
     try {
@@ -287,7 +305,7 @@ function SettingsView() {
     <>
       <div className="export-body">
         <aside className="export-cover">
-          <Cover project={project} />
+          <Cover project={project} transparent={!!v?.transparent} />
           <div className="export-still" role="group" aria-label="Save frame">
             <span><ImageDown size={14} /> Save frame</span>
             {(["png", "jpg"] as const).map((f) => (
@@ -332,7 +350,7 @@ function SettingsView() {
                 >
                   {!preset && <option value="">Custom</option>}
                   <optgroup label="Built in">
-                    {EXPORT_PRESETS.map((x) => (
+                    {builtIn.map((x) => (
                       <option key={x.id} value={x.id}>{x.label}</option>
                     ))}
                   </optgroup>
@@ -361,7 +379,7 @@ function SettingsView() {
             <div className="export-shape-note" role="note">
               <CircleAlert size={14} />
               <span>
-                {CODEC_LABELS[swap.from]} can't be encoded on this device{v ? ` at ${v.width}×${v.height}` : ""}, so {CODEC_LABELS[swap.to]} is used{swap.preset ? `: ${swap.preset} now reads Custom` : ""}.
+                {isMaster(swap.from) ? `${CODEC_LABELS[swap.from]} needs FFmpeg, which was not found` : `${CODEC_LABELS[swap.from]} can't be encoded on this device${v ? ` at ${v.width}×${v.height}` : ""}`}, so {CODEC_LABELS[swap.to]} is used{swap.preset ? `: ${swap.preset} now reads Custom` : ""}.
               </span>
             </div>
           )}
@@ -393,7 +411,7 @@ function SettingsView() {
                 })}
               </Select>
             </Row>
-            {!gif && <Row label="Bit rate" htmlFor="export-quality">
+            {!gif && !master && <Row label="Bit rate" htmlFor="export-quality">
               <div className="export-pair">
                 <Select id="export-quality" value={s.quality} onChange={(x) => set({ quality: x as QualityLevel })}>
                   {QUALITY_LEVELS.map((q) => (
@@ -426,12 +444,13 @@ function SettingsView() {
                   return (
                     <option key={c} value={c} disabled={off}>
                       {CODEC_LABELS[c]}
-                      {off ? " · not available here" : ""}
+                      {off ? (isMaster(c) ? " · needs FFmpeg" : " · not available here") : ""}
                     </option>
                   );
                 })}
               </Select>
             </Row>}
+            {master && <p className="export-row-hint">A large file for more editing or for a client, at 10 bits a channel. The picture is drawn at 8 bits: the rest keeps it exact, it adds no detail.</p>}
             <Row label="Format" htmlFor="export-format">
               <Select id="export-format" value={s.format} onChange={(x) => setFormat(x as VideoFormat)}>
                 {(Object.keys(VIDEO_FORMATS) as VideoFormat[]).map((f) => (
@@ -454,13 +473,18 @@ function SettingsView() {
                 ))}
               </Select>
             </Row>
+            <Row label="Background">
+              <label data-tip="For titles, lower thirds and stickers to lay over video in another editor. Needs ProRes 4444, or VP9 in WebM.">
+                <input type="checkbox" checked={!!v?.transparent} disabled={!canBeTransparent(s.format, s.codec)} onChange={(e) => set({ transparent: e.target.checked })} /> Transparent
+              </label>
+            </Row>
           </Section>
 
           <Section title="Audio" on={s.audio && !gif} onToggle={(on) => set({ audio: on })} note={gif ? "GIFs have no sound." : undefined}>
             <Row label="Format" htmlFor="export-audio">
               {s.video ? (
                 <span className="export-static">
-                  {VIDEO_FORMATS[s.format].audio === "aac" ? "AAC" : "Opus"} · 48 kHz stereo, inside the {VIDEO_FORMATS[s.format].label}
+                  {AUDIO_LABELS[plan.audio?.codec ?? "aac"]} · 48 kHz stereo, inside the {VIDEO_FORMATS[s.format].label}
                 </span>
               ) : (
                 <Select id="export-audio" value={s.audioFormat} onChange={(x) => set({ audioFormat: x as AudioFormat })}>
@@ -511,6 +535,7 @@ function SettingsView() {
             </p>
           )}
           <CheckRow />
+          <p className="export-row-hint">Queued exports run one after another while you go on working. Each is of the project as it is when you add it: later edits are not in the file.</p>
         </div>
       </div>
 
@@ -521,16 +546,21 @@ function SettingsView() {
           <span className="export-dot" />
           <span>Size: {formatSize(plan.estimatedBytes)}</span>
         </div>
-        {blocker && (
-          <span className="export-blocker" role="status">
-            {blocker}
+        {(blocker || waits > 0) && (
+          <span className={blocker ? "export-blocker" : "export-blocker queued num"} role="status">
+            {blocker ?? `${waits} in the queue`}
           </span>
         )}
         <button className="btn" onClick={closeExportDialog}>
-          Cancel
+          {waits ? "Close" : "Cancel"}
         </button>
+        {!waits && (
+          <button className="btn" onClick={() => void addToQueue()} disabled={!!blocker}>
+            Add to queue
+          </button>
+        )}
         <button className="btn primary export-go" data-default onClick={go} disabled={!!blocker}>
-          Export
+          {waits ? "Add to queue" : "Export"}
         </button>
       </footer>
     </>
@@ -579,14 +609,14 @@ function CheckRow() {
 }
 
 /** The frame under the playhead, as CapCut shows its cover. */
-function Cover({ project }: { project: Project }) {
+function Cover({ project, transparent }: { project: Project; transparent: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   const empty = !project.tracks.some((t) => t.clips.length);
   useEffect(() => {
     if (empty) return;
     let live = true;
     let made: string | null = null;
-    stillToUrl(store.get().playhead, "480p")
+    stillToUrl(store.get().playhead, "480p", transparent)
       .then((r) => {
         made = r.url;
         if (live) setUrl(r.url);
@@ -597,9 +627,9 @@ function Cover({ project }: { project: Project }) {
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [empty]);
+  }, [empty, transparent]);
   return (
-    <div className="export-frame" style={{ aspectRatio: `${project.width} / ${project.height}` }}>
+    <div className={`export-frame${transparent ? " see-through" : ""}`} style={{ aspectRatio: `${project.width} / ${project.height}` }}>
       {url ? <img src={url} alt="The frame under the playhead" /> : <Film size={28} />}
     </div>
   );

@@ -70,7 +70,11 @@ handful of lines, everything else defaults) and render it:
 ```
 openframe --render project.json --out video.mp4
 openframe --render project.json --out video.webm --resolution 720p --quality higher
+openframe --render project.json --out master.mov --format prores
 ```
+
+`--format` is `mp4`, `webm`, `mov`, `mkv`, or a master through FFmpeg:
+`prores`, `prores4444` or `dnxhr` (name the file `.mov`).
 
 Relative media paths resolve against the project file's folder. Progress
 arrives on stdout as JSON lines:
@@ -811,7 +815,17 @@ any new name). Past about four minutes it answers `running`; follow it with
 every version, and `collect_project` (`{"folder"}`) makes its new
 `OpenFrame-<time>` folder inside the one named instead of asking in a
 dialog. In the browser build `folder` is refused with the reason, not
-ignored. ([[ADR-052 Agents read what changed and export without a dialog]],
+ignored.
+
+`format` also takes masters for further editing, `prores` (422 HQ),
+`prores4444` and `dnxhr`, which need FFmpeg. `transparent: true` leaves the
+background out, with `prores4444` or `webm`. `queue: true` answers at once
+with a `job_id`: exports run one after another, each with the project as it
+was when it was added, so an agent can add several and go on editing.
+`job_status` follows each and its `cancel` stops it. `project_ids` uses the
+same queue, and lists what failed under `failed`
+([[ADR-168 Masters are encoded by FFmpeg, and exports wait in one queue]]).
+([[ADR-052 Agents read what changed and export without a dialog]],
 [[ADR-095 Media is known by its file, agents choose where files go, the guide is read once]])
 
 Graphics and compositing, for ads and title sequences

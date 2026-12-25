@@ -97,6 +97,11 @@ and Linux WebKitGTK do not, and have no equivalent of this page yet.
    (browser arguments that differ need different profiles).
 3. In `scratch/`: `npm init -y && npm i playwright-core`. It attaches to
    existing browsers and downloads none of its own.
+   **Do not attach Playwright to measure or test a master export** (ProRes,
+   DNxHR). It listens to the network, so every raw frame sent to FFmpeg over
+   the local socket is copied to it as well: exports ran at half speed and the
+   answer never came (2026-12-24). A few lines of DevTools protocol with
+   `Runtime.evaluate` alone do not have that cost.
 4. Sanity check: `curl http://127.0.0.1:9222/json/list` lists one page,
    `http://localhost:1420/` in dev (`http://tauri.localhost/` in a build).
 

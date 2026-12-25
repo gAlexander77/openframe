@@ -4,6 +4,7 @@ mod describer;
 mod export;
 mod ffmpeg;
 mod files;
+mod master;
 mod mcp;
 mod media;
 mod models;
@@ -69,7 +70,11 @@ pub fn run() {
             if webview.label() == "main"
                 && payload.event() == tauri::webview::PageLoadEvent::Started
             {
-                mcp::page_reloading(&webview.app_handle().state::<mcp::Mcp>());
+                let app = webview.app_handle().clone();
+                mcp::page_reloading(&app.state::<mcp::Mcp>());
+                // Its exports went with it. Off the event loop: FFmpeg lets
+                // go of a master's file a moment after the page has gone.
+                std::thread::spawn(move || app.state::<export::Exports>().abandon());
             }
         })
         .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
@@ -98,6 +103,8 @@ pub fn run() {
             export::export_finish,
             export::export_reveal,
             export::export_sidecar,
+            master::master_begin,
+            master::master_ready,
             ffmpeg::ffmpeg_probe,
             ffmpeg::ffmpeg_proxy,
             ffmpeg::ffmpeg_playback_proxy,
@@ -131,6 +138,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 // No ffmpeg outlives the app (ADR-013).
                 app.state::<ffmpeg::Ffmpeg>().kill_all();
+                app.state::<export::Exports>().abandon();
                 app.state::<Arc<describer::Describer>>().stop();
                 app.state::<Arc<shotlog::Shotlog>>().kill_all();
             }

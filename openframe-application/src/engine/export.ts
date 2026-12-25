@@ -42,10 +42,12 @@ import {
   CODEC_LABELS,
   VIDEO_FORMATS,
   audioWindows,
+  isMaster,
   timelineFrameFor,
   type AudioCodec,
   type Container,
   type ExportPlan,
+  type MasterCodec,
   type VideoCodec,
   type VideoFormat,
 } from "../lib/export";
@@ -57,8 +59,11 @@ import { applyLimiter, LIMIT_BLOCK, LoudnessMeter } from "../lib/analysis/loudne
 import { ceilingFor, loudnessOutcome, planLoudness, type LoudnessOutcome } from "../lib/analysis/delivery";
 import { toDbtp, TruePeakMeter } from "../lib/analysis/truePeak";
 import { hasSound, mixPreroll, planesOf, renderMixWindow, WINDOW_SECONDS } from "./mixdown";
-import { Compositor, type I420Read } from "./compositor";
+import { toI420A } from "../lib/yuv";
+import { Compositor, type FrameRead } from "./compositor";
+import { loadPlanLuts } from "./luts";
 import { CursorPool, resolveSources, sourceImages, type Resolved } from "./player";
+import type { ExportTarget, MasterWriter } from "../platform/types";
 
 export interface ExportProgress {
   phase: "preparing" | "rendering" | "finalizing";
@@ -106,6 +111,9 @@ const AUDIO_LEAD = 1;
 const ENCODER_STALL_MS = 15_000;
 /** A single frame's sources taking this long = a stuck decoder. */
 const DECODE_STALL_MS = 60_000;
+/** ProRes and DNxHR: FFmpeg says nothing between the last frame and the
+ * finished file, and has frames left to encode and an index to write. */
+const FINISH_STALL_MS = 10 * 60_000;
 /** Frames the GPU may be drawing while the loop works on. One less leaves it
  * waiting between frames; more only hold memory. */
 const FRAMES_AHEAD = 3;
@@ -167,7 +175,7 @@ export function encoderDelay(codec: "aac", bitrate: number): Promise<number> {
  * in the container's preference order (for the dialog to grey out). */
 export async function encodableVideoCodecs(format: VideoFormat, width: number, height: number, fps: Rational, bitrate: number): Promise<VideoCodec[]> {
   if (format === "gif") return ["gif"];
-  const found = await getEncodableVideoCodecs(VIDEO_FORMATS[format].codecs as MediaCodec[], {
+  const found = await getEncodableVideoCodecs(mediaCodecs(format), {
     width,
     height,
     frameRate: fps.num / fps.den,
@@ -202,8 +210,15 @@ export function memoryTarget() {
   return { writable, bytes: () => buf.slice(0, size), dispose: resource.dispose };
 }
 
-/** The codecs mediabunny encodes (a GIF has its own encoder). */
-type MediaCodec = Exclude<VideoCodec, "gif">;
+/** What every video file holds: BT.709 at video levels, converted here and
+ * not by the encoder: given RGB, every one of them writes a full-range file
+ * (ADR-169). */
+const VIDEO_COLOR = { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false } as const;
+
+/** The codecs mediabunny encodes: a GIF has its own encoder, and FFmpeg
+ * writes the masters. */
+type MediaCodec = Exclude<VideoCodec, "gif" | MasterCodec>;
+const mediaCodecs = (format: VideoFormat) => VIDEO_FORMATS[format].codecs.filter((c): c is MediaCodec => c !== "gif" && !isMaster(c));
 
 function outputFormat(c: Container, plan: ExportPlan, chapterOptions?: IsobmffOutputFormatOptions): OutputFormat {
   // MP4/MOV reserve room for the index up front ("fast start": playable
@@ -257,7 +272,7 @@ export async function ensureMp3(bitrate: number): Promise<void> {
 export async function exportProject(
   project: Project,
   plan: ExportPlan,
-  target: { writable: WritableStream<StreamTargetChunk> },
+  target: Pick<ExportTarget, "writable" | "master">,
   onProgress: (p: ExportProgress) => void = () => {},
   signal?: AbortSignal,
 ): Promise<ExportResult> {
@@ -283,9 +298,10 @@ export async function exportProject(
   const guard = <T>(x: Promise<T>): Promise<T> => Promise.race([x, stopped]);
 
   // What the loop is waiting on, for the watchdog.
-  let waiting: { on: "encoder" | "decoder" | "audio" | "gpu"; since: number; at?: number } | null = null;
+  type Waited = "encoder" | "decoder" | "audio" | "gpu" | "file";
+  let waiting: { on: Waited; since: number; at?: number } | null = null;
   let lastPacket = performance.now();
-  const wait = async <T>(on: "encoder" | "decoder" | "audio" | "gpu", x: Promise<T>, at?: number): Promise<T> => {
+  const wait = async <T>(on: Waited, x: Promise<T>, at?: number): Promise<T> => {
     waiting = { on, since: performance.now(), at };
     try {
       return await guard(x);
@@ -301,6 +317,8 @@ export async function exportProject(
       stop(new ExportError(`The ${plan.video ? CODEC_LABELS[plan.video.codec] : "audio"} encoder stopped responding. Try another codec or a lower resolution.`));
     } else if (w.on === "gpu" && now - w.since > DECODE_STALL_MS) {
       stop(new ExportError("The graphics card stopped responding. Try again, or a lower resolution."));
+    } else if (w.on === "file") {
+      if (now - w.since > FINISH_STALL_MS) stop(new ExportError("FFmpeg stopped responding while finishing the file. Check that the disk has room and try again."));
     } else if (w.on !== "encoder" && now - w.since > DECODE_STALL_MS) {
       const where = w.at !== undefined ? ` at ${formatTimecode(w.at, p.fps)}` : "";
       stop(new ExportError(`Reading the media stopped responding${where}. Check that the source files are still available.`));
@@ -330,8 +348,11 @@ export async function exportProject(
   });
 
   let output: Output | null = null;
+  // ProRes and DNxHR: FFmpeg writes the file from whole frames instead.
+  let master: Promise<MasterWriter> | null = null;
   let comp: Compositor | null = null;
   const pool = new CursorPool();
+  pool.exporting = true;
   let windowJob: { index: number; buffer: Promise<AudioBuffer> } | null = null;
 
   try {
@@ -340,15 +361,27 @@ export async function exportProject(
     // Titles must rasterize in their real font from the first frame.
     await guard(document.fonts.ready);
 
-    output = new Output({ format: outputFormat(plan.container, plan, chapterOptions), target: new StreamTarget(writable, { chunked: true, chunkSize: 8 * 2 ** 20 }) });
+    if (plan.video && isMaster(plan.video.codec)) {
+      if (!target.master) throw new ExportError(`${CODEC_LABELS[plan.video.codec]} files are written by the desktop app.`);
+      const { codec, width, height, fps, transparent } = plan.video;
+      master = target.master({ codec, width, height, fps: [fps.num, fps.den], sound: !!plan.audio, alpha: !!transparent });
+    } else output = new Output({ format: outputFormat(plan.container, plan, chapterOptions), target: new StreamTarget(writable, { chunked: true, chunkSize: 8 * 2 ** 20 }) });
+    const ffmpeg = master && (await guard(master));
 
     // ---- video track ------------------------------------------------------------
     let video: VideoSampleSource | null = null;
     let videoCodec: VideoCodec | null = null;
     const v = plan.video;
     if (v) {
+      comp = new Compositor(new OffscreenCanvas(v.width, v.height));
+      comp.resize(v.width, v.height);
+      videoCodec = v.codec;
+    }
+    if (v && output) {
       const fmt = VIDEO_FORMATS[plan.container as VideoFormat];
-      const order = [v.codec, ...fmt.codecs.filter((c) => c !== v.codec)] as MediaCodec[];
+      const order = [v.codec as MediaCodec, ...mediaCodecs(plan.container as VideoFormat).filter((c) => c !== v.codec)];
+      // Only VP9 carries alpha here: another codec would fill it in silently.
+      if (v.transparent) order.length = 1;
       videoCodec = (await guard(
         getFirstEncodableVideoCodec(order, { width: v.width, height: v.height, frameRate: v.fps.num / v.fps.den, quality: new Quality({ bitrate: v.bitrate }) }),
       )) as VideoCodec | null;
@@ -356,10 +389,9 @@ export async function exportProject(
         throw new ExportError(`This device can't encode ${fmt.label} video at ${v.width}×${v.height}. Try a lower resolution or another format.`);
       }
       if (videoCodec !== v.codec) notes.push(`${CODEC_LABELS[v.codec]} isn't available here, so ${CODEC_LABELS[videoCodec]} was used.`);
-      comp = new Compositor(new OffscreenCanvas(v.width, v.height));
-      comp.resize(v.width, v.height);
       video = new VideoSampleSource({
         codec: videoCodec as MediaCodec,
+        ...(v.transparent ? { alpha: "keep" as const } : {}),
         quality: new Quality({ bitrate: v.bitrate, bitrateMode: "variable" }),
         keyFrameInterval: 2,
         latencyMode: "quality",
@@ -375,7 +407,7 @@ export async function exportProject(
     const totalSamples = a ? Math.round(plan.seconds * a.sampleRate) : 0;
     let audio: AudioBufferSource | null = null;
     let priming = 0;
-    if (a) {
+    if (a && output) {
       if (a.codec === "aac") {
         const note = await guard(ensureAac(a.bitrate));
         if (note) infos.push(note);
@@ -388,7 +420,7 @@ export async function exportProject(
       audio = new AudioBufferSource(
         {
           codec: a.codec,
-          ...(a.codec === "pcm-s16" ? {} : { quality: new Quality({ bitrate: a.bitrate }) }),
+          ...(a.codec === "pcm-s16" || a.codec === "pcm-s24" ? {} : { quality: new Quality({ bitrate: a.bitrate }) }),
           onEncodedPacket: () => {
             lastPacket = performance.now();
           },
@@ -398,7 +430,7 @@ export async function exportProject(
       output.addAudioTrack(audio, { maximumPacketCount: Math.ceil(((totalSamples + priming) / 960) * 1.1) + 16 });
     }
 
-    await guard(output.start());
+    await guard(output?.start() ?? Promise.resolve());
 
     // ---- audio feed: rendered in windows, added in ~1 s slices ------------------
     const fromSec = (plan.range.from * p.fps.den) / p.fps.num;
@@ -461,7 +493,7 @@ export async function exportProject(
     };
     let windowIndex = 0;
     const feedAudio = async (untilSec: number) => {
-      if (!audio || !a) return;
+      if (!a) return;
       const until = Math.min(totalSamples, Math.round(untilSec * a.sampleRate));
       while (fed < until) {
         if (!slice || slice.offset >= slice.buffer.length) {
@@ -475,7 +507,8 @@ export async function exportProject(
         for (let c = 0; c < a.channels; c++) piece.copyToChannel(slice.buffer.getChannelData(c).subarray(slice.offset, slice.offset + n), c);
         slice.offset += n;
         fed += n;
-        await wait("encoder", audio.add(piece));
+        if (audio) await wait("encoder", audio.add(piece));
+        else await wait("encoder", ffmpeg!.write(interleaved(piece)));
       }
     };
     const timelineAtSample = (s: number) => plan.range.from + Math.floor(((s / (a?.sampleRate ?? 48000)) * p.fps.num) / p.fps.den);
@@ -504,26 +537,39 @@ export async function exportProject(
     };
 
     // ---- the loop -------------------------------------------------------------------
-    if (v && video && comp) {
-      const frameDur = v.fps.den / v.fps.num, track = video, frames = comp;
-      // Frames the GPU is still drawing. It draws while the next ones are
-      // decoded and the last ones encoded: waiting for each frame before
-      // starting the next was over half of an export (ADR-169).
-      const drawing: { n: number; read: I420Read }[] = [];
-      const encodeOldest = async () => {
-        const { n, read } = drawing.shift()!;
-        // Read back, not handed over as a canvas: the encoder then read a
-        // frame the GPU was still writing, and black tiles were exported (ADR-161).
-        // As I420: given RGB, Windows' encoder writes a full-range file.
-        const sample = new VideoSample(await wait("gpu", frames.finishI420(read)), { format: "I420", codedWidth: v.width, codedHeight: v.height, timestamp: n * frameDur, duration: frameDur, colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false } });
+    if (v && comp) {
+      const frameDur = v.fps.den / v.fps.num, frames = comp;
+      const encode = async (n: number, data: Uint8Array, format: "I420" | "I420A") => {
+        const sample = new VideoSample(data, { format, codedWidth: v.width, codedHeight: v.height, timestamp: n * frameDur, duration: frameDur, colorSpace: VIDEO_COLOR });
         try {
-          await wait("encoder", track.add(sample));
+          await wait("encoder", video!.add(sample));
         } finally {
           sample.close();
         }
         await feedAudio((n + 1) * frameDur + AUDIO_LEAD);
         report(n + 1);
       };
+      // Frames the GPU is still drawing. It draws while the next ones are
+      // decoded and the last ones encoded: waiting for each frame before
+      // starting the next was over half of an export (ADR-169).
+      const drawing: { n: number; read: FrameRead }[] = [];
+      // Frames on their way to FFmpeg: the next are drawn while they travel.
+      const sending: Promise<unknown>[] = [];
+      const send = async (n: number, data: Uint8Array) => {
+        const sent = ffmpeg!.write(data as Uint8Array<ArrayBuffer>).then(() => { lastPacket = performance.now(); });
+        sent.catch(() => undefined); // awaited below, or stopped first
+        sending.push(sent);
+        if (sending.length > 2) await wait("encoder", sending.shift()!);
+        report(n + 1);
+      };
+      const encodeOldest = async () => {
+        const { n, read } = drawing.shift()!, data = await wait("gpu", frames.finishRead(read));
+        await (ffmpeg ? send(n, data) : encode(n, data, "I420"));
+      };
+      if (ffmpeg) {
+        await feedAudio(plan.seconds + 1);
+        await wait("encoder", ffmpeg.picture());
+      }
       const decode = (n: number) => {
         const f = timelineFrameFor(n, plan.range.from, p.fps, v.fps), items = planFrame(p, f);
         const sources = resolveSources(p, items, pool);
@@ -536,16 +582,28 @@ export async function exportProject(
         const { f, items, sources } = next;
         const resolved = await wait("decoder", sources, f);
         assertSources(p, items, resolved, f);
-        comp.render(items, sourceImages(resolved, v.width, v.height), p.background);
-        drawing.push({ n, read: comp.startI420() });
+        // A project closed since this frame was decoded took its LUTs with it.
+        await wait("decoder", loadPlanLuts(items), f);
+        comp.resize(v.width, v.height); // closing a project frees every compositor
+        const images = sourceImages(resolved, v.width, v.height);
+        // Read back, not handed over as a canvas: the encoder then read a
+        // frame the GPU was still writing, and black tiles were exported (ADR-161).
+        let pixels: Uint8Array | null = null;
+        if (v.transparent) pixels = comp.renderTransparent(items, images);
+        else {
+          comp.render(items, images, p.background);
+          drawing.push({ n, read: comp.startRead(ffmpeg ? "RGBA" : "I420") });
+        }
         if (n % 30 === 29) pool.sweep(2000); // clips already passed
         // This frame is on the GPU, so its pictures may go: decode the next
         // one while the oldest is encoded.
         if (n + 1 < plan.frames) next = decode(n + 1);
-        if (drawing.length > FRAMES_AHEAD) await encodeOldest();
+        if (pixels) await (ffmpeg ? send(n, pixels) : encode(n, toI420A(pixels, v.width, v.height), "I420A"));
+        else if (drawing.length > FRAMES_AHEAD) await encodeOldest();
       }
       while (drawing.length) await encodeOldest();
-      video.close();
+      for (const sent of sending) await wait("encoder", sent);
+      video?.close();
     }
     if (audio) {
       if (!v) {
@@ -560,7 +618,11 @@ export async function exportProject(
     }
 
     onProgress({ phase: "finalizing", done: total, total, fraction: 1, fps: 0, eta: 0 });
-    await wait("encoder", output.finalize());
+    lastPacket = performance.now();
+    if (ffmpeg) {
+      bytes = await wait("file", ffmpeg.finish());
+      await inner.close(); // keep the file
+    } else await wait("encoder", output!.finalize());
     if (loudnessNote && finalMeter) {
       const o = loudnessNote(finalMeter.integrated());
       (o.ok ? infos : notes).push(o.text);
@@ -582,6 +644,7 @@ export async function exportProject(
   } catch (e) {
     if (!stopError) stop(e);
     await output?.cancel().catch(() => undefined);
+    await master?.then((w) => w.stop()).catch(() => undefined);
     // mediabunny closes the stream on cancel; make sure it is aborted, not
     // committed, even if it never started.
     await inner.abort(stopError).catch(() => undefined);
@@ -598,6 +661,16 @@ export async function exportProject(
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     }
   }
+}
+
+/** Sound as FFmpeg takes it: the channels' samples by turns. */
+function interleaved(b: AudioBuffer): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(b.length * b.numberOfChannels);
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const ch = b.getChannelData(c);
+    for (let i = 0, at = c; i < ch.length; i++, at += b.numberOfChannels) out[at] = ch[i];
+  }
+  return out;
 }
 
 /** Any clip whose pixels could not be produced fails the export, rather
@@ -620,14 +693,15 @@ function assertSources(p: Project, items: ReturnType<typeof planFrame>, resolved
 function humanize(e: unknown): unknown {
   if (e instanceof ExportError || (e instanceof DOMException && e.name === "AbortError")) return e;
   const msg = e instanceof Error ? e.message : String(e);
-  if (/quota|QuotaExceeded|disk|space/i.test(msg)) return new ExportError("The disk is full, so the export stopped. Free some space and try again.");
+  if (/quota|QuotaExceeded|disk|\bspace\b/i.test(msg)) return new ExportError("The disk is full, so the export stopped. Free some space and try again.");
   if (/reclaim/i.test(msg)) return new ExportError("The browser closed the video encoder. Keep this window open and try again.");
   return new ExportError(`The export failed: ${msg}`);
 }
 
-/** One frame as a PNG at the export size: CapCut's "export still frame". */
-export async function exportStill(p: Project, frame: number, width: number, height: number, signal?: AbortSignal): Promise<Blob> {
-  return (await exportStills(p, [frame], width, height, undefined, undefined, signal))[0];
+/** One frame as a PNG at the export size: CapCut's "export still frame".
+ * `transparent` leaves the project's background out, as an export can. */
+export async function exportStill(p: Project, frame: number, width: number, height: number, signal?: AbortSignal, transparent = false): Promise<Blob> {
+  return (await exportStills(p, [frame], width, height, undefined, undefined, signal, transparent))[0];
 }
 
 /** Frames as PNGs at the export size, drawn as the export draws them,
@@ -640,7 +714,7 @@ export async function exportStill(p: Project, frame: number, width: number, heig
  * bilinearly, as a player scales video and as the compositor scaled
  * footage before: a smoother filter took a dark sky's grain away and its
  * JPEG sheet banded (ADR-073). */
-export async function exportStills(p: Project, frames: number[], width: number, height: number, drawAt?: { width: number; height: number }, before?: { clipIds?: readonly string[]; signal?: AbortSignal }, signal = before?.signal): Promise<Blob[]> {
+export async function exportStills(p: Project, frames: number[], width: number, height: number, drawAt?: { width: number; height: number }, before?: { clipIds?: readonly string[]; signal?: AbortSignal }, signal = before?.signal, transparent = false): Promise<Blob[]> {
   const big = drawAt && drawAt.width > width ? drawAt : { width, height };
   const comp = new Compositor(new OffscreenCanvas(big.width, big.height));
   const pool = new CursorPool({}, "still");
@@ -655,6 +729,13 @@ export async function exportStills(p: Project, frames: number[], width: number, 
       const items = before ? beforePlan(plan, before.clipIds) : plan;
       const resolved = await resolveSources(p, items, pool);
       signal?.throwIfAborted();
+      if (transparent) {
+        const px = comp.renderTransparent(items, sourceImages(resolved, big.width, big.height));
+        const flat = new OffscreenCanvas(big.width, big.height);
+        flat.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer), big.width, big.height), 0, 0);
+        out.push(await flat.convertToBlob({ type: "image/png" }));
+        continue;
+      }
       comp.render(items, sourceImages(resolved, big.width, big.height), p.background);
       if (small) {
         const bmp = await createImageBitmap(comp.canvas as OffscreenCanvas, { resizeWidth: width, resizeHeight: height, resizeQuality: "low" });

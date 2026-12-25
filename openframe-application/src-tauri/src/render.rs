@@ -39,7 +39,7 @@ pub struct RenderArgs {
     pub quality: Option<String>,
 }
 
-/// Parse `--render <file> --out <file> [--format mp4|webm|mov|mkv]
+/// Parse `--render <file> --out <file> [--format mp4|webm|mov|mkv|prores|prores4444|dnxhr]
 /// [--resolution 720p|1080p|...] [--quality lower|recommended|higher]`.
 pub fn parse_args(args: &[String]) -> Result<Option<RenderArgs>, String> {
     let get = |flag: &str| {

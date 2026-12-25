@@ -27,10 +27,10 @@ export async function exportGif(
   const comp = new Compositor(new OffscreenCanvas(v.width, v.height));
   const read = new OffscreenCanvas(v.width, v.height).getContext("2d", { willReadFrequently: true })!;
   const pool = new CursorPool();
+  pool.exporting = true;
   try {
     onProgress({ phase: "preparing", done: 0, total: plan.frames, fraction: 0, fps: 0, eta: null });
     await document.fonts.ready;
-    comp.resize(v.width, v.height);
     const gif = GIFEncoder();
     const delays = gifDelays(plan.frames, v.fps);
     for (let n = 0; n < plan.frames; n++) {
@@ -38,6 +38,7 @@ export async function exportGif(
       const f = timelineFrameFor(n, plan.range.from, p.fps, v.fps);
       const items = planFrame(p, f);
       const resolved = await resolveSources(p, items, pool);
+      comp.resize(v.width, v.height); // closing a project frees every compositor
       comp.render(items, sourceImages(resolved, v.width, v.height), p.background);
       read.drawImage(comp.canvas, 0, 0);
       const { data } = read.getImageData(0, 0, v.width, v.height);

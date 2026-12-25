@@ -4,7 +4,7 @@
 //! renames it into place on success, so a crash or a cancel never leaves a
 //! truncated file under the user's chosen name.
 
-use crate::files;
+use crate::{files, master};
 use std::{
     collections::HashMap,
     fs::File,
@@ -34,7 +34,16 @@ pub struct Exports {
 
 impl Exports {
     /// Start writing `dest` (through `<dest>.part`); answers the job id.
+    /// Refused while another job writes it: they would share one part file
+    /// (two exports queued under one name).
     pub fn open(&self, dest: PathBuf) -> Result<u32, String> {
+        let same = |j: &Job| j.dest == dest || j.dest.as_os_str().eq_ignore_ascii_case(&dest);
+        if self.jobs.lock().unwrap().values().any(same) {
+            return Err(format!(
+                "{} is still being written by another export: choose another name",
+                dest.display()
+            ));
+        }
         let mut part = dest.clone().into_os_string();
         part.push(".part");
         let part = PathBuf::from(part);
@@ -65,6 +74,25 @@ impl Exports {
         Ok(jobs.get(&id).ok_or("unknown export")?.file.clone())
     }
 
+    /// The part file of a job under way, for FFmpeg to write (master.rs).
+    pub fn part(&self, id: u32) -> Result<PathBuf, String> {
+        let jobs = self.jobs.lock().unwrap();
+        Ok(jobs.get(&id).ok_or("unknown export")?.part.clone())
+    }
+
+    /// The app is closing, or its page went away in a reload: exports that
+    /// never finished leave no part file, and their names are free again.
+    /// Held locked meanwhile, so a new export never shares a part file.
+    pub fn abandon(&self) {
+        for (_, job) in self.jobs.lock().unwrap().drain() {
+            let sound = master::sound_beside(&job.part);
+            let _ = complete(job, false);
+            if sound.exists() {
+                let _ = files::remove(&sound);
+            }
+        }
+    }
+
     fn take(&self, id: u32) -> Result<Job, String> {
         let job = self.jobs.lock().unwrap().remove(&id);
         job.ok_or_else(|| "unknown export".into())
@@ -78,7 +106,7 @@ fn complete(job: Job, commit: bool) -> Result<PathBuf, String> {
     let synced = job.file.sync_all();
     drop(job.file); // close before the rename, or Windows answers os error 32
     if !commit {
-        std::fs::remove_file(&job.part).map_err(shown)?;
+        files::remove(&job.part).map_err(shown)?;
         return Ok(job.dest);
     }
     synced.map_err(shown)?;
@@ -459,6 +487,49 @@ mod tests {
         write_all_at(&ex.file(id).unwrap(), b"partial", 0).unwrap();
         complete(ex.take(id).unwrap(), false).unwrap();
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn one_file_is_written_by_one_export_and_none_is_left_at_the_end() {
+        let d = temp_dir("same");
+        let ex = Exports::default();
+        ex.open(d.join("cut.mov")).unwrap();
+        for again in [
+            d.join("cut.mov"),
+            d.join("CUT.mov"),
+            format!("{}/cut.mov", d.display()).into(),
+        ] {
+            let e = ex.open(again).unwrap_err();
+            assert!(e.contains("another export"), "{e}");
+        }
+        ex.open(d.join("other.mov")).unwrap();
+        ex.abandon();
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+    }
+
+    /// A master under way: FFmpeg holds the part file and the sound beside it
+    /// until it ends, and Windows deletes neither before that.
+    #[test]
+    fn abandoning_waits_for_what_still_writes_the_file() {
+        let d = temp_dir("abandon");
+        let ex = Exports::default();
+        let part = ex.part(ex.open(d.join("cut.mov")).unwrap()).unwrap();
+        let hold = |path: &Path| {
+            let mut o = File::options();
+            o.write(true).create(true);
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 3); // read and write, as FFmpeg
+            o.open(path).unwrap()
+        };
+        let held = [hold(&part), hold(&master::sound_beside(&part))];
+        let ffmpeg = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        ex.abandon();
+        ffmpeg.join().unwrap();
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        ex.open(d.join("cut.mov")).expect("the name is free again");
     }
 
     #[test]

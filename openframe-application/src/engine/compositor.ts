@@ -61,6 +61,7 @@ import {
   MASK_FS,
   MIX_FS,
   PRESENT_FS,
+  STRAIGHT_FS,
   SHADOW_FS,
   TRANSITION_BLUR_FS,
   TRANSITION_FS,
@@ -99,8 +100,8 @@ interface Target {
   tex: WebGLTexture;
 }
 
-/** A frame on its way back from the GPU (startI420). */
-export interface I420Read {
+/** A frame on its way back from the GPU (startRead). */
+export interface FrameRead {
   buffer: WebGLBuffer;
   drawn: WebGLSync;
   bytes: number;
@@ -217,12 +218,15 @@ export class Compositor {
   private pyramid: { w: number; h: number; a: Target; b: Target }[] = [];
   /** The border's jump flood ping-pongs between these (ADR-099), made on first use. */
   private flood: [Target, Target] | null = null;
-  /** startI420's copy of the shown frame and its packed bytes, on first use. */
-  private i420: { shown: Target; packed: Target } | null = null;
+  /** startRead's copy of the shown frame, on first use, and its I420 bytes. */
+  private shown: Target | null = null;
+  private i420: Target | null = null;
   /** Read-back buffers waiting for their next frame, all of this size's. */
   private freeReads: WebGLBuffer[] = [];
   /** Several masks as one picture (ADR-167), made on first use. */
   private masked: Target | null = null;
+  /** The frame with straight alpha (renderTransparent). */
+  private straight: Target | null = null;
   private width = 0;
   private height = 0;
   /** Textures for sources, by key (stable sources) or by slot. */
@@ -265,8 +269,8 @@ export class Compositor {
   }
 
   get memoryBytes() {
-    const fullTargets = [...this.levels, ...this.baked, ...this.matteTargets].reduce((n, level) => n + level.length, 0) + (this.flood ? 2 : 0) + (this.masked ? 1 : 0);
-    const targets = (fullTargets * 4 + (this.accum ? 8 : 0) + (this.i420 ? 5.5 : 0)) * this.width * this.height;
+    const fullTargets = [...this.levels, ...this.baked, ...this.matteTargets].reduce((n, level) => n + level.length, 0) + (this.flood ? 2 : 0) + (this.masked ? 1 : 0) + (this.straight ? 1 : 0);
+    const targets = (fullTargets * 4 + (this.accum ? 8 : 0) + (this.shown ? 4 : 0) + (this.i420 ? 1.5 : 0)) * this.width * this.height;
     const pyramid = this.pyramid.reduce((n, lv) => n + lv.w * lv.h * 8, 0);
     const luts = [...this.lutTextures.values()].reduce((n, l) => n + (l.lut.size ** 3) * 6, 0);
     return targets + pyramid + luts + this.sourceTextures.bytes + this.slotBytes.reduce((n, b) => n + b, 0) + this.curveTextures.size * 1024
@@ -413,7 +417,7 @@ export class Compositor {
   private freeTargets() {
     const gl = this.gl;
     const pyramid = this.pyramid.flatMap((l) => [l.a, l.b]);
-    for (const t of [...this.levels.flat(), ...this.baked.flat(), ...this.matteTargets.flat(), ...pyramid, ...(this.accum ? [this.accum] : []), ...(this.flood ?? []), ...(this.masked ? [this.masked] : []), ...(this.i420 ? [this.i420.shown, this.i420.packed] : [])]) {
+    for (const t of [...this.levels.flat(), ...this.baked.flat(), ...this.matteTargets.flat(), ...pyramid, ...(this.accum ? [this.accum] : []), ...(this.flood ?? []), ...(this.masked ? [this.masked] : []), ...(this.straight ? [this.straight] : []), ...(this.shown ? [this.shown] : []), ...(this.i420 ? [this.i420] : [])]) {
       gl.deleteFramebuffer(t.fb);
       gl.deleteTexture(t.tex);
     }
@@ -422,10 +426,12 @@ export class Compositor {
     this.matteTargets = [];
     this.pyramid = [];
     this.flood = null;
+    this.shown = null;
     this.i420 = null;
     for (const b of this.freeReads) gl.deleteBuffer(b);
     this.freeReads = [];
     this.masked = null;
+    this.straight = null;
     this.accum = undefined;
   }
 
@@ -1166,16 +1172,41 @@ export class Compositor {
    */
   render(plan: PlanItem[], sources: (l: Layer) => SourceImage | null, background: string) {
     const gl = this.gl;
-    this.usedPathMasks.clear();
-    const accum = this.composite(plan, sources, 0, { n: 0 });
-    for (const [id, cached] of this.pathMasks) if (!this.usedPathMasks.has(id)) {
-      gl.deleteTexture(cached.tex); this.pathMasks.delete(id);
-    }
+    const accum = this.compositeFrame(plan, sources);
     this.bindTarget(null);
     const u = this.use(this.program("present", FULLSCREEN_VS, PRESENT_FS));
     this.bindTex(0, accum.tex, u("u_tex"));
     gl.uniform3fv(u("u_background"), hexToRgb(background));
     this.draw();
+  }
+
+  /** The composite of one whole frame; path masks it did not use are dropped. */
+  private compositeFrame(plan: PlanItem[], sources: (l: Layer) => SourceImage | null): Target {
+    this.usedPathMasks.clear();
+    const accum = this.composite(plan, sources, 0, { n: 0 });
+    for (const [id, cached] of this.pathMasks) if (!this.usedPathMasks.has(id)) {
+      this.gl.deleteTexture(cached.tex); this.pathMasks.delete(id);
+    }
+    return accum;
+  }
+
+  /** Draw a plan with nothing behind it and read it back: RGBA rows, top row
+   * first, alpha straight. The canvas has no alpha, so this goes past it. */
+  renderTransparent(plan: PlanItem[], sources: (l: Layer) => SourceImage | null): Uint8Array {
+    const gl = this.gl;
+    const accum = this.compositeFrame(plan, sources);
+    const out = (this.straight ??= this.makeTarget());
+    this.bindTarget(out);
+    const u = this.use(this.program("straight", FULLSCREEN_VS, STRAIGHT_FS));
+    this.bindTex(0, accum.tex, u("u_tex"));
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
+    this.draw();
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    const pixels = this.readTarget(out.fb);
+    // A lost context reads as an empty picture, which here looks like a frame.
+    if (gl.isContextLost()) throw new Error("The graphics driver stopped while drawing a frame");
+    return pixels;
   }
 
   /** Present only the left/top of a second picture. Intermediate passes
@@ -1374,30 +1405,39 @@ export class Compositor {
   /** Read the presented frame back as RGBA rows, top row first. For scopes,
    * thumbnails and tests; slow, never in the playback path. */
   readPixels(): Uint8Array {
+    return this.readTarget(null);
+  }
+
+  private readTarget(fb: WebGLFramebuffer | null): Uint8Array {
     const gl = this.gl;
     const out = new Uint8Array(this.width * this.height * 4);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
     return flipRows(out, this.width, this.height);
   }
 
   /** Start reading the presented frame back as an encoder takes it: I420,
-   * BT.709, limited range (even sizes only). Nothing waits: the GPU draws,
-   * converts and copies while the next frame is decoded and drawn, and
-   * finishI420 gives the bytes. */
-  startI420(): I420Read {
-    const gl = this.gl, w = this.width, h = this.height;
-    const bytes = (w * h * 3) / 2, row = Math.ceil(w / 4), rows = Math.ceil(bytes / 4 / row);
-    const { shown, packed } = (this.i420 ??= { shown: this.makeTarget(), packed: this.makeTarget(row, rows) });
+   * BT.709, limited range (even sizes only), or RGBA rows from the top, as
+   * FFmpeg does; one compositor reads one of them. Nothing waits: the GPU
+   * draws, converts and copies while the next frame is decoded and drawn,
+   * and finishRead gives the bytes. */
+  startRead(as: "I420" | "RGBA"): FrameRead {
+    const gl = this.gl, w = this.width, h = this.height, rgba = as === "RGBA";
+    const bytes = w * h * (rgba ? 4 : 1.5), row = rgba ? w : Math.ceil(w / 4), rows = Math.ceil(bytes / 4 / row);
+    const shown = (this.shown ??= this.makeTarget());
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, shown.fb);
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    this.bindTarget(packed);
-    gl.viewport(0, 0, row, rows);
-    const u = this.use(this.program("i420", FULLSCREEN_VS, I420_FS));
-    this.bindTex(0, shown.tex, u("u_tex"));
-    gl.uniform1i(u("u_row"), row);
-    this.draw();
+    // GL's rows run from the bottom: RGBA is turned over here, I420 as it is packed.
+    gl.blitFramebuffer(0, 0, w, h, 0, rgba ? h : 0, w, rgba ? 0 : h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    if (rgba) gl.bindFramebuffer(gl.FRAMEBUFFER, shown.fb);
+    else {
+      this.bindTarget((this.i420 ??= this.makeTarget(row, rows)));
+      gl.viewport(0, 0, row, rows);
+      const u = this.use(this.program("i420", FULLSCREEN_VS, I420_FS));
+      this.bindTex(0, shown.tex, u("u_tex"));
+      gl.uniform1i(u("u_row"), row);
+      this.draw();
+    }
     let buffer = this.freeReads.pop();
     if (buffer) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
     else {
@@ -1415,7 +1455,7 @@ export class Compositor {
   }
 
   /** The bytes of a started read, once the GPU has written all of them. */
-  async finishI420({ buffer, drawn, bytes }: I420Read): Promise<Uint8Array> {
+  async finishRead({ buffer, drawn, bytes }: FrameRead): Promise<Uint8Array> {
     const gl = this.gl;
     for (;;) {
       const state = gl.clientWaitSync(drawn, 0, 0);

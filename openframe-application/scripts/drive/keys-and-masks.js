@@ -199,6 +199,25 @@ async (page) => {
     }
     return { ok: Object.values(out).every((o) => o.ok), ...out };
   });
+  // A glow over nothing is brighter than its alpha: past white, not to black.
+  details.blendGlow = await page.evaluate(async () => {
+    const v = window.videoEditor, T = window.__t, out = {};
+    T.clear();
+    v.exec("set_project", { background: "#ffffff" });
+    const glow = T.made("add_text", { text: "Glow", start: 0, duration: 1, style: { size: 300, color: "#ffffff" } });
+    v.exec("add_effect", { clip_id: glow, type: "glow", params: { threshold: 0, intensity: 1, radius: 1 } });
+    const over = T.made("add_shape", { kind: "rectangle", start: 0, duration: 1, width: 1, height: 1, color: "#ff2060" });
+    for (const mode of ["hue", "saturation", "color", "luminosity"]) {
+      v.exec("set_blend", { clip_ids: [over], mode });
+      const { data } = await T.still();
+      let black = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] + data[i + 1] + data[i + 2] < 24) black++;
+      out[mode] = { ok: black === 0, black };
+    }
+    v.exec("set_project", { background: "#000000" });
+    return { ok: Object.values(out).every((o) => o.ok), ...out };
+  });
+  await page.evaluate(() => { const T = window.__t; T.clear(); T.made("add_shape", { kind: "rectangle", start: 0, duration: 1 }); });
   details.blendList = { ok: (await page.evaluate(() => { const v = window.videoEditor; v.select([window.__t.clips().at(-1).id]); }), await page.getByRole("tab", { name: "Video", exact: true }).click(), await page.locator("select.field option", { hasText: "Luminosity" }).count()) === 1 };
 
   // ---- several masks ---------------------------------------------------------

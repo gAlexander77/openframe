@@ -48,7 +48,7 @@ export type Resolved = Map<Id, { sample?: VideoSample; frame?: HeldFrame; matte?
  * Reversed clips get a ReverseCursor; `reverse` sets the size it holds
  * frames at (default: full size, exact frames for export). */
 const livePools = new Set<CursorPool>();
-memoryOwners.register("decoder_cursors", () => ({ bytes: [...livePools].reduce((n, p) => n + p.memoryBytes, 0), count: [...livePools].reduce((n, p) => n + p.size, 0), estimated: true, detail: "Held frames only; native decoder queues are additional. Preroll admission remains 512 MiB." }), () => { for (const pool of livePools) pool.clear(); });
+memoryOwners.register("decoder_cursors", () => ({ bytes: [...livePools].reduce((n, p) => n + p.memoryBytes, 0), count: [...livePools].reduce((n, p) => n + p.size, 0), estimated: true, detail: "Held frames only; native decoder queues are additional. Preroll admission remains 512 MiB." }), () => { for (const pool of livePools) if (!pool.exporting) pool.clear(); });
 export class CursorPool {
   get size() { return this.map.size; }
   get memoryBytes() { return [...this.map.values()].reduce((n, e) => n + (e.resolved?.memoryBytes ?? 0), 0); }
@@ -56,6 +56,9 @@ export class CursorPool {
   private imageReleases: (() => void)[] = [];
   private imageGeneration = 0;
   private generation = 0;
+  /** An export goes on when its project is closed (a queued one, ADR-168),
+   * and clears its cursors itself. */
+  exporting = false;
   releaseImages() { this.imageGeneration++; this.imageReleases.splice(0).forEach(release => release()); }
   async image(asset: import("../lib/project/types").Asset, time: number) {
     const generation = this.imageGeneration;
@@ -177,6 +180,9 @@ export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorP
       }
     }),
   ]);
+  // Again, for tables a closing project dropped while the rest were read (an
+  // export goes on): at once when they are all here.
+  await loadPlanLuts(plan);
   return out;
 }
 

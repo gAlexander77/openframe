@@ -42,8 +42,9 @@ export function primeLut(src: string, lut: Lut) {
   pending.set(src, Promise.resolve(lut));
 }
 
-/** Load every LUT a plan uses. A LUT that cannot load renders as no LUT,
- * with one console warning, rather than failing the frame. */
+/** Load every LUT a plan uses; they are all here when it returns, also when a
+ * closing project dropped them meanwhile. A LUT that cannot load renders as
+ * no LUT, with one console warning, rather than failing the frame. */
 export async function loadPlanLuts(plan: PlanItem[]): Promise<void> {
   const srcs = new Set<string>();
   for (const i of walkPlan(plan)) {
@@ -51,11 +52,13 @@ export async function loadPlanLuts(plan: PlanItem[]): Promise<void> {
     for (const g of grades) if (g?.lut) srcs.add(g.lut.src);
   }
   await Promise.all(
-    [...srcs].map((src) =>
-      loadLut(src).catch((e) => {
+    [...srcs].map(async (src) => {
+      try {
+        while (!ready.has(src)) await loadLut(src);
+      } catch (e) {
         if (!warned.has(src)) console.warn(`LUT ${src} could not load:`, e);
         warned.add(src);
-      }),
-    ),
+      }
+    }),
   );
 }

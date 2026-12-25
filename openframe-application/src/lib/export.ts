@@ -12,8 +12,10 @@ import { FPS_PRESETS, fpsValue, type Rational } from "./time";
 export type VideoFormat = "mp4" | "mov" | "webm" | "mkv" | "gif";
 export type AudioFormat = "wav" | "m4a" | "mp3";
 export type Container = VideoFormat | AudioFormat;
-export type VideoCodec = "avc" | "hevc" | "vp9" | "av1" | "gif";
-export type AudioCodec = "aac" | "opus" | "mp3" | "pcm-s16";
+export type VideoCodec = "avc" | "hevc" | "vp9" | "av1" | "gif" | MasterCodec;
+/** Written by FFmpeg on the desktop, in MOV with uncompressed sound (ADR-168). */
+export type MasterCodec = "prores" | "prores4444" | "dnxhr";
+export type AudioCodec = "aac" | "opus" | "mp3" | "pcm-s16" | "pcm-s24";
 export type QualityLevel = "lower" | "recommended" | "higher" | "custom";
 export type ResolutionId = "480p" | "720p" | "1080p" | "2k" | "4k";
 
@@ -21,7 +23,7 @@ export type ResolutionId = "480p" | "720p" | "1080p" | "2k" | "4k";
  * sound that goes with them (ADR-015). */
 export const VIDEO_FORMATS: Record<VideoFormat, { label: string; codecs: VideoCodec[]; audio: AudioCodec; mime: string }> = {
   mp4: { label: "MP4", codecs: ["avc", "hevc", "av1"], audio: "aac", mime: "video/mp4" },
-  mov: { label: "MOV", codecs: ["avc", "hevc"], audio: "aac", mime: "video/quicktime" },
+  mov: { label: "MOV", codecs: ["avc", "hevc", "prores", "prores4444", "dnxhr"], audio: "aac", mime: "video/quicktime" },
   webm: { label: "WebM", codecs: ["vp9", "av1"], audio: "opus", mime: "video/webm" },
   mkv: { label: "MKV", codecs: ["avc", "hevc", "vp9", "av1"], audio: "opus", mime: "video/x-matroska" },
   // Silent; its own encoder (src/engine/gif.ts). The audio entry is unused.
@@ -42,7 +44,21 @@ export const CODEC_LABELS: Record<VideoCodec, string> = {
   vp9: "VP9",
   av1: "AV1",
   gif: "GIF",
+  prores: "ProRes 422 HQ",
+  prores4444: "ProRes 4444",
+  dnxhr: "DNxHR HQX",
 };
+
+export const AUDIO_LABELS: Record<AudioCodec, string> = { aac: "AAC", opus: "Opus", mp3: "MP3", "pcm-s16": "PCM, 16-bit", "pcm-s24": "Uncompressed PCM, 24-bit" };
+
+/** Bits a pixel takes: Apple's and Avid's own target rates (220 and 330 Mbps
+ * at 1080p 29.97, 220 at 30). ProRes varies around its target. */
+const MASTER_BITS: Record<MasterCodec, number> = { prores: 3.54, prores4444: 5.31, dnxhr: 3.54 };
+export const isMaster = (codec: string | undefined): codec is MasterCodec => !!codec && codec in MASTER_BITS;
+
+/** The files that can carry a see-through background: ProRes 4444, and VP9 in
+ * WebM, which browsers and OBS read. */
+export const canBeTransparent = (format: VideoFormat, codec: VideoCodec) => codec === "prores4444" || (format === "webm" && codec === "vp9");
 
 /** CapCut's presets. The number names the short side, so "1080p" of a 9:16
  * project is 1080 x 1920. */
@@ -119,7 +135,7 @@ export function fpsLabel(fps: Rational): string {
 
 /** Relative bits each codec needs for the same picture (mediabunny's codec
  * efficiency table; AVC is the reference). */
-const CODEC_EFFICIENCY: Record<VideoCodec, number> = { avc: 1, hevc: 0.6, vp9: 0.6, av1: 0.4, gif: 0 };
+const CODEC_EFFICIENCY: Record<Exclude<VideoCodec, MasterCodec>, number> = { avc: 1, hevc: 0.6, vp9: 0.6, av1: 0.4, gif: 0 };
 
 /** "Recommended" is YouTube's upload guidance for H.264 SDR: 8 Mbps at
  * 1080p30. Lower halves it, Higher doubles it. */
@@ -132,6 +148,8 @@ const LEVEL_FACTOR: Record<Exclude<QualityLevel, "custom">, number> = { lower: 0
  * ~35 Mbps 4K30) without a table per size.
  */
 export function videoBitrate(codec: VideoCodec, width: number, height: number, fps: Rational, level: QualityLevel, customMbps = 8): number {
+  // The format sets a master's rate: there is no level to choose.
+  if (isMaster(codec)) return Math.round(width * height * fpsValue(fps) * MASTER_BITS[codec]);
   if (level === "custom") return Math.round(clamp(customMbps, 0.2, 400) * 1e6);
   const pixels = (width * height) / (1920 * 1080);
   const rate = Math.max(1, fpsValue(fps)) / 30;
@@ -143,7 +161,7 @@ export function videoBitrate(codec: VideoCodec, width: number, height: number, f
  * most program audio, MP3 needs 256k to be (LAME's own guidance puts
  * transparency around V0, about 245k); PCM is what it is. */
 export function audioBitrate(codec: AudioCodec): number {
-  if (codec === "pcm-s16") return EXPORT_SAMPLE_RATE * EXPORT_CHANNELS * 16;
+  if (codec === "pcm-s16" || codec === "pcm-s24") return EXPORT_SAMPLE_RATE * EXPORT_CHANNELS * (codec === "pcm-s16" ? 16 : 24);
   return codec === "aac" ? 192_000 : codec === "mp3" ? 256_000 : 160_000;
 }
 
@@ -218,6 +236,9 @@ export interface ExportSettings {
   video: boolean;
   format: VideoFormat;
   codec: VideoCodec;
+  /** Leave the project's background color out, where the format can
+   * (canBeTransparent): what nothing covers is see-through. */
+  transparent?: boolean;
   resolution: ResolutionId;
   quality: QualityLevel;
   /** Video bitrate for the Custom level, Mbps. */
@@ -269,7 +290,7 @@ export interface ExportPlan {
   mime: string;
   container: Container;
   chapters?: boolean;
-  video: { codec: VideoCodec; width: number; height: number; fps: Rational; bitrate: number } | null;
+  video: { codec: VideoCodec; width: number; height: number; fps: Rational; bitrate: number; transparent?: true } | null;
   audio: { codec: AudioCodec; bitrate: number; sampleRate: number; channels: number } | null;
   /** Timeline frames [from, to). */
   range: { from: number; to: number };
@@ -303,16 +324,17 @@ export function defaultExportSettings(p: Project): ExportSettings {
 }
 
 /** A format by name, as export_video and the renderer take it: a video
- * container, or an audio one for an audio-only export. */
+ * container, an audio one for an audio-only export, or a master's codec. */
 export function withFormat(s: ExportSettings, format: string | undefined): ExportSettings {
   if (format === undefined) return s;
+  if (isMaster(format)) return { ...s, video: true, format: "mov", codec: format };
   if (format in AUDIO_FORMATS) return { ...s, video: false, audio: true, audioFormat: format as AudioFormat };
   if (format in VIDEO_FORMATS) {
     const f = format as VideoFormat;
     // A container takes only some codecs (WebM: VP9 or AV1).
     return { ...s, video: true, format: f, codec: VIDEO_FORMATS[f].codecs.includes(s.codec) ? s.codec : VIDEO_FORMATS[f].codecs[0] };
   }
-  throw new Error(`Unknown format ${format}: ${[...Object.keys(VIDEO_FORMATS), ...Object.keys(AUDIO_FORMATS)].join(", ")}`);
+  throw new Error(`Unknown format ${format}: ${[...Object.keys(VIDEO_FORMATS), ...Object.keys(MASTER_BITS), ...Object.keys(AUDIO_FORMATS)].join(", ")}`);
 }
 
 /** Characters Windows, macOS and Linux all accept in a file name. */
@@ -354,10 +376,10 @@ export function planExport(p: Project, s: ExportSettings, inOut: { inPoint: numb
     const { width, height } = outputSize(p, short);
     frames = outputFrameCount(timelineFrames, p.fps, s.fps);
     seconds = (frames * s.fps.den) / s.fps.num;
-    video = { codec, width, height, fps: s.fps, bitrate: videoBitrate(codec, width, height, s.fps, s.quality, s.customMbps) };
+    video = { codec, width, height, fps: s.fps, bitrate: videoBitrate(codec, width, height, s.fps, s.quality, s.customMbps), ...(s.transparent && canBeTransparent(s.format, codec) ? { transparent: true } : {}) };
     container = s.format;
     mime = fmt.mime;
-    if (s.audio && s.format !== "gif") audio = audioPlan(fmt.audio);
+    if (s.audio && s.format !== "gif") audio = audioPlan(isMaster(codec) ? "pcm-s24" : fmt.audio);
   } else {
     container = s.audioFormat;
     mime = AUDIO_FORMATS[s.audioFormat].mime;
@@ -384,7 +406,7 @@ export function planExport(p: Project, s: ExportSettings, inOut: { inPoint: numb
 const audioPlan = (codec: AudioCodec) => ({ codec, bitrate: audioBitrate(codec), sampleRate: EXPORT_SAMPLE_RATE, channels: EXPORT_CHANNELS });
 
 /** What a preset sets: the dialog's choices, never the name or range. */
-export type PresetSettings = Partial<Pick<ExportSettings, "video" | "format" | "codec" | "resolution" | "quality" | "customMbps" | "fps" | "audio" | "audioFormat">>;
+export type PresetSettings = Partial<Pick<ExportSettings, "video" | "format" | "codec" | "transparent" | "resolution" | "quality" | "customMbps" | "fps" | "audio" | "audioFormat">>;
 export interface ExportPreset {
   id: string;
   label: string;
@@ -404,6 +426,10 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   { id: "social", label: "TikTok, Reels and Shorts", shape: { w: 9, h: 16 }, settings: { video: true, format: "mp4", codec: "avc", resolution: "1080p", quality: "higher", fps: { num: 30, den: 1 }, audio: true } },
   { id: "small", label: "Small file (720p)", settings: { video: true, format: "mp4", codec: "avc", resolution: "720p", quality: "lower", audio: true } },
   { id: "master", label: "High quality master (HEVC)", settings: { video: true, format: "mov", codec: "hevc", resolution: "4k", quality: "higher", audio: true } },
+  { id: "prores", label: "ProRes 422 HQ master", settings: { video: true, format: "mov", codec: "prores", audio: true } },
+  { id: "dnxhr", label: "DNxHR HQX master", settings: { video: true, format: "mov", codec: "dnxhr", audio: true } },
+  { id: "prores-alpha", label: "Transparent background (ProRes 4444)", settings: { video: true, format: "mov", codec: "prores4444", transparent: true, audio: true } },
+  { id: "webm-alpha", label: "Transparent background (WebM)", settings: { video: true, format: "webm", codec: "vp9", transparent: true, quality: "higher", audio: true } },
   { id: "gif", label: "Animated GIF", settings: { video: true, format: "gif", codec: "gif", resolution: "480p", fps: { num: 15, den: 1 }, audio: false } },
   { id: "wav", label: "Audio only (WAV)", settings: { video: false, audio: true, audioFormat: "wav" } },
   { id: "mp3", label: "Audio only (MP3)", settings: { video: false, audio: true, audioFormat: "mp3" } },
@@ -426,6 +452,7 @@ export const socialPreset = (canvas: { width: number; height: number }) => EXPOR
 
 /** Whether the settings are the preset's. */
 export const presetMatches = (s: ExportSettings, pr: ExportPreset) =>
+  (!s.transparent || !!pr.settings.transparent || !canBeTransparent(s.format, s.codec)) &&
   (Object.entries(pr.settings) as [keyof PresetSettings, unknown][]).every(([k, v]) => JSON.stringify(s[k]) === JSON.stringify(v));
 
 /** Whether a canvas has the preset's shape (any size), or it has none. */
@@ -451,7 +478,7 @@ export function shapeWarning(pr: ExportPreset, canvas: { width: number; height: 
 /** The settings worth keeping as a preset. */
 export function presetOf(s: ExportSettings): PresetSettings {
   return s.video
-    ? { video: true, format: s.format, codec: s.codec, resolution: s.resolution, quality: s.quality, ...(s.quality === "custom" ? { customMbps: s.customMbps } : {}), fps: s.fps, audio: s.audio && s.format !== "gif" }
+    ? { video: true, format: s.format, codec: s.codec, ...(s.transparent ? { transparent: true } : {}), resolution: s.resolution, quality: s.quality, ...(s.quality === "custom" ? { customMbps: s.customMbps } : {}), fps: s.fps, audio: s.audio && s.format !== "gif" }
     : { video: false, audio: true, audioFormat: s.audioFormat };
 }
 

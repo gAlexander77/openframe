@@ -66,7 +66,7 @@ pub(crate) fn command(program: &Path) -> Command {
     c
 }
 
-fn spawn_error(program: &Path, e: std::io::Error) -> String {
+pub(crate) fn spawn_error(program: &Path, e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
         format!(
             "{} was not found. Install FFmpeg or set OPENFRAME_FFMPEG to its location.",
@@ -592,6 +592,14 @@ pub struct Progress {
 }
 
 impl Ffmpeg {
+    /// Have a child that something else runs (master.rs) end with the app.
+    pub fn adopt(&self, child: &Child) {
+        #[cfg(windows)]
+        self.job.assign(child);
+        #[cfg(not(windows))]
+        let _ = child; // its stdin closes with the app, which ends it
+    }
+
     /// `ffmpeg -encoders` lists what was compiled in, not what works (it
     /// lists AMF on a machine without an AMD GPU), so each encoder proves
     /// itself once on 256x256 black: NVENC rejects smaller frames.
@@ -744,6 +752,8 @@ impl Ffmpeg {
         {
             self.cancel(&job);
         }
+        #[cfg(windows)]
+        self.job.kill(); // the adopted ones, which hold their part files
     }
 }
 
@@ -804,7 +814,7 @@ pub(crate) mod job {
         Foundation::{CloseHandle, HANDLE},
         System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         },
     };
@@ -842,6 +852,16 @@ pub(crate) mod job {
             if !self.0.is_null() {
                 // SAFETY: both handles are live for the duration of the call.
                 unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) };
+            }
+        }
+    }
+
+    impl KillOnClose {
+        /// End every member now, for an app that still has files to delete.
+        pub fn kill(&self) {
+            if !self.0.is_null() {
+                // SAFETY: the handle is live; members end as if terminated.
+                unsafe { TerminateJobObject(self.0, 1) };
             }
         }
     }

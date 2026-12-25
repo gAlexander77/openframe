@@ -11,16 +11,25 @@ use std::{io, path::Path, thread, time::Duration};
 /// violation) or 5 (access denied) until they let go. Retry for about two
 /// seconds before giving up.
 pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    patiently(|| std::fs::rename(from, to))
+}
+
+/// Delete `path`, waiting out the same holders, and an FFmpeg that was just
+/// told to stop writing it.
+pub fn remove(path: &Path) -> io::Result<()> {
+    patiently(|| std::fs::remove_file(path))
+}
+
+fn patiently(mut act: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     const ATTEMPTS: u32 = 20;
     let mut attempt = 0;
     loop {
-        match std::fs::rename(from, to) {
-            Ok(()) => return Ok(()),
+        match act() {
             Err(e) if attempt + 1 < ATTEMPTS && transient(&e) => {
                 attempt += 1;
                 thread::sleep(Duration::from_millis(100));
             }
-            Err(e) => return Err(e),
+            done => return done,
         }
     }
 }

@@ -15,7 +15,7 @@ it("knows a canvas in memory from one on the GPU", () => {
   expect(onTheGpu(`const ctx = canvas.getContext("2d", { willReadFrequently: true })!; new CanvasSource(canvas, {})`)).toEqual([]);
   expect(onTheGpu(`const ctx = canvas.getContext("2d")!; new CanvasSource(canvas, {})`)).toEqual(["canvas"]);
   expect(onTheGpu(`new CanvasSource(comp.canvas, {})`)).toEqual(["comp.canvas"]);
-  expect(onTheGpu(`new VideoSample(await comp.finishI420(read), {})`)).toEqual([]);
+  expect(onTheGpu(`new VideoSample(await comp.finishRead(read), {})`)).toEqual([]);
 });
 
 it("no encoder is given a canvas on the GPU", () => {

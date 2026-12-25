@@ -595,7 +595,7 @@ export const APP_TOOLS: AppTool[] = [
   },
   {
     name: "export_projects",
-    description: "Export saved projects sequentially, plus optional other shapes through the versions path. Default IDs are the projects create_clips made in this session. Default loudness -14 LUFS. Reports each file's path, seconds, measured loudness and quick social_short check findings (including errors). The open project and undo stay unchanged. Long batches answer a job: follow it with job_status. Desktop writes into folder or Videos; the web uses one save dialog per file.",
+    description: "Export saved projects one after another, plus optional other shapes through the versions path; one that fails is listed under failed and the rest go on. Default IDs are the projects create_clips made in this session. Default loudness -14 LUFS. Reports each file's path, seconds, measured loudness and quick social_short check findings (including errors). The open project and undo stay unchanged. Long batches answer a job: follow it with job_status. Desktop writes into folder or Videos; the web uses one save dialog per file.",
     inputSchema: obj({ project_ids: { type: "array", items: { type: "string" }, description: "Saved project IDs in order; default all projects create_clips made in this session" }, folder: FOLDER, loudness: { type: "number", minimum: -40, maximum: -5, description: "Integrated LUFS target; default -14" }, resolution: { type: "string", enum: ["480p", "720p", "1080p", "2k", "4k"], description: "Output short side; default project resolution" }, ratios: { type: "array", items: { type: "string", enum: [...VERSION_RATIOS] }, description: "Additional shapes; the original is always exported" }, replace: REPLACE }),
     call: async (h, a) => {
       if (!h.exportProjects) throw new Error("Project batch export is unavailable in this host");
@@ -891,10 +891,11 @@ export const APP_TOOLS: AppTool[] = [
   {
     name: "export_video",
     description:
-      "Export the open project to a video file in the user's Videos folder (in a folder named after the app), or in folder, with no dialog; an existing file is never replaced: the new one takes a numbered name (Trip (2).mp4) and the answer's note says so, unless replace is true with folder: then a file of the same name in that folder is replaced (to supersede your own earlier export) and the note says so. Returns the file's path when done. loudness brings the mix to an integrated LUFS with its true peak held under -1 dBTP: -14 for YouTube, TikTok and Spotify, -23 for EBU R128 broadcast, -24 for ATSC A/85 US TV (held under -2 dBTP); the answer's loudness says what the mix reached. Each exported file answers the loudness its mix reached (loudness, info), as export_video does, and titles: a title behind its subject that the subject hides in that shape. Exports that take over about four minutes answer a job: follow it with job_status. format mp3, m4a or wav exports the sound alone. preview_media with file: the answer's path shows the exported file's own frames. captions decides what becomes of the captions: burn (default) draws them into the picture, srt writes them as a .srt file beside the video (answered as captions_file) and leaves the picture clean, both does both, none leaves them out.",
+      "Export the open project to a video file in the user's Videos folder (in a folder named after the app), or in folder, with no dialog; an existing file is never replaced: the new one takes a numbered name (Trip (2).mp4) and the answer's note says so, unless replace is true with folder: then a file of the same name in that folder is replaced (to supersede your own earlier export) and the note says so. Returns the file's path when done. loudness brings the mix to an integrated LUFS with its true peak held under -1 dBTP: -14 for YouTube, TikTok and Spotify, -23 for EBU R128 broadcast, -24 for ATSC A/85 US TV (held under -2 dBTP); the answer's loudness says what the mix reached. Each exported file answers the loudness its mix reached (loudness, info), as export_video does, and titles: a title behind its subject that the subject hides in that shape. Exports that take over about four minutes answer a job: follow it with job_status. format mp3, m4a or wav exports the sound alone; prores (422 HQ), prores4444 and dnxhr (HQX) are 10-bit masters in a .mov with uncompressed sound, for more editing or a client who asks for one: about 220 to 330 Mbps at 1080p, desktop only, through FFmpeg. transparent true leaves the project's background out, so titles, lower thirds and stickers lie over video in another editor (format prores4444, or webm for browsers and OBS); a clip that fills the frame still covers it. queue true adds the export behind those before it and answers its job_id and path at once: the project is taken as it is then, so go on editing, or queue the next format. preview_media with file: the answer's path shows the exported file's own frames. captions decides what becomes of the captions: burn (default) draws them into the picture, srt writes them as a .srt file beside the video (answered as captions_file) and leaves the picture clean, both does both, none leaves them out.",
     inputSchema: obj({
       name: { type: "string", description: "File name without extension; default the project's name" },
-      format: { type: "string", enum: ["mp4", "mov", "webm", "mkv", "gif", "mp3", "m4a", "wav"], description: "Default mp4 (H.264 + AAC); mp3, m4a and wav are sound only" },
+      format: { type: "string", enum: ["mp4", "mov", "webm", "mkv", "gif", "prores", "prores4444", "dnxhr", "mp3", "m4a", "wav"], description: "Default mp4 (H.264 + AAC); mp3, m4a and wav are sound only; prores, prores4444 and dnxhr are masters (.mov, desktop)" },
+      transparent: { type: "boolean", description: "Leave the project's background out: what no clip covers is see-through (format prores4444 or webm)" },
       resolution: { type: "string", enum: ["480p", "720p", "1080p", "2k", "4k"], description: "Short side; default from the project" },
       quality: { type: "string", enum: ["lower", "recommended", "higher"], description: "Default recommended" },
       loudness: { type: "number", minimum: -40, maximum: -5, description: "Integrated LUFS for the mix; default as mixed" },
@@ -902,13 +903,14 @@ export const APP_TOOLS: AppTool[] = [
       end: { type: "number", minimum: 0, description: "Export to this second" },
       chapters: { type: "boolean", description: "Include only chapter-marked timeline markers as real MP4 chapters; default false, MP4 only" },
       captions: { type: "string", enum: ["burn", "srt", "both", "none"], description: "The captions: burn into the picture (default), srt file beside it, both, or none" },
+      queue: { type: "boolean", description: "Export after those already queued and answer a job_id at once (default false: wait for the file)" },
       folder: FOLDER,
       replace: REPLACE,
     }),
     call: async (h, a) => {
       if (a.replace === true && a.folder === undefined) throw new Error(REPLACE_NEEDS_FOLDER);
       if (a.folder !== undefined && h.canExport?.() === false) throw new Error(FOLDER_DESKTOP_ONLY);
-      return appJson(await h.exportVideo(given({ name: a.name, format: a.format, resolution: a.resolution, quality: a.quality, loudness: a.loudness, start: a.start, end: a.end, captions: a.captions, chapters: a.chapters, folder: a.folder, replace: a.replace })));
+      return appJson(await h.exportVideo(given({ name: a.name, format: a.format, transparent: a.transparent, queue: a.queue, resolution: a.resolution, quality: a.quality, loudness: a.loudness, start: a.start, end: a.end, captions: a.captions, chapters: a.chapters, folder: a.folder, replace: a.replace })));
     },
   },
   {
@@ -1787,7 +1789,8 @@ export async function handleMcp(request: JsonRpcRequest, host: McpHost, tools?: 
             const r = await app.call(host, args);
             return before ? withMoves(r, before, look()) : r;
           };
-          if (!LONG_TOOLS.has(name)) return ok(req.id, await invoke());
+          // A queued export answers at once, with a job of its own.
+          if (!LONG_TOOLS.has(name) || args.queue === true) return ok(req.id, await invoke());
           const jobs = jobsFor(host), scope = host.jobScope?.();
           const project = scope?.project ?? String((look() as { id?: string })?.id ?? "");
           const { wait, ...options } = args;

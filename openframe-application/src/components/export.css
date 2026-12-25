@@ -152,6 +152,7 @@
   color: var(--warn); font-size: var(--fs-sm);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.export-blocker.queued { color: var(--text-2); }
 .export-summary + .btn { margin-left: auto; }
 .export-go { min-width: 92px; }
 
@@ -217,3 +218,22 @@
   .export-frame { max-height: 160px; }
 }
 .export-section-note { margin-left: auto; font-weight: 400; font-size: var(--fs-xs); color: var(--text-3); }
+
+/* ---- the export queue (ExportQueue.tsx) ------------------------------------------- */
+
+.queue-btn { height: 28px; color: var(--text-1); }
+.queue-btn svg { color: var(--accent); }
+.queue-dialog { width: min(600px, calc(100vw - 40px)); }
+.queue-dialog .lib-hint { margin: 0; }
+.queue-list { display: grid; gap: 8px; max-height: 50vh; overflow: auto; margin: 14px 0; padding: 0; list-style: none; }
+.queue-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.queue-text { display: grid; gap: 2px; min-width: 0; }
+.queue-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.queue-text span, .queue-state { color: var(--text-2); font-size: var(--fs-xs); }
+.queue-item.failed .queue-state, .queue-item.failed p { color: var(--danger); }
+.queue-item p { grid-column: 1 / -1; margin: 0; font-size: var(--fs-xs); color: var(--text-2); overflow-wrap: anywhere; }
+.queue-bar { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--accent) calc(var(--p) * 100%), var(--bg-3) 0); }
+
+/* A picture with nothing behind it, on the usual checkers. */
+.export-row label:has(input:disabled) { color: var(--text-3); }
+.export-frame.see-through img { background: repeating-conic-gradient(#8a8a8a 0 25%, #b4b4b4 0 50%) 0 0 / 16px 16px; }

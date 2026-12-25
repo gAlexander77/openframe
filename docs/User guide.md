@@ -91,8 +91,9 @@ singing or background noise makes the result ambiguous. Agents receive
 On Home, select projects with their selection boxes and choose **Export
 selected**. Choose a desktop folder (blank uses the usual export folder),
 loudness (default -14 LUFS), and an optional additional shape. Original
-shapes are always included. Browser export uses a save dialog per file;
-it cannot write to a named desktop folder. Agents use `create_clips` and
+shapes are always included. They join the export queue (below), so one
+that fails does not stop the others. The browser version cannot write to a
+named folder: it asks where to save the first file, and downloads the rest. Agents use `create_clips` and
 `export_video` with `project_ids`; `help` topic `stream_clips` explains the full pipeline.
 Credit the streamer in each clip, keep shorts around 15-60 seconds, and
 add deliberate framing, captions and a hook. Use 16:9 compilations for
@@ -224,6 +225,26 @@ remembered, for vertical projects and for the others apart.
 When a mix is normalized to its loudness target, the finished export says
 so in green; an amber note means something did not go as asked.
 
+**To export several times**, or go on working meanwhile, click **Add to
+queue** in the Export dialog. Change the settings and add another, or open
+another project and add that. They run one after another; the button at the
+top right shows how far it is, on Home too. Click it to see each one, cancel
+it, or read why it failed. Each file shows the project as it was when you
+added it: what you edit afterwards is not in it. Keep the app open until
+they are done; closing it warns you once.
+
+**For more editing elsewhere, or for a client**, the desktop app writes
+masters: the **ProRes 422 HQ** and **DNxHR HQX** presets make large files with
+almost nothing lost, and uncompressed sound. They need FFmpeg, as other parts
+of the app do.
+
+**To use a title, lower third or sticker in another program**, export it with
+nothing behind it: the **Transparent background (ProRes 4444)** preset for
+editors such as Premiere, Resolve and Final Cut (desktop app), or
+**Transparent background (WebM)** for browsers and OBS. The picture in the
+dialog shows a checkerboard where the file is see-through. Your project's
+background color stays as it is.
+
 For the sound alone, turn **Video** off and choose MP3, AAC (M4A) or WAV,
 or pick the **Audio only (MP3)** preset. When the project has captions,
 the **Captions** row decides what becomes of them: burned into the
@@ -279,8 +300,8 @@ it is deleted for good. Your media files are never deleted.
 
 Closing or switching projects cancels unfinished captions/analysis and
 discards late import results. Reopening the same project starts a new session;
-restart unfinished work there. A movie export already in progress may finish
-from its original project snapshot.
+restart unfinished work there. Exports you added to the queue go on, each
+from the project as it was when you added it.
 
 Choose **File → Save a copy…**, give the version a name, and choose whether
 to open it after saving. The original saves first and remains independent:

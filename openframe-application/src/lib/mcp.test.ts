@@ -301,6 +301,12 @@ describe("MCP edits answer with what changed", () => {
     expect(done).toMatchObject({ state: "done" });
     expect(h.exports).toEqual([{ name: "Promo", loudness: -14 }]);
     expect(await run(h, "export_status", {})).toEqual({ state: "none" });
+    // A queued one is no job of the tool's: a second is not held up by it.
+    const queued = { format: "prores4444", transparent: true, queue: true };
+    const listed = async () => ((await run(h, "job_status", {})) as unknown as unknown[]).length, ran = await listed();
+    await run(h, "export_video", queued);
+    expect(h.exports.at(-1)).toEqual(queued);
+    expect(await listed()).toBe(ran);
     const r = await call(h, "tools/call", { name: "preview_frames", arguments: { times: [1, 2, 3] } });
     expect((r!.result as { content: { type: string }[] }).content[0]).toMatchObject({ type: "image" });
     expect(h.sheets).toEqual([[[1, 2, 3], 320, 4]]);

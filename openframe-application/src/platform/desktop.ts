@@ -11,7 +11,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CustomSource, UrlSource, type StreamTargetChunk } from "mediabunny";
 import type { AgentCliResult } from "../lib/agentSetup";
-import type { AgentEndpoint, DescriberStatus, PrepareProgress, ImportedFile, Platform, ProjectSummary, RenderJob } from "./types";
+import type { AgentEndpoint, DescriberStatus, ExportTarget, PrepareProgress, ImportedFile, MasterSpec, MasterWriter, Platform, ProjectSummary, RenderJob } from "./types";
 
 const MEDIA_EXTENSIONS = {
   video: ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mts", "m2ts", "ts", "mxf", "3gp", "ogv"],
@@ -78,6 +78,59 @@ function writeJob(id: number): WritableStream<StreamTargetChunk> {
   });
 }
 
+/** FFmpeg writing job `id`'s file from frames sent over a socket on this
+ * machine: `invoke` moves a third of a 1080p frame in the time (ADR-168).
+ * Every message is answered, in order, once it has been taken. */
+async function masterWriter(id: number, spec: MasterSpec): Promise<MasterWriter> {
+  const ws = new WebSocket(await invoke<string>("master_begin", { id, spec }));
+  const waiting: { resolve: (answer: string) => void; reject: (e: Error) => void }[] = [];
+  let over: Error | null = null;
+  const end = (e: Error) => {
+    over ??= e;
+    for (const w of waiting.splice(0)) w.reject(over);
+  };
+  const closed = new Promise<void>((resolve) => {
+    ws.onclose = () => {
+      end(new Error("FFmpeg stopped before the file was finished"));
+      resolve();
+    };
+  });
+  ws.onmessage = ({ data }: MessageEvent<string>) => {
+    if (data.startsWith("error: ")) end(new Error(data.slice(7)));
+    else waiting.shift()?.resolve(data);
+  };
+  const send = (data: string | BufferSource) =>
+    new Promise<string>((resolve, reject) => {
+      if (over) return reject(over);
+      waiting.push({ resolve, reject });
+      ws.send(data as BufferSource);
+    });
+  await Promise.race([new Promise((resolve) => { ws.onopen = resolve; }), closed.then(() => { throw new Error("Couldn't connect to FFmpeg"); })]);
+  return {
+    write: send,
+    picture: () => send("picture"),
+    finish: async () => {
+      const bytes = Number(await send("end"));
+      await closed;
+      return bytes;
+    },
+    stop: () => {
+      ws.close();
+      return closed;
+    },
+  };
+}
+
+/** What an export writes to, once Rust has opened its file (ADR-012). */
+const exportTarget = ({ id, displayName, replaced }: { id: number; displayName: string; replaced?: boolean }): ExportTarget => ({
+  ...(replaced ? { replaced: true } : {}),
+  writable: writeJob(id),
+  master: (spec) => masterWriter(id, spec),
+  displayName,
+  reveal: () => invoke<void>("export_reveal", { id }),
+  sidecar: (extension, text) => invoke<string>("export_sidecar", { id, extension, text }),
+});
+
 /** Run a job shotlog_cancel ends, telling `onProgress` how far it is. */
 async function measuring<T>(command: string, args: Record<string, unknown>, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
@@ -140,7 +193,7 @@ export const desktop: Platform = {
   },
   headless: {
     job: () => invoke<RenderJob | null>("render_job"),
-    output: async () => writeJob(await invoke<number>("render_open_out")),
+    output: async () => exportTarget({ id: await invoke<number>("render_open_out"), displayName: "" }),
     report: (line) => invoke<void>("render_progress", { line }),
     finish: (ok, line) => invoke<void>("render_done", { ok, line }),
   },
@@ -332,22 +385,10 @@ export const desktop: Platform = {
   // bytes into the job and can ask to reveal the finished file (ADR-012).
   async createExportTarget(suggestedName, extension) {
     const begun = await invoke<{ id: number; displayName: string } | null>("export_begin", { suggestedName, extension });
-    if (!begun) return null;
-    return {
-      writable: writeJob(begun.id),
-      displayName: begun.displayName,
-      reveal: () => invoke<void>("export_reveal", { id: begun.id }),
-      sidecar: (extension, text) => invoke<string>("export_sidecar", { id: begun.id, extension, text }),
-    };
+    return begun && exportTarget(begun);
   },
   async createAgentExportTarget(suggestedName, extension, folder, replace) {
-    const begun = await invoke<{ id: number; displayName: string; replaced?: boolean }>("export_begin_auto", { suggestedName, extension, folder: folder ?? null, replace: replace ?? false });
-    return {
-      ...(begun.replaced ? { replaced: true } : {}),
-      writable: writeJob(begun.id),
-      displayName: begun.displayName,
-      reveal: () => invoke<void>("export_reveal", { id: begun.id }),
-      sidecar: (extension, text) => invoke<string>("export_sidecar", { id: begun.id, extension, text }),
-    };
+    return exportTarget(await invoke("export_begin_auto", { suggestedName, extension, folder: folder ?? null, replace: replace ?? false }));
   },
+  canMaster: () => invoke<boolean>("master_ready"),
 };
