@@ -12,6 +12,7 @@ import { sourceForPurpose } from "./playbackProxies";
 // thumbnail scan never moves a playback decoder.
 
 import { ALL_FORMATS, AudioSampleSink, CanvasSink, EncodedPacketSink, Input } from "mediabunny";
+import { coverAt, fillCovers, hidingName, type Cover } from "../lib/hideFaces";
 import type { Asset } from "../lib/project/types";
 import { platform } from "../platform";
 import { store } from "../state/store";
@@ -20,8 +21,10 @@ import { borrowImage, mediaOrigin, soundOrigin } from "./media";
 export interface Filmstrip {
   /** Seconds between thumbnails. */
   step: number;
-  /** Thumbnail i shows source time i * step. Missing until decoded. */
+  /** Thumbnail i stands for source time i * step. Missing until decoded. */
   frames: (ImageBitmap | undefined)[];
+  /** The source second of the frame each is, up to an eighth of a step off. */
+  times: number[];
   aspect: number;
 }
 
@@ -40,7 +43,9 @@ const started = new Set<string>();
 const STRIPS = 192 * MiB;
 const strips = new ByteLru<string, Filmstrip>(STRIPS, (strip, src) => { strip.frames.forEach(f => f?.close()); started.delete(src); });
 const peaks = new ByteLru<string, Peaks>(16 * MiB, (_peaks, src) => { started.delete(src); });
-const posters = new ByteLru<string, string>(8 * MiB, url => URL.revokeObjectURL(url));
+/** A file's picture and its source second; under a hiding's name too, covered. */
+const posters = new ByteLru<string, { url: string; at: number }>(8 * MiB, ({ url }) => URL.revokeObjectURL(url));
+const covering = new Set<string>();
 trackCache("filmstrips", strips); trackCache("waveform_peaks", peaks); trackCache("posters", posters);
 let session = new AbortController();
 const stopJobs = () => { session.abort(); session = new AbortController(); queue.length = 0; started.clear(); };
@@ -63,7 +68,19 @@ export const thumbs = {
   version: () => version,
   strip: (a: Asset) => { const strip = strips.get(sourceForPurpose(a, "filmstrip")) ?? strips.get(a.proxy ?? a.src); if (!strip) prepare(a); return strip; },
   peaks: (a: Asset) => { const peak = peaks.get(a.proxy ?? a.src); if (!peak) prepare(a); return peak; },
-  poster: (a: Asset) => posters.get(a.src),
+  /** A file's picture, with its faces covered: not there until it is. */
+  poster(a: Asset): string | undefined {
+    const bare = posters.get(a.src), cover = bare && coverAt(a.hideFaces, bare.at);
+    if (!bare || !cover) return bare?.url;
+    const key = `${a.src} ${hidingName(a.hideFaces)}`, had = posters.get(key);
+    if (!had && !covering.has(key)) {
+      covering.add(key);
+      const img = new Image(), { signal } = session;
+      img.src = bare.url;
+      void img.decode().then(() => setPoster(key, img, bare.at, signal, cover)).then(bump, () => undefined).finally(() => covering.delete(key));
+    }
+    return had?.url;
+  },
 };
 
 // ---- job queue -------------------------------------------------------------------
@@ -132,14 +149,14 @@ async function keep(a: Asset, what: "strip" | "peaks", about: object, body: Body
 }
 
 /** A strip as one picture: its thumbnails in rows of COLUMNS, then the poster. */
-interface Sheet { step: number; aspect: number; width: number; count: number; missing: number[] }
+interface Sheet { step: number; aspect: number; width: number; count: number; missing: number[]; times: number[]; posterAt: number }
 const COLUMNS = 12;
 const cellOf = (i: number, width: number) => [(i % COLUMNS) * width, Math.floor(i / COLUMNS) * THUMB_H] as const;
 
-async function keepStrip(asset: Asset, strip: Filmstrip, width: number, poster: ImageBitmap) {
+async function keepStrip(asset: Asset, strip: Filmstrip, width: number, poster: ImageBitmap, posterAt: number) {
   const count = strip.frames.length, c = new OffscreenCanvas(COLUMNS * width, (Math.floor(count / COLUMNS) + 1) * THUMB_H), g = c.getContext("2d")!;
   [...strip.frames, poster].forEach((f, i) => f && g.drawImage(f, ...cellOf(i, width)));
-  const sheet: Sheet = { step: strip.step, aspect: strip.aspect, width, count, missing: strip.frames.flatMap((f, i) => (f ? [] : [i])) };
+  const sheet: Sheet = { step: strip.step, aspect: strip.aspect, width, count, missing: strip.frames.flatMap((f, i) => (f ? [] : [i])), times: strip.times, posterAt };
   await keep(asset, "strip", sheet, await c.convertToBlob({ type: "image/jpeg", quality: 0.8 }));
 }
 
@@ -151,17 +168,19 @@ const strideFor = (count: number, width: number) =>
 async function keptStrip(asset: Asset, src: string, signal: AbortSignal): Promise<boolean> {
   const had = await kept<Sheet>(asset, "strip");
   if (!had) return false;
-  const { step, aspect, width, count, missing } = had.about;
+  const { step, aspect, width, count, missing, times, posterAt } = had.about;
+  // One kept before the frames' own times were (ADR-183) is made again.
+  if (!times) return false;
   const sheet = await createImageBitmap(await had.body.blob()).catch(() => null);
   if (!sheet) return false;
   const cell = (i: number) => createImageBitmap(sheet, ...cellOf(i, width), width, THUMB_H);
   const poster = await cell(count), k = strideFor(count, width);
-  await setPoster(asset.src, poster, signal);
+  await setPoster(asset.src, poster, posterAt, signal);
   poster.close();
   const frames = await Promise.all(Array.from({ length: Math.ceil(count / k) }, (_, i) => (missing.includes(i * k) ? undefined : cell(i * k))));
   sheet.close();
   if (signal.aborted) { frames.forEach((f) => f?.close()); return true; }
-  strips.set(src, { step: step * k, aspect, frames }, frames.length * width * THUMB_H * 4);
+  strips.set(src, { step: step * k, aspect, frames, times: times.filter((_, i) => i % k === 0) }, frames.length * width * THUMB_H * 4);
   bump();
   return true;
 }
@@ -184,9 +203,9 @@ export function prepare(asset: Asset) {
         const step = asset.animated ? asset.duration / 20 : Infinity;
         if (asset.animated) for (let i = 1; i < 20; i++) frames.push(await smallImage(asset, i * step, w, h, signal));
         if (signal.aborted) return;
-        await setPoster(asset.src, small, signal);
+        await setPoster(asset.src, small, 0, signal);
         if (signal.aborted) return;
-        strips.set(src, { step, frames, aspect: w / h }, frames.length * w * h * 4);
+        strips.set(src, { step, frames, times: frames.map((_, i) => (i ? i * step : 0)), aspect: w / h }, frames.length * w * h * 4);
         published = true;
         bump();
       } finally { if (!published) frames.forEach(f => f.close()); }
@@ -203,11 +222,12 @@ async function smallImage(asset: Asset, time: number, width: number, height: num
   finally { borrowed.release(); }
 }
 
-async function setPoster(src: string, bmp: ImageBitmap, signal: AbortSignal): Promise<void> {
-  const c = new OffscreenCanvas(bmp.width, bmp.height);
-  c.getContext("2d")!.drawImage(bmp, 0, 0);
+async function setPoster(src: string, bmp: ImageBitmap | HTMLImageElement, at: number, signal: AbortSignal, cover?: Cover): Promise<void> {
+  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d")!;
+  g.drawImage(bmp, 0, 0);
+  fillCovers(g, 0, 0, c.width, c.height, cover);
   const blob = await c.convertToBlob({ type: "image/jpeg", quality: 0.8 });
-  if (!signal.aborted) posters.set(src, URL.createObjectURL(blob), blob.size);
+  if (!signal.aborted) posters.set(src, { url: URL.createObjectURL(blob), at }, blob.size);
 }
 
 async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
@@ -217,7 +237,7 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
   const input = new Input({ source: await platform.sourceFor(src), formats: ALL_FORMATS });
   const abort = () => input.dispose();
   signal.addEventListener("abort", abort, { once: true });
-  let poster: ImageBitmap | null = null;
+  let poster: ImageBitmap | null = null, posterAt = 0;
   try {
     signal.throwIfAborted();
     const track = await input.getPrimaryVideoTrack();
@@ -228,7 +248,7 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
     // At most ~120 thumbnails per file; the timeline picks the nearest.
     const step = Math.max(0.5, duration / 120);
     const count = Math.max(1, Math.ceil(duration / step));
-    const strip: Filmstrip = { step, frames: new Array(count), aspect };
+    const strip: Filmstrip = { step, frames: new Array(count), times: Array.from({ length: count }, (_, i) => i * step), aspect };
     signal.throwIfAborted();
     const width = Math.min(512, Math.max(1, Math.round(THUMB_H * aspect)));
     const k = strideFor(count, width);
@@ -238,7 +258,8 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
     const first = await sink.getCanvas(start + Math.min(duration * 0.1, 1));
     if (first) {
       poster = await createImageBitmap(first.canvas);
-      await setPoster(asset.src, poster, signal);
+      posterAt = first.timestamp - start;
+      await setPoster(asset.src, poster, posterAt, signal);
       bump();
     }
     // A key frame decodes alone, any other needs every frame since its key: ten
@@ -258,6 +279,7 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
           if (signal.aborted || strips.peek(src) !== strip) { bitmap.close(); return; }
           strip.frames[i]?.close();
           strip.frames[i] = bitmap;
+          strip.times[i] = wrapped.timestamp - start;
         }
         if (performance.now() - lastBump > 250) {
           lastBump = performance.now();
@@ -274,10 +296,11 @@ async function makeStrip(asset: Asset, src: string, signal: AbortSignal) {
     });
     await fill(off);
     if (strips.peek(src) !== strip) return;
-    if (poster) await keepStrip(asset, strip, width, poster);
+    if (poster) await keepStrip(asset, strip, width, poster, posterAt);
     if (strips.peek(src) !== strip) return;
     strip.frames.forEach((f, i) => { if (i % k) f?.close(); });
     strip.frames = strip.frames.filter((_, i) => i % k === 0);
+    strip.times = strip.times.filter((_, i) => i % k === 0);
     strip.step *= k;
     bump();
   } finally {

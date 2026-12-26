@@ -230,8 +230,10 @@ is drawn ([[ADR-183 Faces are found, not guessed]]). `style` is `blur` or `pixel
 second is covered whole**. Each of `faces` is `{ id, path, off? }`: `path` is rows of five
 numbers, `second, x, y, half width, half height`, an oval in fractions of the upright
 picture, straight between the rows and absent before the first and from the last on;
-`off` is a cover taken off by hand. A record that cannot be read whole counts as nothing
-looked at. An older version of the app ignores the field and shows the faces.
+`off` is a cover taken off by hand. A record that is there and cannot be read whole (`null`,
+no `faces`, rows out of order, a size of 0) counts as nothing looked at. Assets of one
+file (one `src`, or in the browser copies of one name, size and length) share one record: where they differ, the first is kept and the others add what they
+have of seconds it has not looked at. An older version of the app ignores the field and shows the faces.
 
 `Asset.playbackProxy?: { src, width, height, size, fingerprint }` is a
 preview-only cache reference. `size` is `"half"`, `"quarter"` or `"720p"`;

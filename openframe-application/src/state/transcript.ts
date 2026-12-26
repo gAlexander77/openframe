@@ -16,7 +16,7 @@ import { hearingOf, isEnglish, TRANSLATOR } from "../lib/speechLanguage";
 import { frameOfSource } from "../lib/project/cut";
 import * as ops from "../lib/project/ops";
 import type { Asset, Clip, Id, Project, Track } from "../lib/project/types";
-import { merge, missing, speechWindow, wordRanges, wordsIn, type Heard } from "../lib/transcript";
+import { echo, joinAt, merge, missing, speechWindow, wordRanges, wordsIn, type Heard, type Join } from "../lib/transcript";
 import { assetWords } from "../lib/scriptWords";
 import { edit } from "./actions";
 import { keepHearing, recallHearing } from "./heardFiles";
@@ -34,7 +34,7 @@ try {
 }
 /** The language people speak in the footage, as chosen in the Captions tab;
  * "" is told by ear. Everything that listens uses it. */
-export const useSpeechLanguage = () => useSyncExternalStore(subscribe, () => chosen);
+export const useSpeechLanguage = () => useSyncExternalStore(onTranscript, () => chosen);
 export function setSpeechLanguage(language: string) {
   if (language === chosen) return;
   chosen = language;
@@ -53,22 +53,30 @@ interface Hears extends Heard { how: How; spoken?: string }
  * model it is another transcript, and neither takes the other's place. A file
  * put in place of another (Relink) is another file. */
 const heard = new Map<string, Hears>();
-/** How a file is heard where somebody said so (an agent that knows its language). */
-const told = new Map<string, How>();
+/** The ways a file was heard where somebody said how (an agent that knows its
+ * language, the Listen button), the last one first. */
+const told = new Map<string, How[]>();
 const recalls = new Map<string, Promise<void>>();
 const fileKey = (a: Asset) => JSON.stringify([a.src, a.size ?? null]);
 const keyOf = (a: Asset, how: How) => fileKey(a) + JSON.stringify([how.model, how.language]);
 /** How a file is heard when nobody says: a voice made here is English. */
 const usual = (a: Asset): How => hearingOf({ language: a.speech ? "english" : chosen });
 const forget = () => { heard.clear(); told.clear(); recalls.clear(); changed(); };
-const transcripts = (a: Asset) => [told.get(fileKey(a)), usual(a)].flatMap((how) => (how && heard.get(keyOf(a, how))) ?? []);
+const transcripts = (a: Asset) => [...(told.get(fileKey(a)) ?? []), usual(a)].flatMap((how) => heard.get(keyOf(a, how)) ?? []);
+/** Which words a clip shows, and so which a click deletes, goes by this: say so. */
+function tell(a: Asset, how: How) {
+  const before = told.get(fileKey(a)) ?? [], same = (x: How) => keyOf(a, x) === keyOf(a, how);
+  if (before[0] && same(before[0])) return;
+  told.set(fileKey(a), [how, ...before.filter((x) => !same(x))]);
+  changed();
+}
 const seconds = (h: Heard) => h.spans.reduce((n, s) => n + s.end - s.start, 0);
 /** The transcript that holds [from, to), or the one that holds the most. */
 const holding = (a: Asset | undefined, from: number, to: number) => (a && a.hasAudio ? transcripts(a).find((h) => !missing(h, from, to)) : undefined);
 const fullest = (a: Asset | undefined) => (a ? transcripts(a).sort((x, y) => seconds(y) - seconds(x))[0] : undefined);
 
 /** Whether a file is heard as English, by what it was heard in or the choice. */
-export const heardAsEnglish = (a: Asset) => (told.get(fileKey(a)) ?? usual(a)).model.includes(".en_");
+export const heardAsEnglish = (a: Asset) => (told.get(fileKey(a))?.[0] ?? usual(a)).model.includes(".en_");
 
 let version = 0;
 let busy: AbortController | null = null;
@@ -77,12 +85,13 @@ const changed = () => {
   version++;
   listeners.forEach((l) => l());
 };
-const subscribe = (l: () => void) => {
+/** Called when words arrive, are forgotten, or a file goes by other ones. */
+export const onTranscript = (l: () => void) => {
   listeners.add(l);
   return () => void listeners.delete(l);
 };
 /** Re-render when words arrive or a run starts or stops. */
-export const useTranscriptVersion = () => useSyncExternalStore(subscribe, () => version);
+export const useTranscriptVersion = () => useSyncExternalStore(onTranscript, () => version);
 export const transcribing = () => !!busy;
 
 export type SpeechClip = Extract<Clip, { type: "video" | "audio" }>;
@@ -174,34 +183,48 @@ async function hear(p: Project, assetId: Id, opts: HearOpts, signal: AbortSignal
   const asset = ops.getAsset(p, assetId);
   if (!asset?.hasAudio) throw new Error("The media has no speech audio");
   const from = Math.max(0, opts.from ?? 0), to = Math.min(asset.duration, opts.to ?? asset.duration);
+  if (!(to > from)) throw new Error(`Nothing to hear from ${from} s to ${to} s: ${asset.name} is ${+asset.duration.toFixed(1)} s long`);
   const named = opts.model !== undefined || opts.language !== undefined ? hearingOf(opts) : undefined;
   const answer = (h: Hears, audio_seconds: number) => {
-    if (named) told.set(fileKey(asset), named);
+    if (named) tell(asset, named);
     return { words: h.words, hearing: { audio_seconds, elapsed_seconds: (performance.now() - started) / 1000, ...h.how, language: h.spoken, cached: !audio_seconds } };
   };
   const run = async (): Promise<{ hearing: Hearing; words: Word[] }> => {
     signal.throwIfAborted();
     // As it was heard before, unless the caller says how.
-    const how = named ?? told.get(fileKey(asset)) ?? usual(asset), key = keyOf(asset, how), set = chosen;
+    const how = named ?? told.get(fileKey(asset))?.[0] ?? usual(asset), key = keyOf(asset, how), set = chosen;
     await recallHeard([asset], how);
     signal.throwIfAborted();
     const known = heard.get(key), have = named ? known : holding(asset, from, to), gap = missing(have ?? known, from, to);
     if (!gap) return answer((have ?? known)!, 0);
     const ears: Hear = { ...how }, words: Word[] = [];
-    let now = known;
-    for await (const part of listen(asset, from, gap.start, to, ears, signal, onProgress)) {
-      // Another language chosen meanwhile: what nobody named is heard in that one.
-      if (!named && set !== chosen) return run();
-      words.push(...part.words);
-      // Footage is heard without what the recognizer writes over its music; a
-      // voiced line with a script is speech by construction ("Thanks for
-      // watching!" is a line someone may have written).
-      now = { ...merge(known, gap.start, part.to, assetWords(p, assetId, gap.start, part.to, asset.speech ? words : dropPhantoms(words))), how, spoken: how.language ?? ears.last ?? (how.model.includes(".en_") ? "en" : undefined) };
-      // Kept by the minute: canceled near the end of an hour, the hour stays.
-      heard.set(key, now); changed();
-      void keepHearing(asset, how, now);
+    // Joined to what is known before and after it in a pause, not in a word.
+    const join = gap.start > from ? joinAt(known!.words, gap.start) : { at: from, since: from }, begin = join.at;
+    const after = known?.spans.some((s) => s.start < to - 4 && s.end > to) ? joinAt(known.words, to).at : to, end = after > begin ? after : to;
+    let now = known, unsaved = 0;
+    try {
+      for await (const part of listen(asset, join, end, ears, signal, onProgress)) {
+        // Another language chosen meanwhile: what nobody named is heard in that one.
+        if (!named && set !== chosen) { unsaved = 0; return await run(); }
+        const before = words.at(-1) ?? (begin === from ? undefined : known?.words.findLast((w) => w.start < begin));
+        words.push(...(echo(before, part.words[0]) ? part.words.slice(1) : part.words));
+        if (part.to === end && end !== to && echo(words.at(-1), known?.words.find((w) => w.start >= end))) words.pop();
+        // Footage is heard without what the recognizer writes over its music: it
+        // tells by what is said around it, so the last half minute is read again.
+        // A voiced line with a script is speech by construction ("Thanks for
+        // watching!" is a line someone may have written).
+        const again = asset.speech ? begin : Math.max(begin, part.from - 30);
+        const said = asset.speech ? assetWords(p, assetId, begin, part.to, words) : dropPhantoms(words.filter((w) => w.start >= again - 30)).filter((w) => again === begin || w.start >= again);
+        now = { ...merge(now, again, part.to, said), how, spoken: how.language ?? ears.last ?? (how.model.includes(".en_") ? "en" : undefined) };
+        heard.set(key, now); changed();
+        // All of it is written each time, so for hours of speech not each minute.
+        if (++unsaved === 5) { unsaved = 0; void keepHearing(asset, how, now); }
+      }
+    } finally {
+      // Canceled near the end of an hour, the hour stays.
+      if (unsaved && now) void keepHearing(asset, how, now);
     }
-    return answer(now!, to - gap.start);
+    return answer(now!, end - begin);
   };
   const task = hearing.catch(() => {}).then(run);
   hearing = task.then(() => {}, () => {});
@@ -213,21 +236,23 @@ async function hear(p: Project, assetId: Id, opts: HearOpts, signal: AbortSignal
   });
 }
 
-/** Recognize the seconds [begin, to) of a file, a minute at a time; words in
- * source seconds. From `from` on, the sound before `begin` is context. */
-async function* listen(asset: Asset, from: number, begin: number, to: number, opts: Hear, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): AsyncGenerator<{ to: number; words: Word[] }> {
-  // Keep at most 62 s of PCM, even for get_transcript on a multi-hour VOD.
-  // The overlap supplies word context; each word belongs to one window.
-  for (let at = begin; at < to; at += 60) {
+/** Recognize the seconds from `join` to `to` of a file, a minute at a time; words
+ * in source seconds. */
+async function* listen(asset: Asset, join: Join, to: number, opts: Hear, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): AsyncGenerator<{ from: number; to: number; words: Word[] }> {
+  // Keep at most 64 s of PCM, even for get_transcript on a multi-hour VOD.
+  // More at both ends, so that no word is cut or heard without what led to it.
+  const begin = join.at;
+  for (let { at, since } = join; at < to; ) {
     signal.throwIfAborted();
-    const lo = Math.max(from, at - 1), hi = Math.min(to, at + 61);
+    const lo = Math.max(0, at - (since < at ? 3 : 1)), hi = Math.min(asset.duration, to + 1, at + 61);
     // Of the whole window asked for: by the minute, an hour's bar filled 60 times.
     const so = (part: number) => Math.min(1, (at - begin + part * 60) / (to - begin));
     const pcm = await decodeMono(asset, lo, hi, 16000, () => onProgress({ stage: "mixing", progress: so(0) }), signal);
     const result = await transcribePcm(pcm, lo, opts, (s) => onProgress(s.stage === "downloading" ? s : { ...s, progress: so(s.progress) }), signal);
     signal.throwIfAborted();
-    const end = Math.min(to, at + 60);
-    yield { to: end, words: result.filter(w => w.start >= at && w.start < end) };
+    const next = at + 60 < to ? joinAt(result, at + 60) : { at: to, since: to };
+    yield { from: at, to: next.at, words: result.filter((w) => w.start >= since && w.start < next.at) };
+    ({ at, since } = next);
   }
 }
 
@@ -237,7 +262,7 @@ export async function translateClip(p: Project, c: SpeechClip, opts: { model?: s
   const started = performance.now(), [from, to] = speechWindow(p, c, opts.start, opts.end), asset = ops.getAsset(p, c.assetId)!;
   const ears: Hear = { ...hearingOf({ model: opts.model ?? TRANSLATOR, language: opts.language ?? (isEnglish(chosen) ? null : chosen) }), translate: true };
   const words: Word[] = [];
-  for await (const part of listen(asset, from, from, to, ears, signal, onProgress)) words.push(...part.words);
+  for await (const part of listen(asset, { at: from, since: from }, to, ears, signal, onProgress)) words.push(...part.words);
   return { audio_seconds: to - from, elapsed_seconds: (performance.now() - started) / 1000, model: ears.model, language: ears.language ?? ears.last, words: wordsIn(dropPhantoms(words), c.in, ops.sourceTimeAt(c, c.start + c.duration, p.fps)) };
 }
 
@@ -334,9 +359,10 @@ export function deleteWords(picks: Map<Id, Set<number>>) {
 
 /** Files someone may be talking in: not music, effects or stickers. */
 export const speechFiles = (files: Asset[]) => files.filter((a) => a.hasAudio && a.duration > 0 && a.kind !== "image" && !a.sticker && !["music", "effects", "ambience"].includes(assetRole(a) ?? ""));
-/** Those not heard from beginning to end yet, and the seconds left. */
+/** Those not heard from beginning to end yet, and the seconds left of them in
+ * the language chosen, which is what Listen hears. */
 export const notHeard = (files: Asset[]) => speechFiles(files).flatMap((asset) => {
-  const gap = holding(asset, 0, asset.duration) ? null : missing(fullest(asset), 0, asset.duration);
+  const gap = holding(asset, 0, asset.duration) ? null : missing(heard.get(keyOf(asset, usual(asset))), 0, asset.duration);
   return gap ? [{ asset, seconds: gap.end - gap.start }] : [];
 });
 /** The sentences heard in these files that say what is asked for. */

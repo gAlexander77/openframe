@@ -489,13 +489,13 @@ function FacesSettings() {
  * and those taken off, to be put back. */
 function FaceCovers() {
   const here = () => coversHere().map((c) => ({ ...c, where: c.x < 0.4 ? "left" : c.x > 0.6 ? "right" : "middle" }));
-  useEditor(() => JSON.stringify(here().map((c) => [c.face, c.off, c.where])));
+  useEditor(() => JSON.stringify(here().map((c) => [c.clip, c.face, c.off, c.where])));
   const covers = here();
   return covers.length ? (
     <div className="ai-more">
       {covers.map((c) => {
         const same = covers.filter((o) => o.where === c.where), name = `${c.where}${same.length > 1 ? ` ${same.indexOf(c) + 1}` : ""}`;
-        return <button key={c.face} className="btn ai-angle" data-tip={c.off ? "Cover this face again" : "For a cover over what is no face"} onClick={() => toggleCover(c.face)}>{c.off ? `Cover the ${name}` : `Uncover the ${name}`}</button>;
+        return <button key={`${c.clip} ${c.face}`} className="btn ai-angle" data-tip={c.off ? "Cover this face again" : "For a cover over what is no face"} onClick={() => toggleCover(c.asset, c.face)}>{c.off ? `Cover the ${name}` : `Uncover the ${name}`}</button>;
       })}
       <p className="ai-hint">Covers at the playhead. For a face it missed: an adjustment layer with a Blur, a round mask over the face, and Track mask.</p>
     </div>

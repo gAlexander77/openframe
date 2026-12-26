@@ -106,15 +106,22 @@ a first draft and names the languages where it often gets the meaning wrong. A t
 is not kept as the file's transcript: cutting by words needs the words that were said.
 
 **Two rules while it writes** (`lib/whisperRules.ts`): a time never goes back and no
-segment is without length, and a word or phrase said eight times in a row ends the
-stretch. One that goes on from itself more often than it has seconds is ended too.
-The recording that never ended takes 22 s, and the stretch of one word 6 s instead of
-42. In 72 recordings of the table above, six in each language but English, every text
-is letter for letter what it was.
+segment is without length, and a word or phrase written eight times in a row is not
+written a ninth time. A stretch where that happens more than six times, or that goes on
+from itself more often than it has seconds, is ended. The recording that never ended
+takes 22 to 30 s on a busy machine, and the stretch of one word 8 s instead of 42. In 72
+recordings of the table above, six in each language but English, every text is letter
+for letter what it was.
+
+The first version of the second rule ended the stretch at the eighth time, and with it
+went everything said after it: of ten recordings in which a word or sentence is said
+nine or ten times, seven lost the sentence that follows. Without that one word the model
+goes on with the next, and all ten keep it. The library alone loses one of them, which
+laughs, to 37 s of "ha".
 
 **One function writes words out** (`writeOut` in `lib/captions.ts`), for captions,
-transcripts, the search and agents. It puts a space where the language has one, and
-joins a Latin name that came in pieces. Sentences also end at 。！？؟ and ।, and a
+transcripts, the search and agents. It puts a space where the language has one, keeps
+those between the phrases of Thai, and joins a Latin name that came in pieces. Sentences also end at 。！？؟ and ।, and a
 Chinese or Japanese letter counts as two when a line is measured. Where nothing parts
 the words, a caption has no word times and no word highlight: a highlight could not say
 which letters it means.

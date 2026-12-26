@@ -56,7 +56,7 @@ import { catalogNames, EFFECTS } from "./lib/catalog";
 import { toOtio } from "./lib/interchange/otio";
 import { direct, handleMcp, shotLooks, stillAtWork, type JsonRpcRequest, type JsonRpcResponse, type McpHost } from "./lib/mcp";
 import { framesToSeconds, secondsToFrames } from "./lib/time";
-import { sourceFrames } from "./engine/analyze";
+import { blobToBase64, sourceFrames } from "./engine/analyze";
 import { checkProject, type CheckKind } from "./lib/designCheck";
 import { measureForCheck } from "./state/check";
 import { staleDuckNote, staleDucks } from "./lib/analysis/duck";
@@ -64,7 +64,7 @@ import { evenSpeeds } from "./lib/analysis/action";
 import { pictureInsideBars } from "./lib/analysis/bars";
 import { readFileChapters } from "./lib/chapters";
 import { probe } from "./engine/media";
-import { hidingOf } from "./lib/hideFaces";
+import { hidingAt } from "./lib/hideFaces";
 import type { Asset } from "./lib/project/types";
 
 export /** Imports belong to the open project (ADR-039). On Home none is open, and
@@ -285,13 +285,6 @@ async function tiles(frames: { src: CanvasImageSource | null; label: string; w: 
  */
 const jpeg = async (c: OffscreenCanvas): Promise<string> => blobToBase64(await c.convertToBlob({ type: "image/jpeg", quality: 0.98 }));
 
-async function blobToBase64(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
 /** describeProject of the whole document, plus the compound clips the user
  * has open, outermost first. */
 function describe() {
@@ -420,7 +413,7 @@ const mcpHost: McpHost = {
       const bmp = await createImageBitmap(await platform.blobFor(a.src));
       return tiles([{ src: bmp, label: `${bmp.width}x${bmp.height}`, w: bmp.width, h: bmp.height }], tileWidth, 1, grid);
     }
-    const pics = await sourceFrames(a, times, tileWidth, projectWork.capture(), hidingOf(store.document(), a));
+    const pics = await sourceFrames(a, times, tileWidth, projectWork.capture(), a.hideFaces);
     return tiles(times.map((t, i) => ({ src: pics[i], label: `${+t.toFixed(2)} s`, w: a.width || 16, h: a.height || 9 })), tileWidth, columns, grid);
   },
   mediaShots: async (assetId, o) => {
@@ -431,7 +424,7 @@ const mcpHost: McpHost = {
     // A sheet holds 60 tiles: the shots past them are a second call's, from where this one ends.
     const looks = shotLooks(inside);
     const shots = [...new Set(looks.map((l) => l.shot))];
-    const pics = await sourceFrames(a, looks.map((l) => l.at), o.tileWidth, projectWork.capture(), hidingOf(store.document(), a));
+    const pics = await sourceFrames(a, looks.map((l) => l.at), o.tileWidth, projectWork.capture(), a.hideFaces);
     const image = await tiles(looks.map((l, i) => ({ src: pics[i], label: l.of > 1 ? `${l.shot.n}: ${+l.at.toFixed(1)} s (${l.k + 1}/${l.of})` : `${l.shot.n}: ${+l.shot.start.toFixed(1)}-${+l.shot.end.toFixed(1)} s`, w: a.width || 16, h: a.height || 9 })), o.tileWidth, o.columns);
     const tilesOf = new Map(looks.map((l) => [l.shot, l.of]));
     const w = o.tileWidth, h = Math.max(2, Math.round((w * (a.height || 9)) / (a.width || 16)));
@@ -453,7 +446,7 @@ const mcpHost: McpHost = {
     if (!info.hasVideo) throw new Error(`${name} is sound only; preview_media shows pictures and videos`);
     const asset = { id: "file", kind: info.kind, name, src, duration: info.duration, width: info.width, height: info.height, hasVideo: info.hasVideo, hasAudio: info.hasAudio } as Asset;
     const times = info.kind === "image" ? [0] : given ?? Array.from({ length: count }, (_, i) => +((info.duration * (i + 0.5)) / count).toFixed(2));
-    const pics = info.kind === "image" ? [await createImageBitmap(await platform.blobFor(src))] : await sourceFrames(asset, times, tileWidth, signal, hidingOf(store.document(), asset));
+    const pics = info.kind === "image" ? [await createImageBitmap(await platform.blobFor(src))] : await sourceFrames(asset, times, tileWidth, signal, hidingAt(store.document(), src));
     const image = await tiles(times.map((t, i) => ({ src: pics[i], label: info.kind === "image" ? `${info.width}x${info.height}` : `${+t.toFixed(2)} s`, w: info.width || 16, h: info.height || 9 })), tileWidth, info.kind === "image" ? 1 : columns);
     let chapters: Awaited<ReturnType<typeof readFileChapters>> = [];
     let chapterNote = "Chapter inspection reads Nero MP4/MOV chapter tables (as OpenFrame writes); other containers and QuickTime chapter tracks are not inspected.";

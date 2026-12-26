@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, nextFade, nextShot, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
+import { adaptiveCuts, contentCuts, contentScore, flashFilter, likeness, LUMA_WEIGHTS, nextFade, nextShot, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
 import fixture from "./scenes.fixture.json";
 
 const px = (...rgb: number[]) => rgbaToHsv([rgb[0], rgb[1], rgb[2], 255]);
+
+it("likeness tells another light from another picture", () => {
+  const a = Array.from({ length: 400 }, (_, i) => (i * 7919) % 200), other = Array.from({ length: 400 }, (_, i) => (i * 104729) % 197);
+  expect(likeness(a, a.map((v) => Math.min(255, v * 0.8 + 90)))).toBeGreaterThan(0.95);
+  expect(likeness(a, a.map((v) => v * 0.3))).toBeCloseTo(1, 5);
+  expect(Math.abs(likeness(a, other))).toBeLessThan(0.3);
+  // A picture of one color is like no other: a white flash or black says nothing.
+  expect(likeness(a, a.map(() => 255))).toBeCloseTo(0, 5);
+});
 
 describe("rgbaToHsv", () => {
   it("uses OpenCV's 8-bit ranges (H 0..179)", () => {

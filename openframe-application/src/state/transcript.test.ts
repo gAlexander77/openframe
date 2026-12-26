@@ -24,10 +24,10 @@ import { analyzeFillers } from "./ai";
 import { runCommand } from "../lib/commands";
 import { autoCaptions } from "./captions";
 import { projectWork } from "./projectWork";
-import { clipTranscript, findSpeech, hearAsset, hearFiles, notHeard, setSpeechLanguage, speechFiles } from "./transcript";
+import { clipTranscript, clipWords, findSpeech, hearAsset, hearFiles, heardWords, notHeard, onTranscript, setSpeechLanguage, speechFiles, transcribeTrack } from "./transcript";
 import { TRANSCRIPT_MODEL, TRANSLATOR } from "../lib/speechLanguage";
 
-beforeEach(() => { vi.clearAllMocks(); kept.clear(); state.edits = 0; projectWork.open(); });
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(transcribePcm).mockReset(); vi.mocked(decodeMono).mockReset(); kept.clear(); state.edits = 0; projectWork.open(); });
 it("hears only a requested clip window and reuses that window without treating the rest of a VOD as heard", async () => {
   const p = createProject();
   const a = { id: "bounded-vod", kind: "video" as const, name: "VOD.mp4", src: "vod.mp4", duration: 7200, hasAudio: true, hasVideo: true };
@@ -35,11 +35,11 @@ it("hears only a requested clip window and reuses that window without treating t
   await hearAsset(p, a.id, { from: 24, to: 27 });
   await hearAsset(p, a.id, { from: 24, to: 27 });
   expect(decodeMono).toHaveBeenCalledTimes(1);
-  expect(decodeMono).toHaveBeenCalledWith(a, 24, 27, 16000, expect.any(Function), expect.any(AbortSignal));
-  expect(transcribePcm).toHaveBeenCalledWith(expect.any(Float32Array), 24, expect.anything(), expect.any(Function), expect.any(AbortSignal));
+  expect(decodeMono).toHaveBeenCalledWith(a, 23, 28, 16000, expect.any(Function), expect.any(AbortSignal));
+  expect(transcribePcm).toHaveBeenCalledWith(expect.any(Float32Array), 23, expect.anything(), expect.any(Function), expect.any(AbortSignal));
   await hearAsset(p, a.id, { from: 60, to: 80 });
   expect(decodeMono).toHaveBeenCalledTimes(2);
-  expect(decodeMono).toHaveBeenLastCalledWith(a, 60, 80, 16000, expect.any(Function), expect.any(AbortSignal));
+  expect(decodeMono).toHaveBeenLastCalledWith(a, 59, 81, 16000, expect.any(Function), expect.any(AbortSignal));
 });
 it("searches what was heard in every file, says which were not, and hears the rest when one fails", async () => {
   const p = createProject();
@@ -59,7 +59,7 @@ it("searches what was heard in every file, says which were not, and hears the re
   expect(notHeard(p.assets).map((w) => w.asset.id)).toEqual(["broken"]);
 });
 const recording = (more = {}) => ({ id: "a", kind: "audio" as const, name: "a.wav", src: "a.wav", duration: 60, hasAudio: true, hasVideo: false, ...more });
-const say = (text: string) => async (_pcm: unknown, at: number) => [{ text: ` ${text}.`, start: at + 2, end: at + 3 }];
+const say = (text: string) => async (_pcm: unknown, at: number) => [{ text: ` ${text}.`, start: at + 5, end: at + 5.5 }];
 it("clips heard in another language leave the whole hearing as it was, in this session and the next", async () => {
   const p = createProject();
   p.assets = [recording()];
@@ -110,8 +110,63 @@ it("a hearing canceled near its end keeps its minutes and goes on from there", a
   vi.mocked(decodeMono).mockClear();
   vi.mocked(transcribePcm).mockImplementationOnce(say("three"));
   expect(await hearAsset(p, "a")).toMatchObject({ audio_seconds: 60, cached: false });
-  expect(vi.mocked(decodeMono).mock.calls.map((c) => [c[1], c[2]])).toEqual([[119, 180]]);
+  expect(vi.mocked(decodeMono).mock.calls.map((c) => [c[1], c[2]])).toEqual([[117, 180]]);
   for (const word of ["one", "two", "three"]) expect(await findSpeech("", { query: word })).toMatchObject({ found: 1, not_heard: [] });
+});
+/** A recording that says these words: whatever is asked for is cut from it. */
+const speaks = (words: { text: string; start: number; end: number }[]) => {
+  vi.mocked(decodeMono).mockImplementation(async (_a, lo, hi) => Object.assign(new Float32Array(16), { lo, hi }));
+  vi.mocked(transcribePcm).mockImplementation(async (pcm) => {
+    const { lo, hi } = pcm as unknown as { lo: number; hi: number };
+    return words.filter((w) => w.end > lo && w.start < hi).map((w) => ({ ...w, start: Math.max(lo, w.start), end: Math.min(hi, w.end) }));
+  });
+};
+it("no word is lost or said twice where listening stopped, wherever that was", async () => {
+  const said = Array.from({ length: 300 }, (_, i) => ({ text: ` w${i}${i % 9 === 8 ? "." : ""}`, start: i * 0.4, end: i * 0.4 + 0.4 }));
+  const all = said.map((w) => w.text), heardAll = (a: never) => heardWords(a).map((w) => w.text);
+  for (const stop of [7, 24.1, 33.33, 59.9, 60, 61.7, 90.25]) {
+    vi.clearAllMocks(); kept.clear(); projectWork.open(); speaks(said);
+    const p = createProject();
+    p.assets = [recording({ duration: 120 })];
+    await hearAsset(p, "a", { to: stop });
+    await hearAsset(p, "a");
+    expect(heardAll(p.assets[0] as never), `stopped at ${stop}`).toEqual(all);
+    // And up to a part that was heard before.
+    kept.clear(); projectWork.open();
+    await hearAsset(p, "a", { from: stop, to: 120 });
+    await hearAsset(p, "a", { to: stop + 6 });
+    expect(heardAll(p.assets[0] as never), `joined at ${stop}`).toEqual(all);
+  }
+});
+it("an agent's language neither changes what a click deletes unseen nor takes another clip's words", async () => {
+  const p = createProject(), a = recording({ duration: 100 });
+  p.fps = { num: 30, den: 1 };
+  const c1 = { ...clipForAsset(a, 0, p.fps), id: "c1", duration: 300 }, c2 = { ...clipForAsset(a, 300, p.fps), id: "c2", duration: 300, in: 60 };
+  p.assets = [a];
+  p.tracks = [{ ...createTrack("audio", "V"), role: "dialog", clips: [c1, c2] }];
+  state.project = p;
+  speaks([{ text: " One", start: 1, end: 2 }, { text: " two", start: 62, end: 63 }]);
+  await hearAsset(p, "a", { to: 13 });
+  // Whoever draws the words is told whenever they are others.
+  let drawn = clipWords(p, c1 as never);
+  const off = onTranscript(() => { drawn = clipWords(p, c1 as never); });
+  vi.mocked(transcribePcm).mockImplementationOnce(async () => [{ text: " Hola", start: 4, end: 5 }]);
+  await clipTranscript("c1", { language: "es" });
+  expect(drawn?.map((w) => w.text)).toEqual([" Hola"]);
+  expect(clipWords(p, c1 as never)).toEqual(drawn);
+  off();
+  await transcribeTrack(p.tracks[0].id);
+  expect(clipWords(p, c2 as never)?.map((w) => w.text)).toEqual([" two"]);
+  expect(clipWords(p, c1 as never)).not.toBeNull();
+});
+it("Listen says the seconds it will hear, and nothing is past the end", async () => {
+  const p = createProject();
+  p.assets = [recording({ duration: 600 })];
+  state.project = p;
+  speaks([]);
+  await hearAsset(p, "a", { to: 540, language: "es" });
+  expect(notHeard(p.assets)[0].seconds).toBe(600);
+  await expect(clipTranscript("", { assetId: "a", from: 700 })).rejects.toThrow("a.wav is 600 s long");
 });
 it("a file heard once is known in the next session", async () => {
   const p = createProject();
@@ -148,7 +203,7 @@ it("get_transcript and filler removal share a clip-window hearing, including ' u
   expect(transcript.words.map((w) => w.text)).toContain(" um,");
   expect(fillers.words).toEqual(["um,"]);
   expect(fillers.heard).toBe(transcript.words.length);
-  expect(decodeMono).toHaveBeenCalledWith(asset, 21, 30, 16000, expect.any(Function), expect.any(AbortSignal));
+  expect(decodeMono).toHaveBeenCalledWith(asset, 20, 31, 16000, expect.any(Function), expect.any(AbortSignal));
   expect(transcribePcm).toHaveBeenCalledTimes(1);
   // A different model still means a deliberate new hearing, as in the UI.
   await analyzeFillers(clip.id, { model: "onnx-community/whisper-small.en_timestamped" });
@@ -283,7 +338,7 @@ it("captions a 30-second middle clip by hearing 36 seconds, then reuses it for t
   vi.mocked(decodeMono).mockResolvedValueOnce(new Float32Array(36 * 16000));
   vi.mocked(transcribePcm).mockResolvedValueOnce([{ text: " Hello.", start: 181, end: 182 }]);
   const result = await autoCaptions("");
-  expect(decodeMono).toHaveBeenCalledWith(asset, 177, 213, 16000, expect.any(Function), expect.any(AbortSignal));
+  expect(decodeMono).toHaveBeenCalledWith(asset, 176, 214, 16000, expect.any(Function), expect.any(AbortSignal));
   expect(result).toMatchObject({ audio_seconds: 36, model: "onnx-community/whisper-base.en_timestamped", words: 1 });
   const reused = await clipTranscript(clip.id);
   expect(reused).toMatchObject({ audio_seconds: 0, cached: true });
@@ -315,8 +370,8 @@ it("hears a long source in bounded overlapping windows and drops words on sessio
   vi.mocked(transcribePcm).mockImplementation(async (_pcm, offset) => [{ text: "spoken", start: offset + 2, end: offset + 3 }]);
   const result = await hearAsset(p, asset.id);
   expect(result.cached).toBe(false);
-  expect(vi.mocked(decodeMono).mock.calls.map(c => [c[1], c[2]])).toEqual([[0, 61], [59, 121], [119, 181], [179, 181]]);
-  expect(vi.mocked(decodeMono).mock.calls.every(c => c[2] - c[1] <= 62)).toBe(true);
+  expect(vi.mocked(decodeMono).mock.calls.map(c => [c[1], c[2]])).toEqual([[0, 61], [57, 121], [117, 181], [177, 181]]);
+  expect(vi.mocked(decodeMono).mock.calls.every(c => c[2] - c[1] <= 64)).toBe(true);
   const count = vi.mocked(decodeMono).mock.calls.length;
   expect((await hearAsset(p, asset.id)).cached).toBe(true);
   projectWork.close(); projectWork.open(); kept.clear();

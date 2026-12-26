@@ -122,8 +122,11 @@ export class FrameFlow {
   clean(noisy: Noisy, turns: 0 | 1 | 2 | 3 = 0): Tex {
     const { frames, strength } = noisy, gl = this.gl, mid = frames[2]!, how = howOf(noisy);
     // The same sample twice (past the file's end) is one frame.
-    const pics = frames.map((f, i) => (f && (i === 2 || f.image !== mid.image) && frames.findIndex((g) => g?.image === f.image) === i ? this.look(f, turns) : null));
-    const step = (i: number) => (pics[i] && pics[i + 1] ? this.step(frames[i]!.image, frames[i + 1]!.image, pics[i]!, pics[i + 1]!) : null);
+    const once = (f: Pic, i: number) => i === 2 || (f.image !== mid.image && frames.findIndex((g) => g?.image === f.image) === i);
+    const pics = frames.map((f, i) => (f && once(f, i) ? this.look(f, turns) : null));
+    // A stream may change its size midway: frames of two sizes are not compared.
+    const alike = (a: Seen | null, b: Seen | null) => !!a && !!b && a.tex.w === b.tex.w && a.tex.h === b.tex.h;
+    const step = (i: number) => (alike(pics[i], pics[i + 1]) ? this.step(frames[i]!.image, frames[i + 1]!.image, pics[i]!, pics[i + 1]!) : null);
     const steps = [0, 1, 2, 3].map(step);
     let c = this.cleaned.find((x) => x.image === mid.image && x.how === how);
     if (!c) {
@@ -305,18 +308,24 @@ export class FrameFlow {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    if (cover) this.cover(t.tex, image, cover, turns);
+    if (cover) {
+      // Without its mipmaps a texture read by them has no size and no picture.
+      this.shrink(t, "plain");
+      this.cover(t.tex, image, cover, turns);
+      this.shrink(t, "blurred");
+    }
     gl.generateMipmap(gl.TEXTURE_2D);
     return t;
   }
 
   // ---- passes ---------------------------------------------------------------------
 
-  /** The picture motion is measured on, and its halves down to the smallest. */
-  private features(src: Tex): Tex[] {
-    const gl = this.gl, side = Math.max(src.w, src.h), k = Math.min(1, MEASURE_SIDE / side);
+  /** The picture motion is measured on, and its halves down to the smallest; at
+   * the size of `like`, which it is compared with. */
+  private features(src: Tex, like = src): Tex[] {
+    const gl = this.gl, side = Math.max(src.w, src.h), k = Math.min(1, MEASURE_SIDE / Math.max(like.w, like.h));
     const half = (n: number) => Math.max(2, Math.round(n));
-    const out = [this.pass("feature", half(src.w * k), half(src.h * k), "rgba8", { u_tex: src }, (u) => gl.uniform1f(u("u_lod"), Math.max(0, Math.log2(side / 30))))];
+    const out = [this.pass("feature", half(like.w * k), half(like.h * k), "rgba8", { u_tex: src }, (u) => gl.uniform1f(u("u_lod"), Math.max(0, Math.log2(side / 30))))];
     while (Math.max(out[0].w, out[0].h) / 2 ** out.length >= SMALLEST_SIDE) {
       const from = out[out.length - 1];
       out.push(this.pass("half", half(from.w / 2), half(from.h / 2), "rgba8", { u_tex: from }, (u) => gl.uniform2f(u("u_px"), 1 / from.w, 1 / from.h)));
@@ -361,7 +370,7 @@ export class FrameFlow {
     const gl = this.gl;
     gl.bindVertexArray(this.quad);
     gl.disable(gl.BLEND);
-    const fa = this.features(a), fb = this.features(b);
+    const fa = this.features(a), fb = this.features(b, a);
     // Motions one level under the largest: finer ones measured no better.
     const l = Math.min(1, fa.length - 1), { w, h } = fa[l];
     const inv = (u: Loc) => gl.uniform2f(u("u_inv0"), 1 / fa[0].w, 1 / fa[0].h);

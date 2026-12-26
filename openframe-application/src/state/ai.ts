@@ -16,8 +16,9 @@ import { cameraMoves } from "../engine/camera";
 import { deflicker, FLICKER_H, FLICKER_W, lightChange, patchesOf } from "../lib/analysis/flicker";
 import { notifyThumbs } from "../engine/thumbs";
 import { scanFaces } from "../engine/faces";
-import { addLooks, facePaths, hidingOf, LEAST, NEAR, SURE, unseen, type FacePath, type HideStyle } from "../lib/hideFaces";
-import { clipsOf, coversAt, coversShown, secondsShown, type CoverShown } from "../lib/facesShown";
+import { addLooks, facePaths, LEAST, NEAR, SURE, unseen, type FacePath, type HideStyle } from "../lib/hideFaces";
+import { fileOf } from "../lib/mediaKind";
+import { clipsOf, coversAt, coversShown, facesOf, secondsShown, type CoverShown } from "../lib/facesShown";
 import { stabilization, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { denoiseWav, VOICE_MODEL_SIZE, voiceWav } from "../engine/denoise";
 import type { Region } from "../lib/align";
@@ -1558,14 +1559,14 @@ function facesAsset(clipId?: Id): { asset: Asset; clip: { id: Id } } {
   const clip = ops.allTracks(p).flatMap((t) => t.clips).find((c): c is VideoClip => ids.includes(c.id) && c.type === "video");
   const asset = clip && p.assets.find((a) => a.id === clip.assetId);
   if (!clip || !asset) throw new Error(clipId ? `${clipId} is not a video clip` : `Select ${NEEDS.faces} on the timeline`);
-  // The same file imported twice hides its faces once.
-  return { clip, asset: p.assets.find((a) => a.src === asset.src && a.hideFaces) ?? asset };
+  return { clip, asset };
 }
 
-function setHiding(label: string, { src }: Asset, change: (h: FaceHiding | undefined) => FaceHiding | undefined) {
+/** On every import of the file, or the store would give it the other's back. */
+function setHiding(label: string, file: Asset, change: (h: FaceHiding | undefined) => FaceHiding | undefined) {
   store.editDocument(label, (p) => {
-    const own = p.assets.find((a) => a.src === src && a.hideFaces) ?? p.assets.find((a) => a.src === src);
-    return own ? { ...p, assets: p.assets.map((a) => (a === own ? { ...a, hideFaces: change(a.hideFaces) } : a)) } : p;
+    const hideFaces = change(p.assets.find((a) => a.id === file.id)?.hideFaces);
+    return { ...p, assets: p.assets.map((a) => (fileOf(a) === fileOf(file) ? { ...a, hideFaces } : a)) };
   });
   notifyThumbs();
 }
@@ -1588,11 +1589,11 @@ export async function hideFaces(clipId?: Id, opts: Partial<FacesSettings> & { of
     const wrong = opts.uncover.filter((id) => !asset.hideFaces?.faces.some((f) => f.id === id));
     if (wrong.length) throw new Error(`No cover ${wrong.join(", ")} on ${asset.name}: "covers" in this tool's answer names them`);
     setHiding("Take covers off", asset, (h) => h && { ...h, style: opts.style ?? h.style, faces: h.faces.map(({ off: _, ...f }) => (opts.uncover!.includes(f.id) ? { ...f, off: true as const } : f)) });
-    return facesShown(asset.src, []);
+    return facesShown(asset, []);
   }
   // A little past the clips' ends, for a trim that is let out again.
   const p = store.document(), end = asset.duration || Infinity;
-  const wanted = union(clipsOf(p, asset.src).map((c) => secondsShown(p, c)).map(([a, b]) => ({ start: Math.max(0, a - 1), end: b + 1 >= end ? end + 1 : b + 1 })));
+  const wanted = union(clipsOf(p, asset).map((c) => secondsShown(p, c)).map(([a, b]) => ({ start: Math.max(0, a - 1), end: b + 1 >= end ? end + 1 : b + 1 })));
   const todo = wanted.flatMap((r) => unseen(asset.hideFaces, r.start, r.end)), length = todo.reduce((n, [a, b]) => n + b - a, 0);
   // ponytail: a face is not followed across the join to a stretch looked at
   // before; each side holds its covers 0.4 s past the last look instead.
@@ -1610,7 +1611,7 @@ export async function hideFaces(clipId?: Id, opts: Partial<FacesSettings> & { of
     scope.throwIfAborted();
   }
   setHiding("Hide faces", asset, (h) => found.reduce((x, f) => addLooks(x, f.from, f.to, f.paths.filter((q) => q.best >= SURE)), { looked: [], faces: [], ...h, style } as FaceHiding));
-  const out = facesShown(asset.src, found.flatMap((f) => f.paths.filter((q) => q.best >= NEAR && q.best < SURE)));
+  const out = facesShown(asset, found.flatMap((f) => f.paths.filter((q) => q.best >= NEAR && q.best < SURE)));
   const fps = store.get().project.fps, open = out.none_found, tc = (s: number) => formatTimecode(secondsToFrames(s, fps), fps);
   const look = open.length ? { label: "Go to the first", run: () => store.seek(secondsToFrames(open[0][0], fps)) } : undefined;
   const where = open.slice(0, 2).map(([f, t]) => `${tc(f)} to ${tc(t)}`).join(", ") + (open.length > 2 ? ` and ${plural(open.length - 2, "more stretch", "more stretches")}` : "");
@@ -1618,31 +1619,34 @@ export async function hideFaces(clipId?: Id, opts: Partial<FacesSettings> & { of
   return out;
 }
 
-/** What the open timeline shows of a file's covers now, and of `near`, finds
- * that were not hidden. */
-function facesShown(src: string, near: FacePath[]): HideFacesEdit {
-  const p = store.get().project, own = p.assets.filter((a) => a.src === src), none: FaceHiding = { style: "blur", looked: [], faces: [] };
-  const h = own.find((a) => a.hideFaces)?.hideFaces ?? none, all = own.map((a) => coversShown(p, a, h)), covers = all.flatMap((x) => x.covers).sort((a, b) => a.from - b.from);
-  const maybe = near.length ? own.flatMap((a) => coversShown(p, a, addLooks(none, 0, 1, near)).covers) : [];
+/** The faces hidden in all that the project shows of a file, and what the open
+ * timeline, with its compound clips, shows of their covers now, and of `near`,
+ * finds that were not hidden. */
+function facesShown(asset: Asset, near: FacePath[]): HideFacesEdit {
+  const p = store.get().project, doc = store.document(), none: FaceHiding = { style: "blur", looked: [], faces: [] }, h = p.assets.find((a) => a.id === asset.id)?.hideFaces ?? none;
+  const { covers, open } = coversShown(p, asset, h);
   const seconds = (f: number) => +framesToSeconds(f, p.fps).toFixed(2);
   return {
-    faces: new Set(covers.filter((c) => !c.off).map((c) => c.face)).size,
-    covers,
-    none_found: all.flatMap((x) => x.open).filter(([a, b]) => b - a >= secondsToFrames(OPEN, p.fps)).sort((a, b) => a[0] - b[0]).map(([a, b]) => [seconds(a), seconds(b)]),
-    maybe: maybe.map(({ at, x, y }) => ({ at, x, y })),
+    faces: facesOf(doc, clipsOf(doc, asset), h).hidden.length,
+    covers: covers.sort((a, b) => a.from - b.from),
+    none_found: open.filter(([a, b]) => b - a >= secondsToFrames(OPEN, p.fps)).map(([a, b]) => [seconds(a), seconds(b)]),
+    maybe: near.length ? coversShown(p, asset, addLooks(none, 0, 1, near)).covers.map(({ at, x, y }) => ({ at, x, y })) : [],
   };
 }
 
-/** The covers at the playhead on the selected clip, for the panel. */
+/** The covers at the playhead on the selected clips, for the panel, each with
+ * its clip and file. */
 export function coversHere() {
   const s = store.get(), f = s.playhead;
-  const clip = s.project.tracks.flatMap((t) => t.clips).find((c): c is VideoClip => c.type === "video" && s.selection.includes(c.id) && f >= c.start && f < ops.clipEnd(c));
-  const asset = clip && ops.getAsset(s.project, clip.assetId), h = hidingOf(s.project, asset);
-  return clip && asset && h ? coversAt(s.project, clip, asset, h, f) : [];
+  const clips = s.project.tracks.flatMap((t) => t.clips).filter((c): c is VideoClip => c.type === "video" && s.selection.includes(c.id) && f >= c.start && f < ops.clipEnd(c));
+  return clips.flatMap((clip) => {
+    const asset = ops.getAsset(s.project, clip.assetId), h = asset?.hideFaces;
+    return asset && h ? coversAt(s.project, clip, asset, h, f).map((c) => ({ ...c, asset, clip: clip.id })) : [];
+  });
 }
-/** Take one cover off, or put it back. */
-export function toggleCover(id: Id) {
-  setHiding("Change a cover", facesAsset().asset, (h) => h && { ...h, faces: h.faces.map(({ off, ...f }) => ((f.id === id) !== !!off ? { ...f, off: true as const } : f)) });
+/** Take one cover of a file off, or put it back. */
+export function toggleCover(asset: Asset, id: Id) {
+  setHiding("Change a cover", asset, (h) => h && { ...h, faces: h.faces.map(({ off, ...f }) => ((f.id === id) !== !!off ? { ...f, off: true as const } : f)) });
 }
 
 // ---- sync audio ------------------------------------------------------------------

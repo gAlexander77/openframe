@@ -92,12 +92,17 @@ export function inFocus<F extends Rect01>(faces: F[], rgba: ArrayLike<number>, w
 }
 
 /** What a picture is about when faces were found in it: those, and nothing
- * else that stands out. The map itself without one. */
+ * else that stands out, the middle of a face more than its edge (a crop narrower
+ * than the face has it nowhere better otherwise, and stood still while half of it
+ * left). The map itself without one. */
 export function led<M extends SaliencyMap>(map: M, faces: Rect01[] = []): M {
   if (!faces.length) return map;
   const { w, h } = map, v = new Float32Array(w * h);
+  const inner = (at: number, from: number, to: number) => 1 - 0.8 * Math.min(1, Math.abs((2 * at - from - to) / (to - from)));
   for (const f of faces)
-    for (let y = Math.max(0, Math.floor(f.top * h)); y < Math.min(h, Math.ceil(f.bottom * h)); y++) v.fill(1, y * w + Math.max(0, Math.floor(f.left * w)), y * w + Math.min(w, Math.ceil(f.right * w)));
+    for (let y = Math.max(0, Math.floor(f.top * h)); y < Math.min(h, Math.ceil(f.bottom * h)); y++)
+      for (let x = Math.max(0, Math.floor(f.left * w)); x < Math.min(w, Math.ceil(f.right * w)); x++)
+        v[y * w + x] = Math.max(v[y * w + x], inner((x + 0.5) / w, f.left, f.right) * inner((y + 0.5) / h, f.top, f.bottom));
   return { ...map, v, faces };
 }
 

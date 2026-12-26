@@ -12,6 +12,7 @@ import "./shotlog.css";
 
 function MomentThumbnail({ assetId, moment }: { assetId: string; moment: Moment }) {
   const ref = useRef<HTMLSpanElement>(null), [src, setSrc] = useState<string>();
+  const covers = useEditor(s => s.project.assets.find(a => a.id === assetId)?.hideFaces);
   useEffect(() => {
     if (!platform.shotlog || !ref.current) return;
     let generation = 0, release = () => {};
@@ -25,7 +26,7 @@ function MomentThumbnail({ assetId, moment }: { assetId: string; moment: Moment 
     });
     observer.observe(ref.current);
     return () => { generation++; observer.disconnect(); release(); };
-  }, [assetId, moment.start, moment.end]);
+  }, [assetId, moment.start, moment.end, covers]);
   if (!platform.shotlog) return null;
   return <span ref={ref} className="shotlog-thumbnail">{src && <img src={src} alt="" width={160} />}</span>;
 }

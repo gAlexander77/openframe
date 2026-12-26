@@ -6,7 +6,7 @@
 
 import { env, LogitsProcessor, LogitsProcessorList, pipeline, Tensor } from "@huggingface/transformers";
 import { nobodySpeaks, writtenIn, type HeardLanguage } from "../lib/speechLanguage";
-import { whisperRules } from "../lib/whisperRules";
+import { CIRCLES, whisperRules } from "../lib/whisperRules";
 
 env.allowLocalModels = false;
 
@@ -68,16 +68,18 @@ class Rules extends LogitsProcessor {
   /** Where its own tokens begin; the library sets it for each stretch. */
   begin_index = 0;
   private passes = 0;
+  private circles = 0;
   constructor(private seconds: number) { super(); }
   _call(ids: bigint[][], logits: Tensor) {
     const { eos_token_id: eos, no_timestamps_token_id } = asr!.model.generation_config, times = no_timestamps_token_id + 1;
     const seq = ids[0].slice(this.begin_index).map(Number), data = (logits as unknown as Tensor[])[0].data as Float32Array;
-    if (!seq.length) { this.passes++; return logits; }
-    const { earliest, end } = whisperRules(seq, times);
+    if (!seq.length) { this.passes++; this.circles = 0; return logits; }
+    const { earliest, again } = whisperRules(seq, times);
     data.fill(-Infinity, times, times + earliest);
+    if (again !== undefined) { data[again] = -Infinity; this.circles++; }
     // It goes on from the last time it wrote. Less than a second further each
     // time, there is nothing there it can hear: this ends the sound.
-    if (end || this.passes > this.seconds + 4) { data.fill(-Infinity); data[Number(eos)] = 0; }
+    if (this.circles > CIRCLES || this.passes > this.seconds + 4) { data.fill(-Infinity); data[Number(eos)] = 0; }
     return logits;
   }
 }

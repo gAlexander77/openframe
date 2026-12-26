@@ -30,8 +30,7 @@ None.
 - **Desktop check of the 2026-12-22 round**: close the window right after
   an edit and reopen (the new `core:window:allow-destroy`), export a short
   with the bundled fonts, and `--render` one.
-- **Left from the 2026-12-22 round**: captions and hooks that steer around
-  a face on a close-up (the head is guessed, not detected); an end card in
+- **Left from the 2026-12-22 round**: an end card in
   `make_short`; shorter `check_project` answers; a social card's box does not
   grow with edited words, except a comment's and a message's; J and L cut
   sound is not retimed under a speed curve or a reverse.
@@ -41,8 +40,6 @@ None.
     thing to try (ADR-175);
   - optical flow blends, so ghosts, what it cannot follow: thin lines that jump,
     and a limb faster than about a tenth of the picture a frame (ADR-176);
-  - auto reframe ties with a center crop on fast-cut edits: a face model is the
-    next thing to try (ADR-164);
   - bars of a solo drummer, and the downbeat of a sparse intro, are guesses
     until `first_downbeat` says otherwise (ADR-165);
   - a tracked mask does not follow a subject seen from another side (ADR-174); a
@@ -72,5 +69,5 @@ None.
 - Footage found by meaning, not by the same word (ADR-189).
 - Opt-in generative providers (Seedance, Veo, Runway...) behind one
   plugin contract; never required.
-- Multicam, FCP7 XML interchange.
+- FCP7 XML interchange.
 - HDR exports, via WebGPU (HDR footage comes in converted, ADR-182).

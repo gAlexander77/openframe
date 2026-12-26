@@ -310,6 +310,11 @@ export class ReverseCursor {
       }
       const w = await this.decode(Math.max(0, from), to, { abort: false });
       if (this.disposed) { w?.forEach(f => f.image.close()); return null; }
+      if (!w?.length) {
+        // Before the first picture (sound can start sooner) that one stands, as forward.
+        const first = await this.keys.getFirstPacket();
+        if (first && t < first.timestamp) return this.seek(first.timestamp);
+      }
       if (w?.length) {
         this.keep(w);
         hit = this.lookup(t);

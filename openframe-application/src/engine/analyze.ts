@@ -14,7 +14,7 @@ import { borrowImage } from "./media";
 
 import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input, VideoSampleSink, type InputVideoTrack, type VideoSample } from "mediabunny";
 import { DECODE_PREROLL, mediaOrigin, soundOrigin } from "./media";
-import { coverAt, paintCells } from "../lib/hideFaces";
+import { coverAt, paintCells, type Cover } from "../lib/hideFaces";
 import { LoudnessMeter } from "../lib/analysis/loudness";
 import { TruePeakMeter } from "../lib/analysis/truePeak";
 import { contentScore, DEFAULT_WEIGHTS, LUMA_WEIGHTS, rgbaToHsv, smallFromI420 } from "../lib/analysis/scenes";
@@ -520,6 +520,35 @@ export async function frameScores(
   }
 }
 
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function coverCanvas(canvas: HTMLCanvasElement | OffscreenCanvas, cover: Cover | undefined) {
+  if (!cover) return;
+  const g = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D, px = g.getImageData(0, 0, canvas.width, canvas.height);
+  paintCells(px.data, px.width, px.height, cover);
+  g.putImageData(px, 0, 0);
+}
+
+/** A file's frames at source seconds `times` as the desktop's FFmpeg gives them
+ * (base64 JPEG), with its hidden faces covered. */
+export async function coverJpegs(images: string[], times: number[], hide: FaceHiding | undefined): Promise<string[]> {
+  return Promise.all(images.map(async (image, i) => {
+    const cover = coverAt(hide, times[i]);
+    if (!cover || !image) return image;
+    const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(image), (c) => c.charCodeAt(0))], { type: "image/jpeg" }));
+    const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0);
+    bmp.close();
+    coverCanvas(canvas, cover);
+    return blobToBase64(await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 }));
+  }));
+}
+
 /**
  * The frames of an asset's video at source seconds `times`, `width` pixels
  * wide: what an agent looks at to choose the moments to cut. A time past
@@ -547,12 +576,7 @@ export async function sourceFrames(asset: Asset, times: number[], width: number,
     // from the keyframe before it.
     for await (const got of sink.canvasesAtTimestamps(times.map((t) => t0 + Math.max(0, Math.min(t, asset.duration - 1e-3))))) {
       signal?.throwIfAborted();
-      const cover = got && coverAt(hide, got.timestamp - t0);
-      if (cover) {
-        const g = got.canvas.getContext("2d") as OffscreenCanvasRenderingContext2D, px = g.getImageData(0, 0, got.canvas.width, got.canvas.height);
-        paintCells(px.data, px.width, px.height, cover);
-        g.putImageData(px, 0, 0);
-      }
+      if (got) coverCanvas(got.canvas, coverAt(hide, got.timestamp - t0));
       out.push(got?.canvas ?? null);
     }
     return out;

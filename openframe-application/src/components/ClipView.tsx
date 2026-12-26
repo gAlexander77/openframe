@@ -10,7 +10,7 @@ import { editOnCanvas } from "../state/textEdit";
 import { compoundHasSound, compoundPeaks, compoundStrip } from "../engine/compoundThumbs";
 import { useTimelineDisplay } from "../state/timelineDisplay";
 import { useMediaState } from "../state/missing";
-import { coverAt, fillCovers, hidingOf } from "../lib/hideFaces";
+import { coverAt, fillCovers } from "../lib/hideFaces";
 import { thumbs } from "../engine/thumbs";
 import { AudioLines, Captions, Square, Sticker, Group, Image, Layers, Snowflake, Sparkles, SlidersHorizontal, Type } from "../icons";
 import { CLIP_LABELS, EFFECTS, FILTERS } from "../lib/catalog";
@@ -84,7 +84,7 @@ function paintStrip(cv: HTMLCanvasElement, p: Props, h: number, x0: number, w: n
   const dpr = cv.width / Math.max(1, w);
   const tileW = h * strip.aspect;
   const first = Math.floor(x0 / tileW) * tileW;
-  const c = p.clip, hide = hidingOf(store.get().project, p.asset);
+  const c = p.clip, hide = p.asset?.hideFaces;
   for (let x = first; x < x0 + w; x += tileW) {
     let img: ImageBitmap | undefined, i = 0;
     if (strip.step === Infinity) img = strip.frames[0];
@@ -97,7 +97,7 @@ function paintStrip(cv: HTMLCanvasElement, p: Props, h: number, x0: number, w: n
     }
     if (!img) continue;
     ctx.drawImage(img, (x - x0) * dpr, 0, tileW * dpr, h * dpr);
-    if (hide) fillCovers(ctx, (x - x0) * dpr, 0, tileW * dpr, h * dpr, coverAt(hide, i * strip.step));
+    if (hide) fillCovers(ctx, (x - x0) * dpr, 0, tileW * dpr, h * dpr, coverAt(hide, strip.times[i]));
   }
 }
 

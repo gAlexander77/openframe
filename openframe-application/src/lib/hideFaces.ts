@@ -3,6 +3,11 @@
 // each frame as it is read from the file (engine/faceCover.ts), before anything
 // is made of that frame, so whatever shows the file shows it covered.
 //
+// One file has one record: every import of it in a project holds the same one
+// (shareHiding, which the store runs on each document it takes in), so whoever
+// has an asset has its covers. What a frame is covered with has one answer,
+// coverAt, asked with the frame's own time and not the time that was wanted.
+//
 // - facePaths links the finds of one shot into a path a face, over the looks
 //   that missed it and a little past both ends.
 // - addLooks turns them into covers, and remembers which seconds were looked at.
@@ -13,6 +18,7 @@
 import type { Face } from "./analysis/faces";
 import type { Rect01 } from "./analysis/subject";
 import { thin } from "./analysis/track";
+import { fileKey, fileOf } from "./mediaKind";
 import type { Asset, FaceHiding, HiddenFace, Project } from "./project/types";
 
 export type HideStyle = FaceHiding["style"];
@@ -36,6 +42,8 @@ export interface FacePath {
 /** Hidden this long before a face is first found and after it is last found,
  * seconds: it turns away or leaves before it is out of sight. */
 const HOLD = 0.4;
+/** Of that, this much where a cut lies between, seconds. */
+const OVER = 0.2;
 /** A face missed for up to this long is hidden all the while. */
 const BRIDGE = 1.5;
 /** A face is followed while the detector is at least this sure of it, and
@@ -51,7 +59,10 @@ function apart(a: Rect01, b: Rect01): number {
   return Math.hypot((a.left + a.right - b.left - b.right) / (aw + bw), (a.top + a.bottom - b.top - b.bottom) / (ah + bh));
 }
 
-/** The paths of the faces in `looks` (in order), none across a cut. */
+/** The paths of the faces in `looks` (in order), each of one shot. A cut may be
+ * a flash, or a frame blended of both shots, and then the faces of one side are
+ * seen on the other: covers reach a little over it whatever it is, and until a
+ * face that was lost is found again where it was. */
 export function facePaths(looks: FaceLook[], cuts: number[]): FacePath[] {
   const edges = [-Infinity, ...cuts, Infinity], out: FacePath[] = [];
   for (let s = 0; s + 1 < edges.length; s++) {
@@ -68,8 +79,15 @@ export function facePaths(looks: FaceLook[], cuts: number[]): FacePath[] {
       }
       for (const f of faces) if (!used.has(f)) shot.push({ spots: [{ t, ...f }], from: 0, to: 0, best: f.score });
     }
-    for (const o of shot) out.push({ ...o, from: Math.max(a, o.spots[0].t - HOLD), to: Math.min(b, o.spots.at(-1)!.t + HOLD) });
+    for (const o of shot) out.push({ ...o, from: Math.max(a - OVER, o.spots[0].t - HOLD), to: Math.min(b + OVER, o.spots.at(-1)!.t + HOLD) });
   }
+  const last = out.map((o) => o.spots.at(-1)!);
+  out.forEach((o, i) => {
+    const again = out.find(({ spots: [f] }) => f.t > last[i].t && f.t - last[i].t <= BRIDGE && apart(last[i], f) <= 0.5)?.spots[0];
+    if (!again) return;
+    o.spots.push(again);
+    o.to = Math.max(o.to, again.t);
+  });
   return out;
 }
 
@@ -131,15 +149,20 @@ export function unseen(h: FaceHiding | undefined, from: number, to: number): [nu
   return rest;
 }
 
+/** `looked` with source seconds [from, to), joined where they touch. */
+function withRange(looked: FaceHiding["looked"], from: number, to: number): FaceHiding["looked"] {
+  const out: [number, number][] = [];
+  for (const [a, b] of [...looked, [+from.toFixed(3), +to.toFixed(3)]].sort((x, y) => x[0] - y[0])) {
+    const last = out.at(-1);
+    if (last && a <= last[1] + SLACK) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
 /** `h` with source seconds [from, to) looked at and `paths` found there. */
 export function addLooks(h: FaceHiding, from: number, to: number, paths: FacePath[]): FaceHiding {
-  const ranges = [...h.looked, [+from.toFixed(3), +to.toFixed(3)] as [number, number]].sort((a, b) => a[0] - b[0]);
-  const looked: [number, number][] = [];
-  for (const [a, b] of ranges) {
-    const last = looked.at(-1);
-    if (last && a <= last[1] + SLACK) last[1] = Math.max(last[1], b);
-    else looked.push([a, b]);
-  }
+  const looked = withRange(h.looked, from, to);
   let id = Math.max(0, ...h.faces.map((f) => +f.id.slice(1) || 0));
   return { ...h, looked, faces: [...h.faces, ...paths.map((path) => ({ id: `f${++id}`, path: rowsOf(path) }))] };
 }
@@ -164,22 +187,72 @@ export function ovalAt({ path }: HiddenFace, t: number): Oval | null {
  * looked at it. The same `key` is the same cover. */
 export interface Cover { style: HideStyle; ovals: Oval[]; whole?: true; key: string }
 
+/** A record's faces by the whole seconds they are in: an hour has thousands. */
+const bySecond = new WeakMap<FaceHiding, Map<number, HiddenFace[]>>();
+/** The faces with a cover at source second t, also one taken off, and where. */
+export function facesAt(h: FaceHiding, t: number): { face: HiddenFace; oval: Oval }[] {
+  let index = bySecond.get(h);
+  if (!index) {
+    index = new Map();
+    for (const f of h.faces)
+      for (let s = Math.floor(f.path[0] - SLACK); s <= f.path[f.path.length - 5]; s++) {
+        const there = index.get(s);
+        if (there) there.push(f);
+        else index.set(s, [f]);
+      }
+    bySecond.set(h, index);
+  }
+  return (index.get(Math.floor(t)) ?? []).flatMap((face) => {
+    const oval = ovalAt(face, t);
+    return oval ? [{ face, oval }] : [];
+  });
+}
+
+/** What the frame of a file at source second t, its own time, is covered with. */
 export function coverAt(h: FaceHiding | undefined, t: number): Cover | undefined {
   if (!h) return undefined;
   const { style } = h;
   if (!lookedAt(h, t)) return { style, whole: true, ovals: [{ x: 0.5, y: 0.5, rx: 0.5, ry: 0.5 }], key: `whole ${style}` };
-  const ovals = h.faces.flatMap((f) => (f.off ? [] : ovalAt(f, t) ?? []));
+  const ovals = facesAt(h, t).flatMap(({ face, oval }) => (face.off ? [] : oval));
   return ovals.length ? { style, ovals, key: JSON.stringify([style, ovals]) } : undefined;
 }
 
-/** What an asset hides: its own, or that of the same file imported twice. */
-export const hidingOf = (p: Project, a: Asset | undefined): FaceHiding | undefined =>
-  a && (a.hideFaces ?? p.assets.find((x) => x.hideFaces && x.src === a.src)?.hideFaces);
+const names = new WeakMap<FaceHiding, number>();
+let named = 0;
+/** A name for a record as it is now, for what is drawn with it and kept; 0: none. */
+export function hidingName(h: FaceHiding | undefined): number {
+  if (!h) return 0;
+  if (!names.has(h)) names.set(h, ++named);
+  return names.get(h)!;
+}
 
-/** `assets` of `p` to go on without the others, each still hiding its faces when
- * it was the other import of its file that said so. */
-export const carryHiding = (p: Project, assets: Asset[]): Asset[] =>
-  assets.map((a) => (a.hideFaces || !hidingOf(p, a) ? a : { ...a, hideFaces: hidingOf(p, a) }));
+/** Two records of one file as one: `a` as it is, and of `b` what lies in seconds
+ * nobody has looked at for `a`. */
+export function mergeHiding(a: FaceHiding, b: FaceHiding): FaceHiding {
+  const more = b.looked.flatMap(([x, y]) => unseen(a, x, y));
+  if (a === b || !more.length) return a;
+  let id = Math.max(0, ...a.faces.map((f) => +f.id.slice(1) || 0));
+  const faces = b.faces.filter((f) => more.some(([x, y]) => f.path[0] < y && f.path[f.path.length - 5] > x)).map((f) => ({ ...f, id: `f${++id}` }));
+  return { ...a, looked: more.reduce((l, [x, y]) => withRange(l, x, y), a.looked), faces: [...a.faces, ...faces] };
+}
+
+/** `p` with one record a file: the same on every asset that is an import of it. */
+export function shareHiding(p: Project): Project {
+  if (!p.assets.some((a) => a.hideFaces)) return p;
+  const records = new Map<string, FaceHiding>(), of = (a: Asset) => records.get(fileOf(a));
+  for (const a of p.assets) if (a.hideFaces) records.set(fileOf(a), of(a) ? mergeHiding(of(a)!, a.hideFaces) : a.hideFaces);
+  if (p.assets.every((a) => a.hideFaces === of(a))) return p;
+  return { ...p, assets: p.assets.map((a) => (a.hideFaces === of(a) ? a : { ...a, hideFaces: of(a) })) };
+}
+
+/** `p` with its files hiding what the same files among `others` hide as well. */
+export const withHiding = (p: Project, others: Asset[]): Project => {
+  const assets = shareHiding({ ...p, assets: [...p.assets, ...others] }).assets.slice(0, p.assets.length);
+  return assets.every((a, i) => a === p.assets[i]) ? p : { ...p, assets };
+};
+
+/** What a project hides of the file at `src`, for one read by its address. */
+export const hidingAt = (p: Project, src: string): FaceHiding | undefined => p.assets.find((a) => a.hideFaces && fileKey(a.src) === fileKey(src))?.hideFaces;
 
 // ---- painting -------------------------------------------------------------------
 
@@ -213,7 +286,7 @@ export function paintCells(px: Uint8ClampedArray, w: number, h: number, c: Cover
 }
 
 /** Flat ovals over the faces of a thumbnail drawn at (x, y), `w` x `h` large. */
-export function fillCovers(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, c: Cover | undefined): void {
+export function fillCovers(g: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, x: number, y: number, w: number, h: number, c: Cover | undefined): void {
   if (!c) return;
   g.fillStyle = "#777";
   g.beginPath();
@@ -228,13 +301,16 @@ export function fillCovers(g: CanvasRenderingContext2D, x: number, y: number, w:
 
 // ---- in a saved project --------------------------------------------------------
 
-/** An asset's `hideFaces` as a file gives it; what is not whole is dropped, and
- * what was dropped counts as not looked at, so it is covered. */
+/** An asset's `hideFaces` as a file gives it. One that is there and not whole, in
+ * whatever way, counts as nothing looked at, so all of the picture is covered:
+ * only an asset without the field hides nothing. */
 export function cleanHiding(raw: unknown): FaceHiding | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  const h = raw as Partial<FaceHiding>, numbers = (x: unknown): x is number[] => Array.isArray(x) && x.every(Number.isFinite);
-  const faces = (Array.isArray(h.faces) ? h.faces : []) as HiddenFace[];
-  const good = faces.filter((f) => f && typeof f.id === "string" && numbers(f.path) && f.path.length >= 10 && f.path.length % 5 === 0);
-  const looked = (Array.isArray(h.looked) ? h.looked : []).filter((r) => numbers(r) && r.length === 2 && r[1] > r[0]);
-  return { style: h.style === "pixelate" ? "pixelate" : "blur", looked: good.length === faces.length ? looked : [], faces: good.map((f) => ({ id: f.id, path: f.path, ...(f.off === true ? { off: true as const } : {}) })) };
+  if (raw === undefined) return undefined;
+  const h = (raw ?? {}) as Partial<FaceHiding>, numbers = (x: unknown): x is number[] => Array.isArray(x) && x.every(Number.isFinite);
+  // Its rows in order of time, each with a size.
+  const whole = (f: HiddenFace | undefined) => !!f && typeof f.id === "string" && numbers(f.path) && f.path.length >= 10 && f.path.length % 5 === 0
+    && f.path.every((v, i, all) => (i % 5 === 0 ? v < 1e6 && (i === 0 ? v > -1e6 : v >= all[i - 5]) : i % 5 < 3 || v > 0));
+  const faces = Array.isArray(h.faces) ? h.faces : [], good = faces.filter(whole);
+  const looked = Array.isArray(h.faces) && good.length === faces.length && Array.isArray(h.looked) ? h.looked.filter((r) => numbers(r) && r.length === 2 && r[1] > r[0]) : [];
+  return { style: h.style === "pixelate" ? "pixelate" : "blur", looked, faces: good.map((f) => ({ id: f.id, path: f.path, ...(f.off === true ? { off: true as const } : {}) })) };
 }

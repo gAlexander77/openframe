@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { memoryOwners, MiB } from "../engine/memory";
+import { coverJpegs } from "../engine/analyze";
+import { hidingName } from "../lib/hideFaces";
 import { ByteLru, retainedBytes } from "../lib/memory";
 import { cutsFrom, describePending, editPoints, findMoments, joinAdvice, measureMoment, momentPrompt, MOMENT_SCHEMA, parseMoment, pageBlocks, parseShotLog, planMoments, screenplayBlocks, silencesFrom, type Range, type ShotLog } from "../lib/shotlog";
 import { findClip, sourceRange } from "../lib/project/ops";
@@ -48,6 +50,13 @@ memoryOwners.register("shot_logs", () => {
   return { bytes: logs.bytes + [...borrowed].reduce((n, log) => n + retainedBytes(log), 0), count: logs.size + borrowed.size, budget: logs.budget, detail: "8 MiB idle cache; visible borrowed logs stay until the panel closes" };
 }, () => { logs.clear(); shown.clear(); running.clear(); changed(); });
 
+/** A file's frames for the panel and the describer, its hidden faces covered as
+ * they are now (a long job outlives a Hide faces). */
+const framesOf = async ({ id, src }: Asset, times: number[], width: number) => {
+  const images = await platform.shotlog!.frames(src, times, width);
+  return coverJpegs(images, times, store.get().project.assets.find((a) => a.id === id)?.hideFaces);
+};
+
 let thumbnailGeneration = 0;
 const thumbnails = new ByteLru<string, string>(8 * MiB);
 const thumbnailWork = new Map<string, Promise<string | undefined>>();
@@ -62,13 +71,13 @@ export async function borrowShotThumbnail(id: string, time: number) {
   if (!platform.shotlog) return;
   const asset = store.get().project.assets.find(a => a.id === id);
   if (!asset) return;
-  const generation = thumbnailGeneration, scope = projectWork.capture(), sourceKey = keyOf(id), key = JSON.stringify([sourceKey, time]);
+  const generation = thumbnailGeneration, scope = projectWork.capture(), sourceKey = keyOf(id), key = JSON.stringify([sourceKey, time, hidingName(asset.hideFaces)]);
   const bytesOf = (src: string) => retainedBytes(src) + 160 * Math.max(1, Math.round(160 * (asset.height ?? 90) / (asset.width || 160))) * 4;
   let src = thumbnails.get(key);
   if (!src) {
     let pending = thumbnailWork.get(key);
     if (!pending) {
-      pending = platform.shotlog.frames(asset.src, [time], 160).then(images => {
+      pending = framesOf(asset, [time], 160).then(images => {
         if (generation !== thumbnailGeneration || scope.aborted || keyOf(id) !== sourceKey || !images[0]) return;
         const value = `data:image/jpeg;base64,${images[0]}`;
         thumbnails.set(key, value, bytesOf(value)); return value;
@@ -195,7 +204,7 @@ export function analyzeFootage(assetId: string, { interval = 8, refresh = false,
         progress(`Described ${moments.filter(m => m.described).length} of ${moments.length} moments`, moments.filter(m => m.described).length / moments.length);
         await describePending(moments, signal, async m => {
           current();
-          const images = await platform.shotlog!.frames(asset.src, m.frames, 768); current();
+          const images = await framesOf(asset, m.frames, 768); current();
           const text = await platform.describer!.ask({ images, prompt: momentPrompt(m), schema: MOMENT_SCHEMA, maxTokens: 300 });
           return parseMoment(text);
         }, async done => {
@@ -224,7 +233,12 @@ export function analyzeFootage(assetId: string, { interval = 8, refresh = false,
 /** Every log of these files is read, also those the cache has no room for. */
 export async function searchShotLogs(assets: Asset[], query: string, limit: number) {
   const scope = projectWork.capture(), found: { asset: string; log: ShotLog }[] = [];
-  for (const asset of assets) { const log = await loadShotLog(asset.id); scope.throwIfAborted(); if (log) found.push({ asset: asset.id, log }); }
+  for (const asset of assets) {
+    // A file that is gone or cannot be read does not hide what the others show.
+    const log = await loadShotLog(asset.id).catch((e) => { if (assets.length === 1) throw e; return undefined; });
+    scope.throwIfAborted();
+    if (log) found.push({ asset: asset.id, log });
+  }
   return { logs: found.length, moments: findMoments(found, query, limit) };
 }
 export const describerStatus = (): Promise<DescriberStatus | undefined> => platform.describer?.status() ?? Promise.resolve(undefined);
@@ -251,7 +265,7 @@ export async function shotLogTool(name: string, a: Record<string, unknown>): Pro
     if (time > asset.duration) throw new Error("Time is outside the source duration");
     const times = [time - span, time, time + span].map(t => Math.max(0, Math.min(Math.max(0, asset.duration - 0.001), t)));
     const work = async (signal: AbortSignal) => {
-      const images = await platform.shotlog!.frames(asset.src, times, 768); signal.throwIfAborted();
+      const images = await framesOf(asset, times, 768); signal.throwIfAborted();
       const text = await platform.describer!.ask({ images, prompt: a.question ? `${String(a.question)}\nThese are ${times.length} frames from one moment of one video, in time order at ${times.join(", ")} source seconds, ${span} seconds apart (clamped at the ends). Name only what you can see.` : momentPrompt({ frames: times }), ...(a.question ? {} : { schema: MOMENT_SCHEMA }), maxTokens: 300 }); signal.throwIfAborted();
       const answer = a.question ? text : parseMoment(text);
       if (!answer) throw new Error("The describer returned an invalid answer; try again");

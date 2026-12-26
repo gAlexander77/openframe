@@ -46,7 +46,30 @@ it("numbers and quotes match across punctuation", () => {
   expect(found("5,000", [pay])).toEqual(["pay It cost $5,000 in 2020."]);
 });
 
-it("quoted words stand together", () => {
+it("a word written another way is the same word, and a piece of one is none", () => {
+  const one = (text: string) => [{ asset: "a", words: say(text) }];
+  for (const [query, text] of [["don't", "I don't know."], ["dont", "I don't know."], ["l'eau", "Il boit de l’eau."], ["eau", "Il boit de l’eau."], ["email", "Send an e-mail."], ["e-mail", "Send an email."], ["well known", "A well-known place."], ["strasse", "Die Straße ist leer."], ["isik", "Bu ışık güçlü."], ["lodz", "Mieszkam w Łódź."], ["duong", "Con đường dài."], ["ميزانية", "الميزانية صعبة."], ["احمد", "قال أحمد نعم."], ["5000", "Ça coûte 5 000 euros."]])
+    expect(found(query, one(text)), query).toHaveLength(1);
+  // "we're" was cut into "we" and "re", and every sentence with "really" in it was found.
+  expect(found("we're", one("They were really ready."))).toEqual([]);
+  expect(found("were", one("They were here."))).toHaveLength(1);
+});
+
+it("words of a language without spaces need not stand together, and those that do come first", () => {
+  const zh = (t: string, at: number) => wholeWords([...t].map((c, i) => ({ text: c, start: at + i * 0.2, end: at + i * 0.2 + 0.2 })));
+  expect(found("昨天公园", [{ asset: "a", words: [...zh("我们昨天去了公园。", 0), ...zh("他说昨天公园很美。", 10)] }])).toEqual(["a 他说昨天公园很美。", "a 我们昨天去了公园。"]);
+});
+
+it("a whole page pasted by mistake does not stop the app", () => {
+  const files = Array.from({ length: 50 }, (_, f) => ({ asset: `f${f}`, words: say(Array.from({ length: 600 }, (_, i) => `word${(i * 7 + f) % 900}${i % 12 === 11 ? "." : ""}`).join(" ")) }));
+  const t = performance.now();
+  findSaid(files, Array.from({ length: 2000 }, (_, i) => `other${i}`).join(" "));
+  expect(performance.now() - t).toBeLessThan(3000);
+});
+
+it("quoted words stand together, also over a breath", () => {
+  const breath = [{ text: " The", start: 0, end: 0.2 }, { text: " hard", start: 0.2, end: 0.5 }, { text: " part", start: 1.9, end: 2.2 }, { text: " ends.", start: 2.2, end: 2.5 }];
+  expect(findSaid([{ asset: "b", words: breath }], '"hard part"')).toMatchObject([{ start: 0, end: 2.5, said: "The hard part ends." }]);
   expect(found('"hard part"')).toEqual(["talk The budget is the hard part."]);
   expect(found('"part hard"')).toEqual([]);
 });

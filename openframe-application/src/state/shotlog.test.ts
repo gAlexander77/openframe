@@ -8,11 +8,12 @@ import { findAssetHighlights } from "./highlights";
 import { store } from "./store";
 import { jobs } from "./jobs";
 import { projectWork } from "./projectWork";
-import { analyzeFootage, borrowShotThumbnail, cancelShotLog, holdShotLog, loadShotLog, peekShotLog, shotLogJobAnswer, shotLogTool, SHOTLOG_DESKTOP_NOTE } from "./shotlog";
+import { analyzeFootage, borrowShotThumbnail, cancelShotLog, holdShotLog, loadShotLog, peekShotLog, shotLogJobAnswer, shotLogTool, SHOTLOG_DESKTOP_NOTE, searchShotLogs } from "./shotlog";
 import { cachedAssetWords, hearAsset } from "./transcript";
 
 vi.mock("../platform", () => ({ platform: { kind: "desktop", shotlog: { measure: vi.fn(), frames: vi.fn(), load: vi.fn(), save: vi.fn() }, describer: { status: vi.fn(), prepare: vi.fn(), ask: vi.fn(), stop: vi.fn() } } }));
 vi.mock("./transcript", () => ({ cachedAssetWords: vi.fn(), hearAsset: vi.fn() }));
+vi.mock("../engine/analyze", async (original) => ({ ...(await original<object>()), coverJpegs: async (images: string[], _: number[], hide?: object) => (hide ? images.map((x) => `covered ${x}`) : images) }));
 const asset: Asset = { id: "a", src: "a.mp4", name: "Footage", kind: "video", duration: 96, hasAudio: true, hasVideo: true };
 const description = JSON.stringify({ shot_size: "medium", camera: "static", people: 1, on_screen_text: ["NASA"], action: "An astronaut waves.", mood: "calm", description: "A launch room." });
 const reading: Measures = { duration: 96, width: 100, height: 100, frame_rate: 1, scene: Array(96).fill(0), step: 0.5, motion: Array(192).fill(0.02), luma: Array(192).fill(0.5), dx: [], dy: [], rgb: Array.from({ length: 192 }, () => [100, 100, 100]), audio_step: 0.1, audio_db: Array(960).fill(-20) };
@@ -101,6 +102,17 @@ it("reads the clip source window and searches all disk logs without starting spe
   const matches = await shotLogTool("find_shots", { query: "NASA", limit: 1 }) as unknown[];
   expect(matches).toHaveLength(1); expect(s.measure).toHaveBeenCalledTimes(1);
   expect(await shotLogTool("suggest_edit_points", { asset_id: "a", ranges: [{ start: 0, end: 3 }, { start: 4, end: 6 }] })).toMatchObject({ ranges: [expect.objectContaining({ join_to_next: expect.arrayContaining([expect.objectContaining({ kind: "jump_cut" })]) }), expect.any(Object)] });
+});
+it("one video whose file is gone does not hide what the others show", async () => {
+  await shotLogJobAnswer(analyzeFootage("a"));
+  const gone = { ...asset, id: "gone", src: "gone.mp4" };
+  store.set({ project: { ...store.document(), assets: [gone, asset] } });
+  const load = vi.mocked(s.load).getMockImplementation()!;
+  vi.mocked(s.load).mockImplementation(async (src) => { if (src === "gone.mp4") throw new Error("The system cannot find the file"); return load(src); });
+  expect((await searchShotLogs([gone, asset], "NASA", 5)).moments.length).toBeGreaterThan(0);
+  // Asked for by itself, its error is the answer.
+  await expect(searchShotLogs([gone], "NASA", 5)).rejects.toThrow("cannot find");
+  vi.mocked(s.load).mockImplementation(load);
 });
 it("answers missing-log and web errors explicitly, and rejects malformed disk logs", async () => {
   await expect(shotLogTool("get_shot_log", { asset_id: "a" })).rejects.toThrow("analyze_footage");
@@ -276,4 +288,13 @@ it("does not refill thumbnail caches after explicit memory-owner cleanup", async
   const pending = borrowShotThumbnail("a", 4);
   memoryOwners.endSession(); gate.resolve(["late"]);
   expect(await pending).toBeUndefined(); expect(memoryOwners.snapshot().shot_log_thumbnails.bytes).toBe(0);
+});
+it("gives the panel and the describer a file's frames with its hidden faces covered", async () => {
+  const src = async () => (await borrowShotThumbnail("a", 4))!.src;
+  expect(await src()).toBe("data:image/jpeg;base64,jpeg");
+  store.edit("Hide faces", (p) => ({ ...p, assets: [{ ...asset, hideFaces: { style: "blur", looked: [], faces: [] } }] }));
+  expect(await src()).toBe("data:image/jpeg;base64,covered jpeg");
+  await shotLogJobAnswer(analyzeFootage("a"));
+  await shotLogTool("describe_moment", { asset_id: "a", time: 5 });
+  for (const [asked] of vi.mocked(d.ask).mock.calls) expect(asked.images).toEqual(["covered jpeg"]);
 });

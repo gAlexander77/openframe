@@ -180,7 +180,7 @@ fixtures folder as its second argument on the desktop and must return
 - **mediabunny in the page.** A bare `import("mediabunny")` cannot resolve.
   Read its pre-bundled URL from a module that imports it
   (`fetch("/src/platform/desktop.ts")`, match
-  `/node_modules/.vite/deps/mediabunny.js?v=…`) and import that.
+  `/scratch/.vite/deps/mediabunny.js?v=…`) and import that.
 - **Raw commands**: `window.__TAURI_INTERNALS__.invoke(cmd, args)`.
 - **Verify below the UI**: the files in `scratch/appdata/projects`,
   `ffprobe` on an export or a proxy, a full `ffmpeg -i out.mp4 -f null -`
@@ -273,7 +273,7 @@ window.__TAURI_INTERNALS__.invoke("plugin:event|emit_to", {
     app loaded: the `mod()` helper in `scripts/drive/speed.js` reads it
     from `performance.getEntriesByType("resource")`.
 15. **A bare specifier does not resolve in `page.evaluate`.** Read the
-    optimized-dependency URL (`/node_modules/.vite/deps/…`) out of a
+    optimized-dependency URL (`/scratch/.vite/deps/…`) out of a
     module the app already serves and import that.
 16. **Stopping a background `npx vite` can leave Vite running.** The task
     stop ended the npx wrapper; its `node vite.js` child kept port 1480,

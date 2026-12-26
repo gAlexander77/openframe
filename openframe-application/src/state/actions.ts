@@ -99,6 +99,15 @@ export function tipFor(id: ActionId | "viewerZoom", label = id === "viewerZoom" 
 /** The copied clips by id, in the project as it was at the copy: another
  * project may be open at the paste. */
 let clipboard: { from: Project; ids: Id[] } | null = null;
+// Faces hidden (or shown again) after the copy are so in the paste as well.
+let seen: Project["assets"] = [];
+store.subscribe(() => {
+  const { id, assets } = store.get().project;
+  if (assets === seen || !clipboard || clipboard.from.id !== id) return;
+  seen = assets;
+  const { from } = clipboard;
+  clipboard = { ...clipboard, from: { ...from, assets: from.assets.map((a) => assets.find((x) => x.id === a.id) ?? a) } };
+});
 
 export const canPaste = () => hasCopiedKeys() || !!clipboard;
 

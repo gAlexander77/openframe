@@ -14,6 +14,8 @@ export interface Word {
 
 /** Scripts written without spaces between words. */
 export const UNSPACED = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Bopomofo}\\p{scx=Thai}\\p{scx=Lao}\\p{scx=Khmer}\\p{scx=Myanmar}\\uff01-\\uff60";
+/** Those that part phrases with one, which the recognizer writes. */
+const phraseSpaces = /[\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]\s*$/u;
 const unspaced = new RegExp(`[${UNSPACED}]`, "u"), startsUnspaced = new RegExp(`^\\s*[${UNSPACED}]`, "u"), endsUnspaced = new RegExp(`[${UNSPACED}]\\s*$`, "u");
 
 /** Whether a space goes between two recognized words. Chinese, Japanese and
@@ -21,19 +23,20 @@ const unspaced = new RegExp(`[${UNSPACED}]`, "u"), startsUnspaced = new RegExp(`
 export function spaceBetween(a: string, b: string): boolean {
   if (/^\s*[,.!?;:…]/.test(b)) return false;
   const before = endsUnspaced.test(a), after = startsUnspaced.test(b);
-  return before && after ? false : before || after ? /^\s/.test(b) : true;
+  return before && after ? phraseSpaces.test(a) && /^\s/.test(b) : before || after ? /^\s/.test(b) : true;
 }
 
 /** Recognized words as they are written, and when each starts: for a
  * highlight, which goes from space to space, so not for text without any. */
 export function writeOut(ws: Pick<Word, "text" | "start">[]): { text: string; starts?: number[] } {
-  let text = "", glued = false;
+  let text = "", glued = false, before = "";
   const starts: number[] = [];
   for (const w of ws) {
     const t = w.text.trim();
     if (!t) continue;
-    const space = !!text && spaceBetween(text, w.text);
+    const space = !!text && spaceBetween(before, w.text);
     text += (space ? " " : "") + t;
+    before = t;
     if (/^[,.!?;:…]/.test(t)) continue;
     if (!space && starts.length) glued = true;
     starts.push(w.start);
@@ -373,7 +376,7 @@ function parseStamp(s: string): number | null {
   return (Number(m[1] ?? 0) * 3600) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, "0")) / 1000;
 }
 
-/** Read SRT or WebVTT (cue settings and styling are ignored). */
+/** Read SRT or WebVTT (cue settings and styling are ignored; "a < b" is text). */
 export function parseSubtitles(text: string): Caption[] {
   const out: Caption[] = [];
   const blocks = text.replace(/\r/g, "").replace(/^﻿/, "").split(/\n{2,}/);
@@ -384,7 +387,7 @@ export function parseSubtitles(text: string): Caption[] {
     const [a, b] = lines[i].split("-->");
     const start = parseStamp(a);
     const end = parseStamp(b.trim().split(/\s+/)[0]);
-    const body = lines.slice(i + 1).join("\n").replace(/<[^>]+>/g, "").trim();
+    const body = lines.slice(i + 1).join("\n").replace(/<\/?[a-z][^<>]*>|<[\d:.]+>/gi, "").trim();
     if (start !== null && end !== null && end > start && body) out.push({ start, end, text: body });
   }
   return out;

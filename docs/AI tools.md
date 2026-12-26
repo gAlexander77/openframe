@@ -362,12 +362,16 @@ again.
 `src/lib/hideFaces.ts`, `src/lib/facesShown.ts`, `scanFaces` in `src/engine/faces.ts`,
 `src/engine/faceCover.ts` ([[ADR-183 Faces are found, not guessed]]). AI tools card,
 `hide_faces`. What the clips of a file show of it, and a second past their ends, is read
-once; ten times a second, and on the first frame of each shot, YuNet looks for faces at 960
-and at 320 pixels. The finds of a shot are linked by how near and how alike in size they
-are, bridged over up to 1.5 seconds without a find, and held 0.4 seconds past both ends.
-Each face becomes an oval by source second, over all it passes in 0.15 seconds before and
+once; eight to ten times a second, and on the first frame of each shot, YuNet looks for
+faces at 960 and at 320 pixels. The finds of a shot are linked by how near and how alike in
+size they are, bridged over up to 1.5 seconds without a find, and held 0.4 seconds past both
+ends, 0.2 of them over a cut (up to 1.5 when a face is found again where it was), as what
+looks like one can be a blended frame. Where the
+pictures just before and after a cut are alike but for their light (`likeness`), it was a
+flash and is none. Each face becomes an oval by source second, over all it passes in 0.15 seconds before and
 after and larger while it is not found, kept on the media file (`Asset.hideFaces`) with the
-seconds that were looked at. The engine paints the covers on each frame as it comes out of
+seconds that were looked at; the store keeps every import of one file on the same record.
+The engine paints the covers on each frame as it comes out of
 the decoder, before anything else is done with it. The answer has `faces`, `covers`,
 `none_found` and `maybe`; `uncover` takes covers off by name, `off` shows every face again.
 
@@ -391,8 +395,11 @@ Measured by the drive on `person-pan.mp4` (the photo slides one source
 pixel a frame): 60 frames later the title had moved 0.0614 of the canvas
 for 0.0625, and kept 5 keys.
 
-**Gaps.** Position only (no scale or angle); forward only; reversed and
-frozen clips are refused. Moving the followed video later does not move
+**Grow with it** and **Turn with it** (`size`, `turn`) read the subject's size and
+angle as well ([[ADR-186 A pinned title can grow with its subject, and a dissolve ends
+the shot]]). A cut or a dissolve in the video ends the path.
+
+**Gaps.** Forward only; reversed and frozen clips are refused. Moving the followed video later does not move
 the pin: track again.
 
 ## Auto reframe
@@ -403,7 +410,8 @@ selected clip, or every one on the main track, fills it on its subject
 ([[ADR-164 Auto reframe finds the subject by itself]]). Four small frames a
 second are looked at (two past 12 s). `src/lib/analysis/subject.ts` scores
 what stands out in each: color walled off from the border, the unusual
-detail, skin's hue, and what moves apart from the camera. The path through
+detail, skin's hue, and what moves apart from the camera. Where there are faces they
+lead instead of all that ([[ADR-183 Faces are found, not guessed]]). The path through
 the shot pays for every pan, so a still subject gets a still frame;
 `src/lib/autoFrame.ts` thins the path to a few keys on a smooth curve. Hard
 cuts inside a clip are found to the frame, and burned-in bars are left out.
@@ -421,9 +429,10 @@ stays there when no window holds half of it: the busier the picture, the more
 it takes to leave the middle. "high" means a person or something that moves is
 in the frame with four fifths of all that stands out.
 
-**Gaps.** It finds what stands out, not who matters: scenery, crowds, a
+**Gaps.** Without a face it finds what stands out, not who matters: scenery, a
 small figure in the dark and sand (which has skin's hue) can fool it. On busy
-pictures it is no better than a center crop. It says "low" or "medium" on
+pictures without one it is no better than a center crop. Of two sharp faces the
+larger leads, whoever speaks. It says "low" or "medium" on
 most of those ([[Finding the subject 2026-12-24]] has the
 numbers). One subject at a time: of two that do not fit, it keeps the
 stronger and says where the other is. The box tracker still does not see

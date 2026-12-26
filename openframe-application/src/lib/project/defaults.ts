@@ -16,7 +16,7 @@ import { cleanInserts } from "../audioInserts";
 import { cleanCompressor } from "../compressor";
 import { cleanSoundFx, FX_KEYS, VOICE_PRESETS } from "../soundFx";
 import { cleanGrade } from "../grade";
-import { cleanHiding } from "../hideFaces";
+import { cleanHiding, shareHiding } from "../hideFaces";
 import { cleanPoints } from "../speed";
 import { cleanShape } from "../shapes";
 import { cleanShadow } from "../shadow";
@@ -532,7 +532,7 @@ export function normalizeProject(raw: unknown): Project {
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   const styled = raw.autoEdit;
   const autoEdit = isObj(styled) && typeof styled.style === "string" ? { style: styled.style, clips: strings(styled.clips), ...(strings(styled.pushed).length ? { pushed: strings(styled.pushed) } : {}) } : undefined;
-  return {
+  return shareHiding({
     schema: 1,
     id: typeof raw.id === "string" ? raw.id : base.id,
     name: typeof raw.name === "string" ? raw.name : base.name,
@@ -553,7 +553,7 @@ export function normalizeProject(raw: unknown): Project {
     ...(autoEdit ? { autoEdit } : {}),
     createdAt: num(raw.createdAt, base.createdAt),
     updatedAt: num(raw.updatedAt, base.updatedAt),
-  };
+  });
 }
 
 /** One timeline's tracks (the project's, or a compound's): clips checked

@@ -56,6 +56,8 @@ async (page) => {
   const at = asked.matches[0];
   details.opened = { ok: stays && await monitor.count() === 1 && at.asset_id === id && at.end > at.start, at, monitor: (await monitor.innerText()).replace(/\s+/g, " ").slice(0, 200) };
   await page.keyboard.press("Escape");
+  await monitor.waitFor({ state: "detached" });
+  details.focusBack = { ok: await page.evaluate(() => document.activeElement?.classList.contains("shotlog-moment")), on: await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)) };
   details.agentsToo = { ok: at.said.toLowerCase().includes(word.toLowerCase()) && asked.not_heard.length === 0, not_heard: asked.not_heard };
 
   // What a shot log shows is found from the same field (logs are the desktop

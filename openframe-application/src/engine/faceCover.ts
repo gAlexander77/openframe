@@ -127,7 +127,8 @@ export class FaceCover {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     const size: [number, number] = [px[0] * 256 + px[1], px[2] * 256 + px[3]];
-    if (size[0] && size[1]) this.sizes.set(key, size);
+    // 1 x 1 is what a texture answers that cannot be read.
+    if (size[0] > 1 && size[1] > 1) this.sizes.set(key, size);
     else if (!gl.isContextLost()) throw new Error("This computer's graphics can't cover faces");
     return size;
   }

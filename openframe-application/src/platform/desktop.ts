@@ -13,6 +13,7 @@ import { CustomSource, UrlSource, type StreamTargetChunk } from "mediabunny";
 import type { AgentCliResult } from "../lib/agentSetup";
 import { backupOf } from "../lib/backups";
 import { FOLDER_FILES, type Folder } from "../lib/folderImport";
+import { fileKey } from "../lib/mediaKind";
 import { isWindows } from "./env";
 import type { FromSocket, ToSocket } from "./master.worker";
 import type { AgentEndpoint, DescriberStatus, ExportTarget, PrepareProgress, ImportedFile, MasterSpec, MasterWriter, Platform, ProjectSummary, RenderJob } from "./types";
@@ -46,8 +47,6 @@ function register(path: string): Promise<Registered> {
 }
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
-/** One spelling for a path: Windows takes either slash and any case. */
-const pathKey = (path: string) => (/^([a-z]:|\\\\)/i.test(path) ? path.replace(/\//g, "\\").toLowerCase() : path);
 
 /** Bytes [start, end) of a registered file. Exact ranges, not open-ended
  * ones: Tauri buffers each response whole, so `bytes=N-` would cost a full
@@ -310,8 +309,8 @@ export const desktop: Platform = {
 
   openFolder: (path) => invoke<Folder | null>("folder_scan", { path: path ?? null, max: FOLDER_FILES }),
   async findImported({ src }, srcs) {
-    const key = pathKey(src!);
-    return srcs.find((s) => pathKey(s) === key);
+    const key = fileKey(src!);
+    return srcs.find((s) => fileKey(s) === key);
   },
 
   // OS drops arrive as paths (onFileDrop). This is the fallback for a

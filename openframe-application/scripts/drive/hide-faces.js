@@ -109,7 +109,26 @@ async (page) => {
       return c.getImageData(0, 0, w, h);
     };
     /** The frames of the video as it is exported now, decoded again. */
-    async function* frames(opts) {
+    async function* frames({ master, ...opts }) {
+      if (master) {
+        // What FFmpeg is handed for ProRes and DNxHR on the desktop.
+        const { exportProject } = await mod("/src/engine/export.ts"), { defaultExportSettings, planExport, withFormat } = await mod("/src/lib/export.ts"), p = api.project(), got = [];
+        const plan = planExport(p, { ...withFormat(defaultExportSettings(p), master), resolution: "480p", transparent: !!opts.transparent }, { inPoint: null, outPoint: null });
+        let picture = false;
+        await exportProject(p, plan, { writable: new WritableStream(), master: async () => ({ write: async (b) => (picture && got.push(b.slice()), b), picture: async () => (picture = true), finish: async () => 1, stop: async () => {} }) });
+        const { width: w, height: h } = plan.video, c = new OffscreenCanvas(w, h), x = c.getContext("2d");
+        for (const [n, b] of got.entries()) {
+          const img = x.createImageData(w, h), px = new Uint32Array(img.data.buffer), v210 = master === "prores", words = new DataView(b.buffer), row = b.length / h, k = b.length / (w * h);
+          // v210: of three words' ten-bit parts every second one is a pixel's gray.
+          for (let y = 0; y < h; y++) for (let i = 0; i < w; i++) {
+            if (v210) { const part = i * 2 + 1, v = Math.max(0, Math.min(255, (((words.getUint32(y * row + Math.floor(part / 3) * 4, true) >> ((part % 3) * 10)) & 1023) - 64) / 3.44)) | 0; px[y * w + i] = (255 << 24) | (v << 16) | (v << 8) | v; }
+            else { const o = (y * w + i) * k; px[y * w + i] = (255 << 24) | (b[o + 2] << 16) | (b[o + 1] << 8) | b[o]; }
+          }
+          x.putImageData(img, 0, 0);
+          yield { canvas: c, w, h, n };
+        }
+        return;
+      }
       const r = await api.render(opts), got = await (await fetch(r.url)).blob();
       URL.revokeObjectURL(r.url);
       if (opts.format === "gif") {
@@ -122,16 +141,16 @@ async (page) => {
       let n = 0;
       for await (const { canvas } of new mb.CanvasSink(await input.getPrimaryVideoTrack()).canvases()) yield { canvas, w: canvas.width, h: canvas.height, n: n++ };
     }
-    /** Every `step`th of them, with the faces the finder sees there. */
+    /** Every `step`th of them (or those it says), with the faces the finder sees there. */
     async function look(step, shot = -1, opts = {}) {
-      const looks = new Map();
+      const looks = new Map(), wanted = typeof step === "function" ? step : (n) => n % step === 0;
       let count = 0, picture;
       for await (const { canvas, w, h, n } of frames({ audio: false, resolution: "480p", ...opts })) {
         count++;
-        if (n % step && n !== shot) continue;
+        if (!wanted(n) && n !== shot) continue;
         const c = new OffscreenCanvas(w > h ? 640 : 480, Math.round(((w > h ? 640 : 480) * h) / w)), x = c.getContext("2d", { willReadFrequently: true });
         x.drawImage(canvas, 0, 0, c.width, c.height);
-        if (n % step === 0) looks.set(n, { c, found: await findFaces(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, 0.5) });
+        if (wanted(n)) looks.set(n, { c, found: await findFaces(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, 0.5) });
         if (n === shot) picture = await base64(await c.convertToBlob({ type: "image/jpeg", quality: 0.85 }));
       }
       return { looks, count, picture };
@@ -145,12 +164,15 @@ async (page) => {
       const px = s.getImageData(0, 0, S, S).data, at = (x, y) => px[(y * S + x) * 4 + 1];
       return Array.from({ length: S * S }, (_, i) => { let sum = 0, n = 0; for (let y = Math.max(0, ((i / S) | 0) - 3); y <= Math.min(S - 1, ((i / S) | 0) + 3); y++) for (let x = Math.max(0, (i % S) - 3); x <= Math.min(S - 1, (i % S) + 3); x++) (sum += at(x, y)), n++; return at(i % S, (i / S) | 0) - sum / n; });
     };
-    /** How much of each bare face is still there: 1 all of it, 0 nothing. */
-    const compare = (covered, plain, least = 0.5) => {
+    /** The boxes of the drawn faces on frame n of the film. */
+    const known = (n) => at(n).map(([x, y, r]) => ({ left: (x - r * 0.7) / W, right: (x + r * 0.7) / W, top: (y - r) / H, bottom: (y + r) / H, score: 1 }));
+    /** How much of each bare face is still there: 1 all of it, 0 nothing. `more`:
+     * the faces of a frame the finder may not see there. */
+    const compare = (covered, plain, least = 0.5, more = () => []) => {
       const bare = [];
       let worst = 0, faces = 0, blobs = 0;
       for (const [n, p] of plain.looks) {
-        const q = covered.looks.get(n), seen = p.found.filter((f) => f.score >= least);
+        const q = covered.looks.get(n), seen = [...p.found.filter((f) => f.score >= least), ...more(n)];
         faces += seen.length;
         blobs += q.found.length;
         for (const b of [...seen, ...q.found]) {
@@ -175,7 +197,7 @@ async (page) => {
     const hide = async (args = {}) => { let said; for (const c of clips().filter((c) => c.type === "video")) said = await call("hide_faces", { clip_id: c.id, ...args }); return said; };
     const check = async () => (await call("check_project", {})).findings.filter((f) => f.rule.startsWith("face")).map((f) => `${f.level} ${f.rule}`);
     const put = (p) => (store.replace("reset", p), api.select([clips()[0].id]));
-    window.hide = { api, mod, mb, store, asset: a, id, at, W, H, clips, picture, look, compare, plainly, call, hide, check, put, base64, findFaces, bare: api.project() };
+    window.hide = { api, mod, mb, store, asset: a, id, at, W, H, clips, picture, look, known, detail, compare, plainly, call, hide, check, put, base64, findFaces, bare: api.project() };
     return { ok: seen.every(([, n, found]) => found.length === n), seen, film: await base64(film) };
   });
   writeFileSync(`${dir}/film.mp4`, Buffer.from(details.drawn.film, "base64"));
@@ -216,8 +238,10 @@ async (page) => {
   // 2. One cover off and on again, and one undo step for the whole.
   const offs = page.getByRole("button", { name: /^Uncover the / }), first = page.getByRole("button", { name: "Uncover the right" });
   const buttons = await offs.allInnerTexts();
-  await first.click();
+  await first.focus(); // by the keyboard, which stays on the button to put it back
+  await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Cover the right" }).waitFor();
+  const focused = await page.evaluate(() => document.activeElement?.textContent);
   details.uncover = await page.evaluate(async () => {
     const { api, look, compare, call, check } = window.hide, range = { start: 2, end: 2.1 }, off = api.project().assets[0].hideFaces.faces.map((f) => !!f.off), bare = await look(1, -1, range), told = (await call("check_project", {})).findings.find((f) => f.rule === "faces_hidden")?.message;
     api.action("undo");
@@ -228,7 +252,8 @@ async (page) => {
     window.hide.hidden = api.project();
     return { ok: off.join() === "false,true,false" && back.faces === 3 && !back.bare.length && none[0] === undefined && !none[1].length && window.hide.hidden.assets[0].hideFaces.faces.length === 3, off, back, told };
   });
-  details.uncover.ok &&= buttons.join() === "Uncover the middle,Uncover the right";
+  details.uncover.ok &&= buttons.join() === "Uncover the middle,Uncover the right" && focused === "Cover the right";
+  details.uncover.focused = focused;
   details.uncover.buttons = buttons;
 
   // 3. Every way a clip can be changed after its faces were hidden: `first`
@@ -262,10 +287,18 @@ async (page) => {
       "1:1, framed": { then: version({ ratio: "1:1" }) },
       "backward": { then: () => api.exec("set_reverse", { clip_id: id, reverse: true }), shot: 150 },
       "speed curve": { then: () => api.exec("set_speed_curve", { clip_id: id, points: [{ t: 0, speed: 0.6 }, { t: 0.5, speed: 3 }, { t: 1, speed: 0.6 }] }) },
+      "optical flow, from between two frames": { then: () => (api.exec("set_speed", { clip_id: id, speed: 0.4 }), api.exec("set_frame_blending", { clip_ids: [id], on: true, method: "flow" })), shot: 0, opts: { start: 121 / 30, end: 5 } },
       "slow, optical flow": { then: () => (api.exec("set_speed", { clip_id: id, speed: 0.4 }), api.exec("set_frame_blending", { clip_ids: [id], on: true, method: "flow" })), shot: 151 },
       "slow, blended": { then: () => (api.exec("set_speed", { clip_id: id, speed: 0.4 }), api.exec("set_frame_blending", { clip_ids: [id], on: true })), shot: 151 },
       "frozen": { then: () => api.exec("freeze_frame", { clip_id: id, at: 2, duration: 1 }) },
       "GIF": { then() {}, opts: { format: "gif", start: 1, end: 3 }, shot: 10 },
+      "WebM, see-through": { then: () => set("transform.scale", 0.8), opts: { format: "webm", transparent: true } },
+      "ProRes 422": { then() {}, opts: { master: "prores" } },
+      "ProRes 4444": { then() {}, opts: { master: "prores4444" } },
+      "ProRes 4444, see-through": { then: () => set("transform.scale", 0.8), opts: { master: "prores4444", transparent: true } },
+      "noise reduction": { then: () => api.exec("set_noise_reduction", { clip_ids: [id], amount: 100 }), shot: 151 },
+      "two angles": { then: () => { api.exec("edit_track", { action: "add", kind: "video", name: "Second" }); api.exec("add_media_clip", { asset_id: asset.id, start: 0, duration: 7, track_id: api.project().tracks.find((t) => t.name === "Second").id }); const [a, b] = clips(); api.exec("set_flip", { clip_ids: [b.id], horizontal: true }); api.exec("switch_angles", { angles: [a.id, b.id], cuts: [{ at: 1, angle: b.id }, { at: 5.5, angle: a.id }] }); }, shot: 90 },
+      "a stream layout": { then: () => api.exec("apply_stream_layout", { clip_id: id, facecam: { x: 0.1, y: 0.1, w: 0.7, h: 0.7 } }) },
       "create_clips": { then: async () => { const r = await call("create_clips", { asset_id: asset.id, clips: [{ start: 1, end: 4, title: "One" }] }); await call("open_project", { project: (r.clips ?? r.projects ?? r)[0].id }); } },
       "a new project of the media (make_short, build_video)": { then: async () => { await (await mod("/src/state/autoEdit.ts")).openWith("Short", [asset.id]); api.exec("add_media_clip", { asset_id: asset.id, start: 0, duration: 7 }); } },
       "deleted, and placed again": { then: () => (api.exec("delete_clips", { clip_ids: [id] }), api.exec("add_media_clip", { asset_id: asset.id, start: 0, duration: 7 })) },
@@ -315,6 +348,36 @@ async (page) => {
     const steadied = !!clips()[0].stabilize, left = compare(covered, await plainly(p, 10));
     return { ok: said.faces === 3 && !left.bare.length && left.faces >= 3 && (name !== "stabilized" || steadied), size: [a.width, a.height, a.rotation], hid: said.faces ?? said, steady, ...left, told, picture: covered.picture };
   }, [name, file()]);
+  // Flashes of one frame, and every frame mixed with the one before it, as a
+  // conversion of the frame rate leaves cuts: looked at where a cut or a flash is.
+  if ("flashes and mixed cuts".includes(only)) {
+    make("flashes.mp4", ["-i", film, "-vf", "tmix=frames=2,eq=brightness=0.4:enable='eq(mod(n,25),12)'", ...h264, "-g", "14", "-keyint_min", "14", "-sc_threshold", "0"]);
+    await run("flashes and mixed cuts", async () => {
+      const { api, mod, put, bare, call, look, compare, plainly, known, detail, clips, W, H } = window.hide;
+      put(bare);
+      const [a] = await api.import([{ name: "flashes.mp4", src: `${location.origin}/scratch/hide-faces/flashes.mp4` }]);
+      api.exec("delete_clips", { clip_ids: clips().map((c) => c.id) });
+      api.exec("add_media_clip", { asset_id: a.id, start: 0, duration: a.duration });
+      const id = clips()[0].id, said = await call("hide_faces", { clip_id: id }), p = api.project();
+      const where = (n) => n % 25 === 12 || Math.min(Math.abs(n - 120), Math.abs(n - 150)) <= 2, both = (n) => [...known(n), ...(n ? known(n - 1) : [])];
+      const covered = await look(where, 150), left = compare(covered, await plainly(p, where), 2, both);
+      put(p);
+      // The same pictures elsewhere: a thumbnail is covered as its own frame is,
+      // here a key frame that stands in; the library's picture and those of the
+      // desktop's shot log are covered as well.
+      const { thumbs } = await mod("/src/engine/thumbs.ts"), { coverJpegs, sourceFrames } = await mod("/src/engine/analyze.ts"), hid = p.assets.find((x) => x.id === a.id), naked = { ...hid, hideFaces: undefined };
+      const wait = async (get) => { for (let i = 0; i < 100; i++) { const got = get(); if (got) return got; await new Promise((r) => setTimeout(r, 100)); } throw new Error("It never came"); };
+      const strip = await wait(() => { const s = thumbs.strip(naked); return s?.frames.every(Boolean) && s; }), times = strip.times.map((t) => +t.toFixed(3));
+      const drawn = async (src) => { const img = new Image(); img.src = src; await img.decode(); const c = new OffscreenCanvas(img.width, img.height); c.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0); return c; };
+      const remains = (x, y, n) => { const [b] = known(n), [p, q] = [detail(x, b), detail(y, b)]; return +(p.reduce((s, v, i) => s + v * q[i], 0) / q.reduce((s, v) => s + v * v, 1)).toFixed(3); };
+      const posters = [await drawn(await wait(() => thumbs.poster(hid))), await drawn(thumbs.poster(naked))];
+      const still = async (f) => { const c = new OffscreenCanvas(W, H), src = await sourceFrames(naked, [f / 30], W); c.getContext("2d").drawImage(src[0], 0, 0); return window.hide.base64(await c.convertToBlob({ type: "image/jpeg" })); };
+      const jpeg = await still(60), [safe] = await coverJpegs([jpeg], [2], hid.hideFaces), shots = [await drawn(`data:image/jpeg;base64,${safe}`), await drawn(`data:image/jpeg;base64,${jpeg}`)];
+      const elsewhere = { poster: remains(...posters, 21), shotlog: remains(...shots, 60) };
+      // Three faces, and the halves of two of them in the frame that is two shots.
+      return { ok: said.faces >= 3 && said.faces <= 5 && !left.bare.length && left.faces > 12 && times[1] === 0.467 && times[2] === 1 && Object.values(elsewhere).every((x) => x < 0.15), said, ...left, times, elsewhere, picture: covered.picture };
+    });
+  }
   if ("proxy".includes(only)) {
     make("proxy.mp4", ["-i", film, "-vf", "scale=480:270", ...h264, "-g", "15"]);
     await run("proxy", async () => {
@@ -334,7 +397,8 @@ async (page) => {
         return out;
       };
       const bare = await see(proxied), state = api.describe().assets.find((a) => a.id === asset.id).proxy, without = (await see({ ...proxied, assets: proxied.assets.map(({ hideFaces: _, ...a }) => a) })).length;
-      return { ok: !bare.length && without > 10 && state === "ready", bare, without, state };
+      // The desktop app takes only a proxy it made: hide-faces-proxy.js.
+      return { ok: !bare.length && without > 10 && state === ("__TAURI_INTERNALS__" in window ? "missing" : "ready"), bare, without, state };
     });
   }
 

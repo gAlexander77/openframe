@@ -3,7 +3,7 @@ import { MakeClipsDialog, StreamLayoutsTab } from "./ClipDialogs";
 import { createProxies, deleteProxies, proxyAction, proxyDetails, proxyStatus, useProxies } from "../state/proxies";
 import { EmptyState } from "./EmptyState";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { coverAt, fillCovers, hidingOf } from "../lib/hideFaces";
+import { coverAt, fillCovers } from "../lib/hideFaces";
 import { thumbs } from "../engine/thumbs";
 import {
   AudioLines,
@@ -375,7 +375,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
       {kind === "audio" && <AmbienceBeds />}
       {clipAsset && <MakeClipsDialog asset={clipAsset} onClose={() => setClipAsset(null)} />}
       {managing && <MediaManager onClose={() => manageMedia(false)} />}
-      {source && <SourceMonitor asset={source} onClose={() => setSource(null)} />}
+      {source && <SourceMonitor asset={assets.find((a) => a.id === source.id) ?? source} onClose={() => setSource(null)} />}
     </div>
   );
 }
@@ -401,7 +401,7 @@ function HoverScrub({ asset }: { asset: Asset }) {
     c.height = bmp.height;
     const g = c.getContext("2d")!;
     g.drawImage(bmp, 0, 0);
-    fillCovers(g, 0, 0, c.width, c.height, coverAt(hidingOf(store.get().project, asset), i * strip.step));
+    fillCovers(g, 0, 0, c.width, c.height, coverAt(asset.hideFaces, strip.times[i]));
     setAt(x);
   };
   return (

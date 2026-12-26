@@ -8,6 +8,7 @@ import { prepare } from "../engine/thumbs";
 import { player } from "../engine/player";
 import { createProject, normalizeProject, uid, type ProjectInit } from "../lib/project/defaults";
 import { facesIn } from "../lib/facesShown";
+import { withHiding } from "../lib/hideFaces";
 import { projectSummary } from "../lib/project/summary";
 import type { Project } from "../lib/project/types";
 import { platform, type ProjectSummary } from "../platform";
@@ -163,8 +164,10 @@ export async function restoreBackup(id: string, at: number): Promise<{ copy: boo
     throw new Error(`The project as it is now could not be kept first, so nothing was changed: ${e instanceof Error ? e.message : e}`);
   }
   if (!isOpen(id)) throw new Error("Another project was opened meanwhile. Nothing was changed.");
-  // Its name is the one it has today: that is how it is found on Home.
-  if (!store.replace("Restore earlier version", { ...version, name: store.document().name })) {
+  // Its name is the one it has today: that is how it is found on Home. And
+  // faces hidden since then stay hidden.
+  const now = store.document();
+  if (!store.replace("Restore earlier version", withHiding({ ...version, name: now.name }, now.assets))) {
     throw new Error("A style or a short is being made on this timeline. Stop it, or let it finish, then restore.");
   }
   version.assets.forEach(prepare);

@@ -4,7 +4,7 @@ import type { Asset, AudioClip, VideoClip } from "./project/types";
 import { createProject, createTrack, clipForAsset } from "./project/defaults";
 import { clipEnd, deleteClips, findClip, mainTrack, moveClip, setSpeed, splitClip, trimClip, updateTrack } from "./project/ops";
 import { expect, it } from "vitest";
-import { merge, missing, movedWords, onSound, speechWindow, splitWords, timelineWords, wordRanges, wordsIn } from "./transcript";
+import { echo, joinAt, merge, missing, movedWords, onSound, speechWindow, splitWords, timelineWords, wordRanges, wordsIn } from "./transcript";
 
 const w = (text: string, start: number, end: number) => ({ text, start, end });
 const words = [w("So", 0, 0.3), w("this", 0.4, 0.6), w("part", 0.65, 0.9), w("goes", 0.95, 1.2), w("away", 1.25, 1.5), w("now", 2.5, 2.8)];
@@ -14,6 +14,21 @@ it("cuts a run of deleted words between its kept neighbors, with a guard", () =>
   expect(wordRanges(words, (_, i) => i === 2 || i === 3)).toEqual([{ start: 0.64, end: 1.21 }]);
   // The last words deleted: reach past their end, but not to the next word.
   expect(wordRanges(words, (_, i) => i === 4)).toEqual([{ start: 1.24, end: 1.85 }]);
+});
+
+it("goes on listening in a pause, not in a word", () => {
+  const said = [{ text: " the", start: 56.2, end: 56.6 }, { text: " budget", start: 57.4, end: 57.9 }, { text: " is", start: 58, end: 58.2 }, { text: " late", start: 59.8, end: 60.3 }];
+  // From 58.35, as long as "is" can last, to 59.8.
+  expect(joinAt(said, 60)).toEqual({ at: expect.closeTo((58.2 + 59.8) / 2, 1), since: expect.closeTo(58.2, 1) });
+  expect(joinAt(said, 58)).toEqual({ at: expect.closeTo((56.6 + 57.4) / 2, 1), since: expect.closeTo(56.6, 1) });
+  expect(joinAt([], 60).at).toBe(60);
+  const scale = { text: " scale,", start: 26.2, end: 26.6 };
+  expect(echo(scale, { text: " Scale", start: 26.7, end: 27 })).toBe(true);
+  expect(echo(scale, { text: " scale", start: 29, end: 29.4 })).toBe(false);
+  expect(echo(scale, { text: " the", start: 26.7, end: 27 })).toBe(false);
+  // A word across the seam stays with the side it starts on.
+  const h = merge({ words: said, spans: [{ start: 0, end: 61 }] }, 60, 120, [{ text: " again.", start: 60.4, end: 61 }]);
+  expect(h.words.map((w) => w.text)).toEqual([" the", " budget", " is", " late", " again."]);
 });
 
 it("remembers what was heard, so pieces of a cut clip reuse it", () => {

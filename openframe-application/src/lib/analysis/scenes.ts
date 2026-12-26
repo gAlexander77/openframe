@@ -97,6 +97,15 @@ export function contentScore(prev: Uint8Array, cur: Uint8Array, weights: Weights
   return sum / px / (Math.abs(weights[0]) + Math.abs(weights[1]) + Math.abs(weights[2]));
 }
 
+/** How alike two small pictures of one size are whatever their light, -1 to 1:
+ * the correlation of their gray. A flash or a lamp leaves it near 1. */
+export function likeness(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  let ma = 0, mb = 0, ab = 0, aa = 0, bb = 0;
+  for (let i = 0; i < a.length; i++) { ma += a[i] / a.length; mb += b[i] / a.length; }
+  for (let i = 0; i < a.length; i++) { ab += (a[i] - ma) * (b[i] - mb); aa += (a[i] - ma) ** 2; bb += (b[i] - mb) ** 2; }
+  return ab / (Math.sqrt(aa * bb) || 1);
+}
+
 export type FlashMode = "merge" | "suppress";
 
 /**

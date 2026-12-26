@@ -28,8 +28,11 @@ either way (5000, 5,000). The word as typed counts most, then one that begins wi
 so it works while typing, then another form of it. Words are weighed by how rare they
 are in the footage: "the budget" finds the sentences about the budget and not every
 "the". A sentence needs a third of the weight, so a last word half typed does not empty
-the list. Quoted words must stand together, whatever punctuation is between them.
-Languages written without spaces are searched by letters. The panel shows the best 30
+the list. Quoted words must stand together, whatever punctuation or breath is between them.
+Languages written without spaces are searched by their words, wherever they are in the
+sentence. "don't", "e-mail" and "l'eau" are one word each, found as "dont", "email" and
+"eau" too, and letters are found as people type them (ß as ss, ı as i, ł as l, Arabic
+without its article). The panel shows the best 30
 and says how many there are.
 
 **What was heard is kept on this computer, by file and by how it was heard.** It is in
@@ -47,8 +50,14 @@ is known by its name, its size and a hash of eight 8 KB pieces spread over it:
 
 Each language and model has its own hearing. With one for each file, two clips heard in
 Spanish by an agent replaced an hour heard in English. The search reads the language
-chosen in Captions, or the one an agent last named for the file. Every minute is kept as
-it is heard, so a canceled hour goes on from where it stopped.
+chosen in Captions, or the one an agent last named for the file. A canceled hour goes on
+from where it stopped.
+
+**Minutes are joined in a pause.** Whisper cuts a word at the edge of what it is given, or
+stamps it on the other side of the edge the next time. Joined at the second itself, 5 of
+10 places in a real recording lost a word. The join is in the longest pause of the last
+four seconds now, the next part is given three seconds of lead-in, and a word both sides
+heard counts once: none of 20 places lost or doubled one.
 
 **Agents** search with `get_transcript` and `query`. It reads only what was heard, and
 names what was not, so a question never turns into an hour of listening.
@@ -63,5 +72,7 @@ names what was not, so a question never turns into an hour of listening.
   that compares sentences.
 - Shot logs are made one video at a time, in the desktop app; the search reads those
   there are.
+- What an agent heard in a language it named is found in later sessions only when that
+  language is chosen or named again.
 - A file that is renamed is heard again. Two recordings of one name and size that differ
   only between the eight pieces would be taken for one.

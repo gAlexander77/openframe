@@ -15,6 +15,7 @@ import { closePath, compoundView, innerFrameAt, nestsItself, openPath, pruneComp
 import { createProject } from "../lib/project/defaults";
 import { followClips } from "../lib/markers";
 import { followAnchors } from "../lib/anchors";
+import { shareHiding, withHiding } from "../lib/hideFaces";
 import { DEFAULT_MEDIA_BROWSER, type MediaBrowser } from "../lib/mediaLibrary";
 import { clipEnd, findClip, findCompound, lockedChange, lockedWords, projectDuration } from "../lib/project/ops";
 import type { KeyRef } from "../lib/keyframeEdit";
@@ -206,6 +207,8 @@ let future: HistoryEntry[] = [];
 let gestureBase: Project | null = null;
 /** The document at the start of the gesture, for its undo entry. */
 let gestureDoc: Project | null = null;
+/** The last step of the open drag. */
+let gestureStep: ((p: Project) => Project) | null = null;
 /** An undo let go of the drag still under the pointer: its steps do nothing
  * until it ends or another begins. */
 let gestureOff = false;
@@ -271,8 +274,9 @@ function liveSelection(p: Project, sel: Id[]): Id[] {
 }
 
 function setProject(project: Project, extra: Partial<EditorState> = {}, from = state.project) {
-  // Every edit, drag and step: a song's markers stay on its beats.
-  project = followClips(project);
+  // Every edit, drag and step: a song's markers stay on its beats, and a file
+  // imported twice hides the same faces in both (ADR-183).
+  project = shareHiding(followClips(project));
   // An edit that shortens the timeline takes the playhead to its new end,
   // where seek stops too; a playhead already past the old one (the menu on
   // empty time puts it there) stays. A drag waits for its last step, so
@@ -288,6 +292,25 @@ function setProject(project: Project, extra: Partial<EditorState> = {}, from = s
     ...labels(),
     ...extra,
   });
+}
+
+/** Show an edited timeline. An edit that lands while a drag is open (a scan that
+ * finished, an agent) goes under it: the drag starts from the edited timeline, and
+ * its last step is made again on that. On top of it, the next step lost it. */
+function land(project: Project, extra: Partial<EditorState> = {}) {
+  if (gestureBase) {
+    gestureBase = project = shareHiding(followClips(project));
+    gestureDoc = documentOf({ ...state, ...extra, project });
+    try {
+      const made = gestureStep?.(project) ?? project;
+      if (!lockedChange(project, made)) project = followAnchors(project, made);
+    } catch {
+      // What was dragged is gone: the drag lets go, as after an undo.
+      gestureBase = gestureDoc = gestureStep = null;
+      gestureOff = true;
+    }
+  }
+  setProject(project, extra);
 }
 
 export const store = {
@@ -310,34 +333,35 @@ export const store = {
    * edit that would make an open compound play itself is refused too. */
   edit(label: string, fn: (p: Project) => Project, extra: Partial<EditorState> = {}) {
     // What is pinned to a clip's picture follows it (ADR-120).
-    const made = fn(state.project);
-    const locked = lockedChange(state.project, made);
+    const from = gestureBase ?? state.project;
+    const made = fn(from);
+    const locked = lockedChange(from, made);
     if (locked) {
       sayLocked(locked);
       return;
     }
-    let next = followAnchors(state.project, made);
-    if (next === state.project) return;
+    let next = followAnchors(from, made);
+    if (next === from) return;
     if (state.nest.length && nestsItself(next, state.nest)) {
       toast("A compound clip can't contain itself.", "error");
       return;
     }
-    record(documentOf(state), label);
+    record(gestureDoc ?? documentOf(state), label);
     // Compounds nothing plays any more go, judged on the whole document:
     // a view cannot see the timelines above it.
     if (!state.nest.length) next = pruneCompounds(next);
-    setProject({ ...next, updatedAt: Date.now() }, extra);
+    land({ ...next, updatedAt: Date.now() }, extra);
   },
 
   /** An edit of the whole document rather than the open timeline (media
    * that every level uses), with undo. */
   editDocument(label: string, fn: (doc: Project) => Project) {
-    const doc = documentOf(state);
+    const doc = gestureDoc ?? documentOf(state);
     const next = followAnchors(doc, fn(doc));
     if (next === doc) return;
     record(doc, label);
     const { project, nest } = reopen(pruneCompounds({ ...next, updatedAt: Date.now() }));
-    setProject(project, { nest });
+    land(project, { nest });
   },
 
   /** Another state of this project in place of the open one (an earlier
@@ -360,6 +384,7 @@ export const store = {
     gestureOff = gestureLocked = false;
     gestureBase = state.project;
     gestureDoc = documentOf(state);
+    gestureStep = null;
   },
   /** A step of the open drag. Without one, a control's change that came
    * with no press (a script setting its value, assistive technology) is
@@ -368,15 +393,17 @@ export const store = {
     if (gestureBase) {
       const made = fn(gestureBase);
       const locked = lockedChange(gestureBase, made);
-      if (!locked) setProject(followAnchors(gestureBase, made));
-      else if (!gestureLocked) toast(lockedWords(locked), "error");
+      if (!locked) {
+        gestureStep = fn;
+        setProject(followAnchors(gestureBase, made));
+      } else if (!gestureLocked) toast(lockedWords(locked), "error");
       gestureLocked ||= !!locked;
     } else if (label && !gestureOff) store.edit(label, fn);
   },
   endGesture(label: string) {
     const base = gestureBase;
     const doc = gestureDoc;
-    gestureBase = gestureDoc = null;
+    gestureBase = gestureDoc = gestureStep = null;
     gestureOff = false;
     if (!base || !doc || base === state.project) return;
     record(doc, label);
@@ -384,7 +411,7 @@ export const store = {
   },
   cancelGesture() {
     if (gestureBase) setProject(gestureBase);
-    gestureBase = gestureDoc = null;
+    gestureBase = gestureDoc = gestureStep = null;
     gestureOff = false;
     set({ trimPreview: null });
   },
@@ -410,7 +437,8 @@ export const store = {
     run = null;
     if (!entry || past.at(-1) !== entry) return;
     past.pop();
-    restore(entry.project);
+    // Faces hidden meanwhile stay hidden.
+    restore(withHiding(entry.project, documentOf(state).assets));
   },
 
   /** The undo and redo steps, nearest first (Premiere's History panel). */
@@ -488,7 +516,7 @@ export const store = {
     past = [];
     future = [];
     set({
-      project,
+      project: shareHiding(project),
       compare: { mode: "off", split: 0.5, orientation: "vertical" },
       colorMatchReference: null,
       colorMatchPicking: false,
@@ -555,4 +583,4 @@ export function useEditor<T>(selector: (s: EditorState) => T): T {
   return useSyncExternalStore(store.subscribe, () => selector(state));
 }
 
-memoryOwners.register("undo_documents", () => ({ bytes: retainedBytes([past, future, gestureDoc]), count: past.length + future.length, estimated: true, detail: "Structurally shared document payload, no media bytes; at most 200 undo steps" }), () => { past = []; future = []; gestureBase = gestureDoc = null; run = null; docCache = null; });
+memoryOwners.register("undo_documents", () => ({ bytes: retainedBytes([past, future, gestureDoc]), count: past.length + future.length, estimated: true, detail: "Structurally shared document payload, no media bytes; at most 200 undo steps" }), () => { past = []; future = []; gestureBase = gestureDoc = gestureStep = null; run = null; docCache = null; });

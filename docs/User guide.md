@@ -234,7 +234,8 @@ To hide the faces in a video, select it and choose **Hide faces** in the library
 through. It looks through what your clips show of the file, which takes longer than
 playing it. From then on the file's faces are covered in this project everywhere: in every
 clip of it, before and after you cut, zoom, speed up or copy one, in versions and in
-exports. If you let a clip out to footage it has not looked at, that part is covered
+exports, also when you imported the file twice, and in another project you paste its clips
+into. If you let a clip out to footage it has not looked at, that part is covered
 whole, and the **Check** tab asks you to run Hide faces again; it then looks only at what
 is new.
 
@@ -247,8 +248,8 @@ takes the whole pass back.
 
 **The file on your disk is not changed.** Give others the exported video: **Collect
 files**, an exported timeline (OTIO, FCPXML, EDL) and the project file all lead to the
-original, with every face in it. The media library shows the original too. Before you
-publish, look at the exported file.
+original, with every face in it. A project that imports the file by itself shows the faces
+until you hide them there too. Before you publish, look at the exported file.
 
 To pin a title or sticker to something that moves, open **Animation > Tracking**,
 choose **Pick subject**, put the box on it and choose **Track**. Turn on **Grow

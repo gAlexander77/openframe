@@ -1419,7 +1419,8 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
 - **Hide faces** (AI tools card, `hide_faces`): finds the faces in a video on this
   computer and covers them, strongly, with a blur or blocks. The covers belong to the
   file, not to a clip: every clip, copy, split, compound clip, version and project made
-  from it shows and exports them, under any zoom, crop, effect, speed or transition.
+  from it shows and exports them, under any zoom, crop, effect, speed or transition, and so
+  do a second import of the file, its thumbnails and its shot log's pictures.
   Footage it has not looked at (a clip let out further) is covered whole until it is run
   again, and the Check says so. A cover on what is no face can be taken off. It can miss a
   face, so it says how many it hid and where it found none, and so do the export window

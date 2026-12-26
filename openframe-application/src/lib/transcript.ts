@@ -114,10 +114,33 @@ export function missing(h: Heard | undefined, from: number, to: number): Range |
   return s && s.end >= to - 1e-3 ? null : { start: Math.max(from, s?.end ?? from), end: to };
 }
 
-/** Add newly heard words for [from, to): words already inside the span are
- * replaced, so a re-run never doubles them. */
+/** Where to go on listening: from the second `at`, and a word heard there next
+ * time belongs to the new part if it starts after `since`. */
+export interface Join { at: number; since: number }
+/** The join at or before `at`: in the longest pause between two words of the last
+ * seconds. A word at the edge of what was heard is cut, or stamped on the other
+ * side of it the next time, and was lost or said twice. */
+export function joinAt(words: Word[], at: number, reach = 4): Join {
+  const near = words.filter((w) => w.start > at - reach && w.start < at + 1);
+  let best = { at, since: at - 0.1 }, longest = -1;
+  near.forEach((w, i) => {
+    const from = i ? saidTo(near[i - 1]) : NaN, middle = (from + w.start) / 2;
+    if (middle <= at && w.start - from > longest) { longest = w.start - from; best = { at: middle, since: Math.min(from, middle - 0.1) }; }
+  });
+  return best;
+}
+
+/** Whether the words on the two sides of a join are one, heard by both and
+ * stamped apart ("global scale, | scale, the"). */
+export function echo(before: Word | undefined, after: Word | undefined): boolean {
+  const key = (w: Word) => w.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return !!before && !!after && !!key(before) && key(before) === key(after) && after.start - saidTo(before) < 0.5;
+}
+
+/** Add newly heard words for [from, to): the words that start inside the span
+ * are replaced, so a re-run never doubles them. */
 export function merge(h: Heard | undefined, from: number, to: number, words: Word[]): Heard {
-  const kept = (h?.words ?? []).filter((w) => w.end <= from || w.start >= to);
+  const kept = (h?.words ?? []).filter((w) => w.start < from || w.start >= to);
   // Spans that touch the new one join it.
   const touching = (h?.spans ?? []).filter((r) => r.end >= from && r.start <= to);
   const joined = { start: Math.min(from, ...touching.map((r) => r.start)), end: Math.max(to, ...touching.map((r) => r.end)) };

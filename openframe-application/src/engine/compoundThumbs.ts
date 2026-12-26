@@ -47,7 +47,8 @@ export function compoundStrip(p: Project, k: Compound): Filmstrip {
     const seconds = framesToSeconds(timelineEnd(k.tracks), p.fps);
     // Fewer than a file's: every thumbnail is a full composite.
     const step = Math.max(0.5, seconds / 60);
-    s = { step, frames: new Array(Math.max(1, Math.ceil(seconds / step))), aspect: p.width / p.height };
+    // Its frames come covered, so nobody asks for their times.
+    s = { step, frames: new Array(Math.max(1, Math.ceil(seconds / step))), times: [], aspect: p.width / p.height };
     drawnWith.set(s, covers);
     strips.set(k, s, s.frames.length * Math.min(512, Math.max(2, Math.round(THUMB_H * s.aspect))) * THUMB_H * 4);
     const strip = s;

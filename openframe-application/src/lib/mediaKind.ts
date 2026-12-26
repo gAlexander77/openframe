@@ -24,6 +24,17 @@ export function sourceName(src: string): string {
   }
 }
 
+/** One spelling for a file's address: Windows takes either slash and any case. */
+export const fileKey = (src: string) => (/^([a-z]:|\\\\)/i.test(src) ? src.replace(/\//g, "\\").toLowerCase() : src);
+
+/** The same for every import of one file: its address, or in the web build,
+ * where each import is a copy with eight digits before its name (keyFor in
+ * platform/web.ts), what a copy keeps of it.
+ * ponytail: two files that share a name, a size to the byte and a length are
+ * taken for one; keep a hash of the bytes with the asset if that ever happens. */
+export const fileOf = ({ src, size, duration }: { src: string; size?: number; duration: number }) =>
+  size && /^[0-9a-f]{8}-/.test(src) ? JSON.stringify([src.slice(9), size, duration]) : fileKey(src);
+
 /** Imports may omit the library label. Resolve it before the browser copies
  * the source to a storage key, and when reading older unnamed assets. */
 export function mediaName(file: { name?: unknown; src: string }): string {

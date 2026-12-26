@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { distinct, facesFrom, facesInput, inFocus, overlap } from "./faces";
+import { distinct, facesFrom, facesInput, inFocus, overlap, led } from "./faces";
 
 /** An answer of the detector for a W x H picture that sees nothing. */
 const blank = (W: number, H: number) =>
@@ -56,4 +56,14 @@ it("leaves out a face that is out of focus, however large, and not one that is d
   expect(kept((x) => 120 + 80 * Math.sin(x / 8))).toEqual([a]);
   expect(kept((x) => 30 + 15 * Math.sin(x))).toEqual([a, b]);
   expect(kept((x) => 120 + 80 * Math.sin(x / 1.5))).toEqual([a, b]);
+});
+
+it("a crop narrower than a face has its best place in the middle of it", () => {
+  const map = led({ w: 100, h: 10, v: new Float32Array(1000), t: 0 } as never, [{ left: 0.3, right: 0.6, top: 0, bottom: 1 }]) as { v: Float32Array };
+  const held = (from: number, wide: number) => { let sum = 0; for (let y = 0; y < 10; y++) for (let x = from; x < from + wide; x++) sum += map.v[y * 100 + x]; return sum; };
+  const best = (wide: number) => Array.from({ length: 100 - wide }, (_, x) => x).reduce((a, b) => (held(b, wide) > held(a, wide) + 1e-4 ? b : a));
+  expect(best(14) + 7).toBeCloseTo(45, -1);
+  expect(Math.abs(best(14) + 7 - 45)).toBeLessThanOrEqual(1);
+  // One that holds all of it has no reason to move.
+  expect(held(25, 40)).toBeCloseTo(held(29, 40), 3);
 });

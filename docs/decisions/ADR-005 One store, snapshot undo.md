@@ -22,6 +22,12 @@ pointer move.
 - **Gestures** (`beginGesture` / `previewGesture` / `endGesture`) recompute
   every pointer move from the drag's starting project, then record one undo
   entry labeled with what the drag did.
+- **An edit that lands during a drag goes under it** (2026-12-25): it is made on
+  the drag's starting project, and the drag's last step again on that. Until then
+  it went on top, and the next pointer move or key press built from a start that
+  did not have it: whatever finished while somebody dragged or typed (faces
+  hidden, captions, an agent's edit) said it was done and was gone. Each is its
+  own undo step, and a canceled drag keeps it (`edit-under-drag.js`).
 
 ## Consequences
 

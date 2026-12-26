@@ -17,7 +17,6 @@ import { placeClipText } from "../lib/clipTemplate";
 import { LockedTrackError, runCommand } from "../lib/commands";
 import { checkProject } from "../lib/designCheck";
 import { DEFAULT_EDIT_STYLE, EDIT_STYLE_IDS, EDIT_STYLES, type Cue, type EditStyle, joinRanges, type KeyMoment, keyMoments, placeCues, type PlacedCue, planCuts, spacedSounds, wholeWords, WORD_SLACK } from "../lib/editStyles";
-import { carryHiding } from "../lib/hideFaces";
 import { punchInCuts, punchMoments } from "../lib/punchIn";
 import { cutRanges, splitAtSourceTimes } from "../lib/project/cut";
 import { clipForAsset, createTrack } from "../lib/project/defaults";
@@ -521,7 +520,7 @@ export async function openWith(name: string, assetIds: (Id | undefined)[]): Prom
   alone();
   const source = store.document();
   const wanted = new Set([...assetIds, ...Object.values(source.brand?.logos ?? {})]);
-  const carried = carryHiding(source, source.assets.filter((x) => wanted.has(x.id)));
+  const carried = source.assets.filter((x) => wanted.has(x.id));
   const remember = keepHeard(carried), { leftTab } = store.get();
   if (!(await newProject({ name }))) throw new Error("A new project could not be started; the app shows why.");
   // It brings its media along: whoever pressed the button stays where it is.

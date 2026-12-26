@@ -35,6 +35,10 @@ export default defineConfig({
     __APP_CREDITS__: JSON.stringify(credits),
   },
 
+  // Not in node_modules: worktrees share one through a link, and a second dev
+  // server that rebuilt the cache left the first answering 504 for its modules.
+  cacheDir: "scratch/.vite",
+
   // Workers are ES modules so they can import mediabunny like the main thread.
   worker: { format: "es" },
   resolve: { dedupe: ["mediabunny"] },
@@ -44,7 +48,7 @@ export default defineConfig({
   // reloads the page to re-optimize, losing whatever the user was doing —
   // TermHQ hit the same trap with Monaco.
   optimizeDeps: {
-    include: ["@mediabunny/mp3-encoder", "@mediabunny/aac-encoder", "mediabunny", "@huggingface/transformers", "onnxruntime-web/webgpu", "lucide-react"],
+    include: ["@mediabunny/mp3-encoder", "@mediabunny/aac-encoder", "mediabunny", "@huggingface/transformers", "gifenc", "kokoro-js", "onnxruntime-web/webgpu", "lucide-react"],
   },
 
   // Tauri expects a fixed port and must see Rust errors, so no screen clear.

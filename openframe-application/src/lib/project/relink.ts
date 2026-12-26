@@ -41,6 +41,7 @@ export function relinkAsset(p: Project, id: string, replacement: Asset): Project
   // Identity, label and library annotations belong to the original asset.
   const { src, proxy, animated, duration, gapless, width, height, fps, frameShift, hasVideo, hasAudio, size, videoCodec, audioCodec, rotation } = replacement;
   // The faces found in another file are not this one's: nobody has looked at it.
-  const hideFaces = original.hideFaces && (size === undefined || size !== original.size) ? { ...original.hideFaces, looked: [], faces: [] } : original.hideFaces;
+  // An agent's import does not know the size, and says 0.
+  const hideFaces = original.hideFaces && (!size || size !== original.size) ? { ...original.hideFaces, looked: [], faces: [] } : original.hideFaces;
   return { ...p, assets: p.assets.map((a) => a.id === id ? { ...a, src, proxy, animated, duration, gapless, width, height, fps, frameShift, hasVideo, hasAudio, size, videoCodec, audioCodec, rotation, ...(hideFaces ? { hideFaces } : {}) } : a) };
 }

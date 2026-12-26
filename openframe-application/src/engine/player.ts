@@ -34,7 +34,7 @@ import { ReverseCursor, VideoCursor, type HeldFrame, type ReverseOptions } from 
 import { HeldFrames } from "./heldFrames";
 import { loadPlanLuts } from "./luts";
 import { loadSoundLevels, soundPending } from "./soundLevels";
-import { coverAt, hidingOf, type Cover } from "../lib/hideFaces";
+import { coverAt, type Cover } from "../lib/hideFaces";
 import { borrowImage, mediaForSrc, type MediaFile } from "./media";
 import { rasterizeText } from "./text";
 
@@ -188,7 +188,7 @@ export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorP
       if (src.kind === "video") {
         const m = l.matte;
         const reverse = !!src.reverse;
-        const hiding = hidingOf(p, getAsset(p, src.assetId));
+        const hiding = getAsset(p, src.assetId)?.hideFaces;
         // By the frame's own time, not the time asked for: a frame can stay on
         // screen for long, and is held past the file's end.
         const covered = <F extends VideoSample | HeldFrame>(picture: F, offset: number) => ({ picture, cover: coverAt(hiding, ("image" in picture ? picture.ts : picture.timestamp) - offset) });
@@ -426,6 +426,8 @@ export class Player {
     this.compositor = canvas ? new Compositor(canvas) : null;
     this.pool.clear();
     if (!canvas) { this.clearReference(); return; }
+    // Opening the sound device takes Windows up to 0.6 s: not at the first press of play.
+    setTimeout(audioContext, 1000);
     this.request();
     // Compile every pass's program in the background: a transition's first
     // use otherwise compiled inside a playback frame (about 0.4 s on

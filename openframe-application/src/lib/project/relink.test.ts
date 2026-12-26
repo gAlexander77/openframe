@@ -87,3 +87,15 @@ it("does not slip a whole-file sound back past its start (ADR-117)", () => {
   p.tracks[0].clips = [{ ...c, duration: 600 }];
   expect(slipBySource(p, c.id, 20).moved).toBeCloseTo(10.024, 6);
 });
+
+it("keeps the faces found in a file only for that file: an unknown size is not the same one (ADR-183)", () => {
+  const hideFaces = { style: "blur" as const, looked: [[0, 10]] as [number, number][], faces: [] };
+  const relinked = (size: number, next?: number) => {
+    const p = { ...createProject(), assets: [{ ...asset, size, hideFaces }] };
+    return relinkAsset(p, "a", { ...asset, id: "b", src: "found.mp4", size: next }).assets[0].hideFaces?.looked;
+  };
+  expect(relinked(500, 500)).toEqual([[0, 10]]);
+  expect(relinked(500, 501)).toEqual([]);
+  expect(relinked(0, 0)).toEqual([]);
+  expect(relinked(500)).toEqual([]);
+});

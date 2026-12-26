@@ -19,6 +19,7 @@ import type { Asset, Clip, ImageClip, Project, VisualClip } from "../lib/project
 import { planFrame, planLayers, type Layer } from "../lib/render/plan";
 import { bandEdge, FINE_BANDS, LOUD_RATE, type SoundAnalysis } from "../lib/analysis/spectrum";
 import { drawnLevels } from "../lib/soundGraphic";
+import { hidingName } from "../lib/hideFaces";
 import { boxOf } from "../lib/versions";
 import { store, type EditorState } from "../state/store";
 import { Compositor, type SourceImage } from "./compositor";
@@ -253,11 +254,11 @@ function keyFor(s: EditorState): string {
   const loc = s.selection.length === 1 ? findClip(s.project, s.selection[0]) : null;
   const c = loc?.clip;
   if (!c || (c.type !== "video" && c.type !== "image") || c.disabled) return "sample";
-  // The source location too: a relink keeps the asset ID.
-  const src = s.project.assets.find((a) => a.id === c.assetId)?.src;
+  // The source location too: a relink keeps the asset ID. And its hidden faces.
+  const { src, hideFaces } = s.project.assets.find((a) => a.id === c.assetId) ?? {};
   if (c.type === "image") return `image:${c.assetId}:${src}`;
   const f = Math.min(Math.max(s.playhead, c.start), c.start + c.duration - 1);
-  return `video:${c.id}:${c.assetId}:${src}:${c.in}:${c.speed}:${f - c.start}`;
+  return `video:${c.id}:${c.assetId}:${src}:${hidingName(hideFaces)}:${c.in}:${c.speed}:${f - c.start}`;
 }
 
 function watch() {

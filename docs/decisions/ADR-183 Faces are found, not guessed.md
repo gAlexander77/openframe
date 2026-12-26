@@ -42,44 +42,66 @@ the crop, the lens, the effects, a transition, a blurred fill, optical flow or a
 clip gets to see it. So whatever shows the file shows it covered, and there is nothing to
 keep aligned.
 
+- *One file has one record, and one function reads it.* A file imported twice is two assets
+  (and in the browser two copies, told to be one by their name, size and length).
+  `shareHiding` puts the same record on every asset of a file in each document the store
+  takes in (an edit, undo, a project opened or pasted into), so nobody has to look for
+  it elsewhere. Where two imports bring records of their own, the first is kept and the
+  other adds what it has of seconds the first has not looked at. A paste brings the covers
+  the file has now, not those of the moment it was copied, and an earlier version that is
+  put back keeps the faces hidden since. `coverAt` says what a frame is covered with, and is
+  asked with the frame's own time, never the time that was wanted.
 - *It fails closed.* A second nobody looked at is covered whole, and `check_project`, the
   Check tab, the export window and every export's answer say which stretches those are.
-  Running Hide faces again looks only at what is new. A record in a saved project that
-  cannot be read, or a file relinked to one of another size, counts as not looked at. If
+  Running Hide faces again looks only at what is new. A record in a saved project that is
+  there and not whole, in whatever way, or a file relinked to one of another size, counts as
+  not looked at: only an asset without the field hides nothing. If
   the graphics cannot paint a cover, drawing fails; it does not go on without.
 - *One strength.* Every cover is worked out from a grid of eight cells along its longer side,
   anchored to the oval, so it moves and grows with the face. A cell is the average of all
   pixels around it, weighed by a Gaussian of one cell. Blur draws the cells smooth, Blocks
   draws them as cells. There is no slider: the only choices are the style and to take a
   cover off.
-- *Looked for harder than for framing.* Ten times a second, and on the first frame of
-  each shot, at 960 and at 320 pixels, in all that the file's clips show and a second past
+- *Looked for harder than for framing.* Eight to ten times a second (every third frame at
+  24, 25 and 30), and on the first frame of each shot, at 960 and at 320 pixels, in all that the file's clips show and a second past
   their ends. A face is followed while the detector is 0.4 sure or more and hidden when
   it was 0.6 sure once; it is hidden through 1.5 seconds of not being found, and for 0.4
   seconds before and after. The oval is 1.6 times the width and 1.7 times the height of
   all the face passes between the look before and the look after, and grows while it is not
   found: following the finds exactly left half a face bare where one look had caught only
   its other half, or the head turned fast.
+- *A cut is not trusted.* Faces are not followed over a cut, as another person may stand
+  in the same place. But a flash looks like two cuts, and a cut that went through a
+  conversion of the frame rate has a frame of both shots. So where the small gray pictures
+  of the three frames before and the second and third after are alike but for their light
+  (a correlation of 0.9), it is no cut; and over every cut that is left, each side's covers
+  go on for 0.2 seconds, and up to 1.5 where a face is found again just where it was lost.
 - *A cover can be taken off* where it is over no face: at the playhead on the AI tools
   card, or by name with `uncover`. For a face it missed there is the tracked mask with a
   blur ([[ADR-174 A tracked mask grows and turns with its subject]]).
 - *It says what it hid, and that it can miss some.* The answer and the message give how
   many faces were hidden and every stretch of half a second or more where none was found;
   the tool's answer also lists what looked nearly like a face.
-- *It counts faces, not people*: once a shot, since who somebody is is not looked at.
+- *It counts faces, not people*: once a shot, since who somebody is is not looked at, and
+  in all that the project shows of the file, inside compound clips too. A flash that whites
+  out the picture, and a frame blended of two shots, can still count a face again.
 
 **Where a file's picture goes.** The viewer, exports in the page and through FFmpeg (which
 is handed finished frames), GIFs, stills, `--render`, the source monitor, effect previews,
 compound clips' thumbnails and the home screen's cards all draw through the one place that
 paints the covers. Playback proxies are covered as they are drawn. The pictures
-of a file that an agent is shown, the timeline's filmstrip and the library's hover are covered
-on their own.
+of a file that an agent or the shot log's describer is shown, the timeline's filmstrip, the
+library's card and hover, and the shot log's pictures are covered on their own. A filmstrip
+takes a key frame that is near enough for the time it stands for, so each thumbnail keeps the
+time of the frame it is.
 
 | Made from the picture | What of it |
 |---|---|
 | The matte of Remove background, and text behind a subject | A gray outline, no picture; it is made from the uncovered frames |
 | A cutout of a picture | Of photos only, which Hide faces does not take |
 | Playback and thumbnail proxies | Bare, in the app's own storage; in no exported video, but Collect files copies them with the originals |
+| Thumbnails kept for the next session | Bare, in the app's own storage; covered as they are drawn |
+| Framing, stabilizing, tracking, footage search | Read on this computer from the uncovered frames; they keep numbers and no picture. What a shot log said of a face before it was hidden stays in its text |
 | Freeze frame, reverse, repair, stabilize, slow motion | No new file; worked out from the covered frame |
 | Collect files, OTIO, FCPXML, EDL | Point at or copy the original, bare: they say so |
 
@@ -135,7 +157,7 @@ by the same detector at pictures the first never saw: other frames, mirrored, an
 half as large again. A face counts as covered when its middle four fifths are: 971 of
 1,021 finds at 0.6 (95%), 912 of the 924 at 0.7 (99%). With ovals a little smaller it left 17 of
 the surer ones; looked at one by one, 15 of those are no face, one is a cut-out and one is a
-picture on a wall. Looking five or three times a second instead of ten lost 1 and 2% more. The numbers of the ovals were chosen on these clips, and the same
+picture on a wall. Looking five or three times a second instead of eight to ten lost 1 and 2% more. The numbers of the ovals were chosen on these clips, and the same
 detector shares its blind spots, so **the pictures marked by people say more: of their
 642 faces the two sizes together find 84%** when 0.6 sure (89% at 0.4), and 90% (93%) of
 those at least 8% of the picture high.
@@ -154,11 +176,40 @@ at 4K: nothing that can be told from the noise.
 moved them after every edit. A reviewer who exported files instead of looking at
 stills found bare faces in seven ways, none of them told by the Check. `hide-faces.js` now
 exports each case, decodes the file and runs the detector on it, and exports it without the
-covers too, where the detector has to see the faces: 30 ways of changing a clip and four
-kinds of file (HDR, turned, pixels that are not square, shaken and stabilized). At most 8% of
-the detail of a bare face is left in any of them, and 3% or less in all but three. The first
-version, put through the same 30, failed 25: in 12 a face was wholly bare, and in 11 of those
+covers too, where the detector has to see the faces: 38 ways of changing or exporting a clip
+(GIF, WebM with alpha and the frames FFmpeg is handed for ProRes 422 and 4444 among them) and
+five kinds of file (HDR, turned, pixels that are not square, shaken and stabilized, flashes and
+blended cuts). At most 8% of the detail of a bare face is left in any of them, and 3% or less in
+all but two. The first version, put through the first 30, failed 25: in 12 a face was wholly bare, and in 11 of those
 the Check said nothing.
+
+**Cuts that are none.** The same nine clips, 17 seconds of each with a one-frame flash every
+second or a dip of the light every two, and 24 seconds put through a blending conversion
+of the frame rate. 256 of the 287 false cuts are told by the likeness of the pictures around
+them, and none of the 147 real or blended ones is taken for one (they reach 0.62, blended
+0.83). A second look at the lit frames, and at two frames on either side of the blended
+cuts:
+
+| | Faces bare on flashes, of 120 | Around blended cuts, of 1,132 | Picture covered |
+|---|---|---|---|
+| Covers end at a cut, flashes count as cuts | 32 | 8 | 16.4%, 25.9% |
+| Covers go 0.2 s over a cut | 2 | 4 | 24.0%, 28.5% |
+| **And flashes are told** | 1 | 4 | 24.2%, 28.5% |
+| With 0.07 s for 0.2 | 1 | 4 | 23.2%, 27.6% |
+| With 0.3 s | 1 | 4 | 25.2%, 29.4% |
+
+Of the five left, four are seen on one frame alone and on none beside it. One is a face in a
+shot of 0.4 seconds that the detector was at most 0.55 sure of: the answer names it as nearly
+a face. Hiding such a one because the next shot has a sure face in the same place would catch it, and
+cover 0.6 to 1.9% more of every picture, so it is not done. What the 0.2 seconds cover for nothing is about a
+fortieth of the picture on a fast edit. Faces counted in the clips with flashes fell from 244
+to 91. In exported files, where the detector is sure of a face on the same frame of the
+untouched clip (0.7, or of the blended clip without covers): 1 of 122 bare on flashes, which is
+no person's, none of 394 in the dips and none of 103 around the blended cuts.
+
+**An hour with 3,000 faces**: telling what a timeline shows of its covers took 10 to 14
+seconds after every call, as each frame asked each face. The faces are now looked up by
+second: 0.1 seconds.
 
 **Undoing it.** A film of a drawn face, 120 frames, moving on a path that is known exactly.
 The attacker is also given each cover's place, the wall behind it and the face's outline, and
@@ -183,7 +234,23 @@ mouth to be told. From an exported file the band is gone. Three cells wide gave 
 both eyes and the mouth, and hard edges a face anybody would know. A first run with 80 steps
 had given the Gaussian 0.49: an attack that is stopped while it still gains says too little.
 
-**The lessons.** A cover that has to be kept in step with a picture will be out of step
+**What a second review of exported files found** (a face left as it was in each): the clip of a
+second import, pasted elsewhere; a copy made before the hiding; the wrong file's face, taken
+off by a button made for another; a damaged record read as "looked at, nothing found"; and the
+frames beside cuts that are none. On the screen: thumbnails, effect tiles and the shot log.
+Most had one of two causes: places that looked for a file's record in their own way, and
+places that asked for a cover at a time that was not the frame's.
+
+**What the cases it had not reached found.** Noise reduction bared every face, and so did a
+whole export with optical flow that began between two frames of the file. The cover was painted,
+without an error, and onto one pixel in the corner: both upload a frame into a texture that is
+read by its mipmaps, which are made after the cover, and until then WebGL answers 1 x 1 for its
+size. That size was then remembered. Flow from a file's first frame had passed, because a plain
+frame had been drawn before. The texture is now read plainly while it is covered, and a
+size of 1 x 1 stops the drawing.
+
+**The lessons.** A record that has to be looked for will be looked for in a different way
+somewhere: give everyone the same one. A cover that has to be kept in step with a picture will be out of step
 somewhere: put it where the picture comes from. Blocks are no protection by being blocks:
 a face that moves under a grid gives another sample of itself on every frame, so what
 counts is how little of its detail reaches a cell, not how large the cell is. And a check that
@@ -191,7 +258,9 @@ looks at the project cannot see what only the exported file shows. That a face i
 proof either: a skin-colored blur with something dark on top is a face to the detector, so the
 drive compares the detail with the bare frame. It found one more this way: Chromium uploads a
 video whose pixels are not square at its stored size, not the size it reports, and
-the cover sat beside the face. The size is now asked of the graphics.
+the cover sat beside the face. The size is now asked of the graphics. A new pass that reads the
+file's frames (noise reduction was built beside this) needs its own case in that drive: that it is
+handed the covers says nothing of where they land.
 
 ## Considered
 
@@ -221,10 +290,9 @@ the cover sat beside the face. The size is now asked of the graphics.
   small, dark or partly covered. It is a start that has to be looked through, and it says so.
   What else tells who somebody is (a voice, a name, a tattoo) is not its matter.
 - The covers belong to the project, not to the file on disk: the same file imported into
-  another project, or removed and imported again, is bare there. So is what other
+  another project, or removed and imported again, is bare there until Hide faces is run. So is what other
   editors get, and an older version of this app that opens the project.
 - **Videos only.** A photo needs an adjustment layer with a mask.
-- The library's card keeps the file's own first picture.
 - A single cover cannot be moved or sized, only taken off.
 - A face at the edge of a stretch looked at earlier is not followed across the join; each
   side holds its covers for 0.4 seconds instead.

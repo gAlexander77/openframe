@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { captionClips, captionReading, captionsInRange, dropPhantoms, growToRead, readableCaptions, casedText, currentCaptions, DEFAULT_LINES, parseSubtitles, quietCuts, replaceText, rms10ms, toSrt, toVtt, readingLength, spaceBetween, wholeWords, withoutCaptions, wordsToCaptions, writeOut, type Word } from "./captions";
 
+it("reads a subtitle's signs as text and its tags as tags", () => {
+  const read = (body: string) => parseSubtitles(`1\n00:00:01,000 --> 00:00:02,000\n${body}\n`)[0].text;
+  expect(read("a < b and c > d")).toBe("a < b and c > d");
+  expect(read('<i>So</i> <font color="#fff">it</font> <c.loud>is</c>, <00:00:01.500>yes')).toBe("So it is, yes");
+});
+
 describe("words written out", () => {
   const pieces = (text: string[], each = 0.2): Word[] => text.map((t, i) => ({ text: t, start: i * each, end: (i + 1) * each }));
   const text = (ws: Word[]) => writeOut(ws).text;
@@ -8,10 +14,18 @@ describe("words written out", () => {
   it("puts no spaces into Chinese, Japanese and Thai, and keeps those of a name among them", () => {
     expect(text(pieces(["公", "园", "里", "有", "人", "。"]))).toBe("公园里有人。");
     expect(text(pieces(["สวัส", "ดี", "ครับ"]))).toBe("สวัสดีครับ");
+    // Thai parts phrases with a space, and the recognizer writes it.
+    expect(text(pieces(["สวัสดี", "ครับ", " ผม", "ชื่อ"]))).toBe("สวัสดีครับ ผมชื่อ");
     expect(text(wholeWords(pieces(["我", "用", " i", "Phone", " in", " New", " York", "拍", "照"])))).toBe("我用 iPhone in New York拍照");
     // Korean, Hindi and Arabic have spaces.
     expect(text(pieces([" 오늘은", " 날씨가", " 좋다."]))).toBe("오늘은 날씨가 좋다.");
     expect(spaceBetween("Well", ",")).toBe(false);
+  });
+
+  it("an hour without spaces is written out as fast as one with them", () => {
+    const hour = pieces(Array.from({ length: 14400 }, (_, i) => "天气很好我们去公园"[i % 9]), 0.25), t = performance.now();
+    expect(dropPhantoms(hour)).toHaveLength(14400);
+    expect(performance.now() - t).toBeLessThan(500);
   });
 
   it("a comma stays with the phrase before it", () => {

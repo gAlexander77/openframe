@@ -577,6 +577,7 @@ Recommended topology:
 
 **Context.**
 - Use one `AudioContext({ latencyHint: 'playback', sampleRate: 48000 })` per app, created on the main thread (Web Audio contexts are Window-only), and `resume()`d on a user gesture.
+- Opening the sound device takes Windows 0.1 to 0.6 s, and the clock stands until it is open. OpenFrame did that at the first press of play: 0.68 s to the first moving frame in the desktop app, 0.28 s when the context is made a second after a project opens (measured 2026-12-25). Chromium lets go of the device by itself after 30 s of silence, and the next play was as quick 45 s later.
 - `'playback'` trades about 20–100 ms of extra latency for fewer underruns. That is right for an NLE, where latency shows only as A/V offset and you compensate for it.
 - Fix the project rate at 48 kHz, so every source is resampled once at decode (§4.4).
 - iOS/Safari has an `interrupted` state (calls, Siri, tab switch). Listen for `statechange` and re-arm `resume()` on the next gesture ([mediabunny#152](https://github.com/Vanilagy/mediabunny/issues/152)).

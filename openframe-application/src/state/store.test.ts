@@ -81,3 +81,52 @@ it("undo during a drag cancels the drag, and keeps the step before it and redo",
   expect(duration()).toBe(90);
   expect(store.history()).toMatchObject({ undo: ["First"], redo: ["Second"] });
 });
+
+it("an edit that lands during a drag goes under it, and each is undone by itself", () => {
+  const rename = (name: string) => store.edit("Rename", (p) => ({ ...p, name }));
+  store.beginGesture();
+  store.previewGesture(length(50));
+  rename("Found");
+  expect([store.get().project.name, duration()]).toEqual(["Found", 50]);
+  store.previewGesture(length(40));
+  store.editDocument("Rename", (p) => ({ ...p, name: `${p.name} twice` }));
+  store.previewGesture(length(30));
+  store.endGesture("Trim");
+  expect([store.get().project.name, duration()]).toEqual(["Found twice", 30]);
+  expect(store.history().undo.slice(0, 3)).toEqual(["Trim", "Rename", "Rename"]);
+  store.undo();
+  expect([store.get().project.name, duration()]).toEqual(["Found twice", 100]);
+  store.undo();
+  expect([store.get().project.name, duration()]).toEqual(["Found", 100]);
+  store.redo();
+  store.redo();
+  expect([store.get().project.name, duration()]).toEqual(["Found twice", 30]);
+});
+
+it("an edit that lands during a drag stays when the drag is canceled, or never moved", () => {
+  const rename = (name: string) => store.edit("Rename", (p) => ({ ...p, name }));
+  const steps = store.history().undo.length;
+  store.beginGesture();
+  store.previewGesture(length(50));
+  rename("Kept");
+  store.cancelGesture();
+  expect([store.get().project.name, duration()]).toEqual(["Kept", 100]);
+  store.beginGesture();
+  rename("Kept too");
+  store.endGesture("Trim");
+  expect([store.get().project.name, duration()]).toEqual(["Kept too", 100]);
+  expect(store.history().undo.length).toBe(steps + 2);
+});
+
+it("a drag lets go when an edit takes away what it drags", () => {
+  const gone = (p: Project) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, clips: [] })) });
+  store.beginGesture();
+  const step = (p: Project) => { if (!p.tracks.some((t) => t.clips.length)) throw new Error("No such clip"); return length(50)(p); };
+  store.previewGesture(step);
+  store.edit("Delete", gone);
+  expect(store.gesturing()).toBe(false);
+  expect(() => store.previewGesture(step, "Trim")).not.toThrow();
+  store.endGesture("Trim");
+  expect(store.history().undo[0]).toBe("Delete");
+  expect(store.get().project.tracks.flatMap((t) => t.clips)).toEqual([]);
+});
