@@ -119,6 +119,11 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   the frame under the pointer, with a line, from the timeline's
   thumbnails (nothing extra decodes).
 - Phone footage rotation honored.
+- **HDR footage** (HLG, as iPhones and most phones record, and PQ) comes in with
+  the colors it has on an ordinary screen: skin and midtones as recorded, bright
+  skies and lamps rolled off below white instead of clipped. The viewer, the
+  thumbnails, proxies and the export agree. Exports are standard range
+  ([[ADR-182 HDR footage is converted as it leaves the decoder]]).
 - **Media organization:** combined name/type/used/unused filtering; import
   order, natural name and source-duration sorts; grid or compact metadata
   list. Usage counts select all referencing clips and seek the earliest.
@@ -1354,14 +1359,19 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   it. A box placed on the viewer is followed from the playhead on this
   computer and the layer gets position keyframes, a handful, editable
   like any others ([[ADR-054 Tracking writes position keyframes]]).
+  With **Grow with it** and **Turn with it** beside the box (`size`, `turn`) the
+  layer changes size and angle with its subject too, as a label on something that
+  comes closer does.
   **Track mask** (Premiere's; in the Mask tab, `pin_to_footage` with
   `follow: {mask}`) moves a mask instead, on what it covers: a blur on an
   adjustment layer stays on a face, a cutout stays on its subject. The mask
   is the box, so there is none to place. It grows, shrinks and turns with
   the subject, and gets no size or rotation keys when the subject does not
   ([[ADR-174 A tracked mask grows and turns with its subject]]).
-  A cut inside the clip ends either one, and the message (`cut_at` for agents)
-  says where ([[ADR-179 Tracking ends where the shot does]]).
+  A cut inside the clip ends either one, and so does a dissolve or a fade, halfway;
+  the message (`cut_at`, `next_at` for agents) says where and where the next shot
+  starts ([[ADR-179 Tracking ends where the shot does]], [[ADR-186 A pinned title
+  can grow with its subject, and a dissolve ends the shot]]).
 - **Sync audio by waveform** (CapCut's Sync video and audio, Resolve's
   Auto Sync Audio > Based on Waveform; `sync_audio`): select a separately
   recorded sound (a lav, a recorder) and its video, right-click, and

@@ -638,3 +638,5 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-179 Tracking ends where the shot does]] - how a cut inside a clip is told from a flash, and what happens to the keys after it.
 - [[ADR-180 Saving battery is a choice made before the window opens]] - the slower graphics chip by choice, and why that is a file.
 - [[ADR-181 A blocked camera can be asked for again]] - what a refused camera or microphone says, and how sharp a screen recording is.
+- [[ADR-182 HDR footage is converted as it leaves the decoder]] - one place for HLG and PQ, and the curve that keeps skin as recorded.
+- [[ADR-186 A pinned title can grow with its subject, and a dissolve ends the shot]] - size and angle by choice, and how a dissolve is told from movement.

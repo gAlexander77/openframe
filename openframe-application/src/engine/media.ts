@@ -21,6 +21,7 @@ import {
 } from "mediabunny";
 import type { Asset, AssetKind } from "../lib/project/types";
 import { borrowAnimation, closeAnimation } from "./animatedImage";
+import "./hdr";
 import { platform } from "../platform";
 import { AUDIO_EXT, IMAGE_EXT, SNIFF_BYTES, sniffFormat, sourceName } from "../lib/mediaKind";
 import { exactRate, frameShift } from "../lib/frameGrid";

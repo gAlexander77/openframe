@@ -437,9 +437,9 @@ Notes on the matrix:
 
 **10-bit and HDR.**
 - iPhone HEVC Main10 HLG and Dolby Vision decode on Chrome to GPU-only frames with **`format === null`**. Then `copyTo()` and `allocationSize()` throw unless you pass `{ format: 'RGBA' }` ([#256](https://github.com/Vanilagy/mediabunny/issues/256)). `copyTo({format})` is Chrome 127+ and Firefox 130+, not Safari.
-- WebGL and canvas paths **tone-map or clip to SDR**; there is no HDR pipeline in WebGL2. WebGPU with `rgba16float` and `toneMapping: 'extended'` canvases is the only browser path to HDR output. That is a v2 feature.
+- WebGL and canvas paths do **not** agree on SDR (measured in Edge, 2026-12-25). SDR white recorded as HLG came out of a hardware decoder as 191 in WebGL (the raw signal), out of a software decoder as 254 (converted), and as 187 in a 2D canvas (converted, half as bright), PQ as 148, not tried from software, and 187. A color space given to the decoder is honored for VP9 and ignored for hardware HEVC. OpenFrame converts each frame itself as it leaves the decoder ([[ADR-182 HDR footage is converted as it leaves the decoder]]).
+- WebGL2 has no HDR output. WebGPU with `rgba16float` and `toneMapping: 'extended'` canvases is the only browser path to HDR output. That is a v2 feature.
 - Safari exposes no 10-bit formats.
-- Detect `hasHighDynamicRange()` and warn: "HDR source is converted to SDR".
 
 ### 2.8 Hardware acceleration flags
 
@@ -1097,8 +1097,8 @@ Nothing else branches on platform ([[Conventions]]).
     - VideoToolbox ignores overrides ([Remotion #8952](https://github.com/remotion-dev/remotion/issues/8952)).
     - WebKit emits non-spec enums such as `'unspecified'` that make `VideoSample` throw ([#555](https://github.com/Vanilagy/mediabunny/issues/555)).
     - **Fix:** pass the container's `colr` info, sanitize unknown enums to `null`, and keep a color-bars test suite per platform.
-17. **HDR and 10-bit.** Chrome hardware frames come back with `format === null`, so `copyTo` and `allocationSize` throw ([#256](https://github.com/Vanilagy/mediabunny/issues/256)). WebGL tone-maps or clips, and Safari has no 10-bit at all.
-    - **Fix:** pass `{ format: 'RGBA' }` for readback, warn "HDR converted to SDR", and keep HDR for a later WebGPU `rgba16float` path.
+17. **HDR and 10-bit.** Chrome hardware frames come back with `format === null`, so `copyTo` and `allocationSize` throw ([#256](https://github.com/Vanilagy/mediabunny/issues/256)). WebGL gets the raw HLG or PQ signal from them, which looks washed out, and Safari has no 10-bit at all.
+    - **Fix:** pass `{ format: 'RGBA' }` for readback, convert HLG and PQ yourself (ADR-182), and keep HDR output for a later WebGPU `rgba16float` path.
 18. **VFR and non-zero start times.** Indexing frames by count, or assuming the first PTS is 0, drifts sync and shows the wrong frames.
     - **Fix:** always look up by timestamp, normalize with `getFirstTimestamp()`, and never present negative timestamps. Timeline positions are integer frames ([[ADR-004 Timeline time is integer frames]]).
 19. **Bad key frames and interlacing.** Open-GOP recovery points, mislabeled key frames and interlaced H.264 break Chromium decode ([#477](https://github.com/Vanilagy/mediabunny/issues/477), [#396](https://github.com/Vanilagy/mediabunny/issues/396), [crbug 456919096](https://issues.chromium.org/issues/456919096)).

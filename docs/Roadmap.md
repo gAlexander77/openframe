@@ -47,9 +47,9 @@ None.
     next thing to try (ADR-164);
   - bars of a solo drummer, and the downbeat of a sparse intro, are guesses
     until `first_downbeat` says otherwise (ADR-165);
-  - a tracked mask does not follow a subject seen from another side; a title
-    pinned to a subject moves but does not grow with it (ADR-174); a dissolve does
-    not end tracking as a cut does (ADR-179);
+  - a tracked mask does not follow a subject seen from another side (ADR-174); a
+    dissolve between two shots that move a lot is missed about four times in ten
+    (ADR-186);
   - Stabilize corrects no rolling shutter or lens (ADR-170).
 - **Not yet tried**: anything in Safari (Playwright's WebKit for Windows has no
   WebCodecs, so it takes a Mac); ProRes, DNxHR and alpha files opened in
@@ -70,4 +70,4 @@ None.
 - Opt-in generative providers (Seedance, Veo, Runway...) behind one
   plugin contract; never required.
 - Multicam, FCP7 XML interchange.
-- HDR via WebGPU.
+- HDR exports, via WebGPU (HDR footage comes in converted, ADR-182).
