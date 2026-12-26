@@ -20,11 +20,11 @@ patches was 30 of 255 on average for HLG and 48 for PQ, 0.3 for the same picture
 SDR.
 
 **Decision.** Every frame of an HLG or PQ video is converted once, right where it
-leaves the decoder (\`src/engine/hdr.ts\`). All that reads video, which is the
+leaves the decoder (`src/engine/hdr.ts`). All that reads video, which is the
 viewer, exports, thumbnails, tracking, cutouts and scene detection in the browser,
 gets an ordinary frame and needs to know nothing.
 
-- mediabunny makes the decoders, so the page's \`VideoDecoder\` is wrapped. It has a
+- mediabunny makes the decoders, so the page's `VideoDecoder` is wrapped. It has a
   hook for a decoder of one's own, but that would lose the care it takes of each
   codec's quirks (skipped leading pictures, packets to be cleaned for Chromium).
 - The decoder is told that the video is SDR, so that a software decoder's frames
@@ -49,7 +49,7 @@ machine with a few more frames dropped than the same video in SDR (13 to 32 of
 about 240, against 0 to 10). Exporting 3 seconds of it in 4K took 4.3 to 4.5 s
 either way.
 
-\`hdr.js\` makes an HLG, a PQ and a VP9 file and checks eight patches in the viewer
+`hdr.js` makes an HLG, a PQ and a VP9 file and checks eight patches in the viewer
 and in an exported picture.
 
 ## Consequences

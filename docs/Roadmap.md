@@ -48,8 +48,8 @@ None.
   - bars of a solo drummer, and the downbeat of a sparse intro, are guesses
     until `first_downbeat` says otherwise (ADR-165);
   - a tracked mask does not follow a subject seen from another side (ADR-174); a
-    dissolve between two shots that move a lot is missed about four times in ten
-    (ADR-186);
+    long dissolve between two shots that move a lot is missed about one time in
+    four (ADR-186);
   - Stabilize corrects no rolling shutter or lens (ADR-170).
 - **Not yet tried**: anything in Safari (Playwright's WebKit for Windows has no
   WebCodecs, so it takes a Mac); ProRes, DNxHR and alpha files opened in

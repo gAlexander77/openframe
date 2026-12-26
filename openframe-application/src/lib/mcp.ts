@@ -1150,7 +1150,7 @@ APP_TOOLS.push(
   {
     name: "track_motion",
     description:
-      "Pin a title, sticker or picture to a moving subject in the video under it (CapCut's Tracking): follows the subject from `at` to the end of the shorter clip on this computer and writes the layer's position keyframes, keeping the layer's offset from the subject. box is the subject in fractions of the video's picture (x, y its top-left corner); without it, a box around the layer's own center. mask keeps one of the clip's masks on what it covers instead, growing, shrinking and turning with it, so a blur or a grade stays on a face or a sign; the clip may then be an adjustment layer. Its answer's keyed names the mask's numbers that got keyframes: x and y alone when the subject kept its size and angle. It stops where the shot does: cut_at in the answer is the timeline second of that cut, and nothing is written from there on, so call again with at there for the next shot. One undoable edit.",
+      "Pin a title, sticker or picture to a moving subject in the video under it (CapCut's Tracking): follows the subject from `at` to the end of the shorter clip on this computer and writes the layer's position keyframes, keeping the layer's offset from the subject. With size it grows and shrinks with the subject as well (a label on something that comes closer), with turn it turns with it. box is the subject in fractions of the video's picture (x, y its top-left corner); without it, a box around the layer's own center. mask keeps one of the clip's masks on what it covers instead, growing, shrinking and turning with it, so a blur or a grade stays on a face or a sign; the clip may then be an adjustment layer. With mask, size or turn the answer's keyed names the numbers that got keyframes: x and y alone when the subject kept its size and angle. It stops where the shot does: cut_at in the answer is the timeline second of that cut, or the middle of a dissolve or fade, and nothing is written from there on, so call again for the next shot with at there, or at next_at where the answer has it (the end of the dissolve; null when the clip ends before another whole shot). One undoable edit.",
     inputSchema: obj(
       {
         clip_id: { type: "string", description: "The layer to pin (title, sticker, picture or video), or the clip with the mask" },
@@ -1158,10 +1158,12 @@ APP_TOOLS.push(
         box: { ...obj({ x: { type: "number", description: "Left edge, a fraction of the picture's width" }, y: { type: "number", description: "Top edge, a fraction of its height" }, w: { type: "number", description: "Width, a fraction of the picture's width" }, h: { type: "number", description: "Height, a fraction of its height" } }, ["x", "y", "w", "h"]), description: "The subject, as a rectangle of the video's picture" },
         video_clip_id: { type: "string", description: "The video to follow; default the one under the layer (main track first)" },
         mask: { type: "integer", minimum: 1, description: "Move, size and turn this mask of the clip, not the clip: 1 the first. The subject is what the mask covers unless box says; a video's own mask follows its own picture" },
+        size: { type: "boolean", description: "The layer grows and shrinks with the subject too (default false; a mask always does)" },
+        turn: { type: "boolean", description: "The layer turns with the subject too (default false; a mask always does)" },
       },
       ["clip_id"],
     ),
-    call: async (h, a) => appJson(await h.ai("trackMotion", String(a.clip_id), given({ at: a.at, box: a.box, videoId: a.video_clip_id, mask: a.mask }))),
+    call: async (h, a) => appJson(await h.ai("trackMotion", String(a.clip_id), given({ at: a.at, box: a.box, videoId: a.video_clip_id, mask: a.mask, size: a.size, turn: a.turn }))),
   },
   {
     name: "add_sound_effect",

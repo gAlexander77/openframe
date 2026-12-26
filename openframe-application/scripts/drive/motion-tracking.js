@@ -42,14 +42,20 @@ async (page) => {
   await page.mouse.up();
   const after = await box.boundingBox();
   details.boxDrags = { ok: Math.abs(after.x - (before.x - 30)) < 2 && Math.abs(after.y - before.y) < 2, before, after };
+  // Growing with the subject is asked for beside the box (ADR-186).
+  const grow = section.getByRole("switch", { name: "Grow with it" });
+  await grow.click();
+  details.growIsOffered = { ok: (await grow.getAttribute("aria-checked")) === "true" && (await section.getByRole("switch", { name: "Turn with it" }).getAttribute("aria-checked")) === "false" && (await box.count()) === 1 };
   await page.screenshot({ path: "__REPO__/scratch/motion-tracking-box.png" });
   await section.getByRole("button", { name: "Track", exact: true }).click();
   await page.waitForFunction(() => window.videoEditor.state().undoLabel === "Track motion", null, { timeout: 60000 });
   const r = await page.evaluate((ids) => {
     const api = window.videoEditor;
     const t = api.project().tracks.flatMap((x) => x.clips).find((c) => c.id === ids.text);
-    return { x0: api.paramAt(ids.text, "transform.x", 0), x60: api.paramAt(ids.text, "transform.x", 60), y60: api.paramAt(ids.text, "transform.y", 60), keys: t.keyframes["transform.x"].length };
+    return { x0: api.paramAt(ids.text, "transform.x", 0), x60: api.paramAt(ids.text, "transform.x", 60), y60: api.paramAt(ids.text, "transform.y", 60), keys: t.keyframes["transform.x"].length, s60: api.paramAt(ids.text, "transform.scale", 60) };
   }, ids);
+  // This subject only walks by.
+  details.keepsItsSize = { ok: Math.abs(r.s60 - 1) < 0.03, scale: r.s60 };
   // 60 frames of one source pixel each; the source is 960 wide and fills
   // the 1920-wide canvas.
   details.follows = { ok: Math.abs(r.x60 - r.x0 - 60 / 960) < 0.004 && Math.abs(r.y60 - 0.1) < 0.003 && Math.abs(r.x0 - 0.05) < 1e-4, ...r, want: 60 / 960 };
@@ -150,6 +156,55 @@ async (page) => {
     const { rows, r } = closer[name], most = off(rows, seen);
     details[`${name}MaskGrowsAndTurns`] = { ok: most < 5 && r.lost === 0 && r.keyed?.join() === "x,y,width,height,rotation", off: most, first: rows[0], last: rows[89], ...r };
   }
+  // A title above the same subject, on the whole picture: twice as big, turned
+  // and twice as far from it at the end.
+  const label = await page.evaluate(async () => {
+    const api = window.videoEditor;
+    const clips = () => api.project().tracks.flatMap((t) => t.clips);
+    const v = api.project().assets.find((a) => a.name === "closer.mp4");
+    api.exec("delete_clips", { clip_ids: clips().map((c) => c.id) });
+    api.exec("add_media_clip", { asset_id: v.id, start: 0 });
+    api.exec("add_text", { text: "Label", start: 0, duration: 3, x: 420 / 1280 - 0.5, y: 170 / 720 - 0.5 });
+    const id = clips().find((c) => c.type === "text").id;
+    const r = await api.ai.trackMotion(id, { at: 0, box: { x: (420 - 78) / 1280, y: (340 - 78) / 720, w: 156 / 1280, h: 156 / 720 }, size: true, turn: true });
+    return { r, rows: Array.from({ length: 90 }, (_, f) => ["x", "y", "scale", "rotation"].map((k) => api.paramAt(id, `transform.${k}`, f))) };
+  });
+  const offLabel = (rows, turns) => Math.max(...rows.map(([x, y, k, turn], n) => {
+    const g = going(n), own = turns ? g.turn : 0, t = (own * Math.PI) / 180;
+    // It started 170 of the picture's pixels above the subject's center.
+    return Math.max(1.5 * Math.hypot((x + 0.5) * 1280 - g.x - 170 * g.size * Math.sin(t), (y + 0.5) * 720 - g.y + 170 * g.size * Math.cos(t)), 200 * Math.abs(k / rows[0][2] - g.size), 3 * Math.abs(turn - own));
+  }));
+  const labelOff = offLabel(label.rows, true);
+  // The same by hand: the box beside its switch, which was left on above.
+  await page.evaluate(() => {
+    const api = window.videoEditor;
+    api.action("undo");
+    api.select([api.project().tracks.flatMap((t) => t.clips).find((c) => c.type === "text").id]);
+    api.seek(0);
+  });
+  await page.getByRole("tab", { name: "Animation", exact: true }).click();
+  await section.getByRole("button", { name: "Pick subject" }).click();
+  await box.waitFor();
+  const [square, frame] = [await box.boundingBox(), await page.evaluate(() => { const r = document.querySelector(".player-canvas").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })];
+  const px = frame && frame.w / 1280;
+  if (px) {
+    await page.mouse.move(square.x + square.width / 2, square.y + square.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + 420 * px, frame.y + 340 * px, { steps: 5 });
+    await page.mouse.up();
+  }
+  await section.getByRole("button", { name: "Track", exact: true }).click();
+  await page.waitForFunction(() => window.videoEditor.state().undoLabel === "Track motion", null, { timeout: 60000 });
+  const byHand = await page.evaluate(() => {
+    const api = window.videoEditor, id = api.project().tracks.flatMap((t) => t.clips).find((c) => c.type === "text").id;
+    return Array.from({ length: 90 }, (_, f) => ["x", "y", "scale", "rotation"].map((k) => api.paramAt(id, `transform.${k}`, f)));
+  });
+  details.titleGrowsByHand = { ok: offLabel(byHand, false) < 10, off: offLabel(byHand, false), last: byHand[89] };
+  details.titleGrowsAndTurns = { ok: labelOff < 8 && label.r.keyed?.join() === "x,y,scale,rotation", off: labelOff, first: label.rows[0], last: label.rows[89], ...label.r };
+  for (const f of [0, 89]) {
+    await page.evaluate(async (f) => { window.videoEditor.seek(f); await window.videoEditor.rendered(); }, f);
+    await page.screenshot({ path: `__REPO__/scratch/motion-tracking-label-${f}.png` });
+  }
   details.lockedRefused = { ok: /is locked/.test(closer.locked) && closer.untouched, said: closer.locked };
   // The same subject, a white frame at 20, and from 45 on the shot mirrored.
   execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", "__REPO__/scratch/motion-tracking/closer.mp4", "-filter_complex",
@@ -188,5 +243,24 @@ async (page) => {
     await page.evaluate(async (f) => { window.videoEditor.seek(f); await window.videoEditor.rendered(); }, f);
     await page.screenshot({ path: `__REPO__/scratch/motion-tracking-closer-${f}.png` });
   }
+  // The same subject dissolves into another shot from 1.2 to 2 s: the keys end
+  // in the middle of it, and the answer says where the next shot is alone
+  // (ADR-186).
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", "__REPO__/scratch/motion-tracking/closer.mp4", "-i", "__REPO__/fixtures/media/person-pan.mp4", "-filter_complex",
+    "[0:v]settb=1/30,fps=30[a];[1:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,settb=1/30,fps=30,format=yuv420p,setsar=1[b];[a]setsar=1[c];[c][b]xfade=transition=fade:duration=0.8:offset=1.2[v]",
+    "-map", "[v]", "-frames:v", "100", "-c:v", "libx264", "-crf", "20", "-g", "30", "__REPO__/scratch/motion-tracking/dissolve.mp4"], { timeout: 120000 });
+  const faded = await page.evaluate(async (first) => {
+    const api = window.videoEditor;
+    const clips = () => api.project().tracks.flatMap((t) => t.clips);
+    api.exec("delete_clips", { clip_ids: clips().map((c) => c.id) });
+    const [v] = await api.import([{ name: "dissolve.mp4", src: `${location.origin}/scratch/motion-tracking/dissolve.mp4` }]);
+    api.exec("add_media_clip", { asset_id: v.id, start: 0 });
+    const id = clips()[0].id;
+    api.exec("set_mask", { clip_ids: [id], shape: "circle", width: (2 * first.r) / 1920, height: (2 * first.r) / 1080, x: first.x / 1920 - 0.5, y: first.y / 1080 - 0.5, feather: 0 });
+    const r = await api.ai.trackMotion(id, { mask: 1, at: 0 });
+    return { r, last: clips()[0].keyframes["mask.x"].at(-1).f, rows: Array.from({ length: 36 }, (_, f) => ["x", "y", "width", "height", "rotation"].map((k) => api.paramAt(id, `mask.${k}`, f))) };
+  }, own(going(0)));
+  const beforeIt = off(faded.rows, own);
+  details.stopsInTheDissolve = { ok: Math.abs(faded.r.cut_at - 1.6) < 0.15 && Math.abs(faded.r.next_at - 2) < 0.2 && faded.last < faded.r.cut_at * 30 && beforeIt < 5, off: beforeIt, last: faded.last, ...faded.r };
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

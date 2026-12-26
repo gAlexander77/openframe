@@ -103,6 +103,10 @@ export function toSdr(frame: VideoFrame, transfer: string): VideoFrame {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (gl.isContextLost()) return frame.clone();
     return new VideoFrame(canvas, { timestamp: frame.timestamp, duration: frame.duration ?? undefined, displayWidth: frame.displayWidth, displayHeight: frame.displayHeight });
+  } catch {
+    // The GPU went away in between. A washed-out frame beats one missing,
+    // which would give each one after it the time of the one before.
+    return frame.clone();
   } finally {
     frame.close();
   }

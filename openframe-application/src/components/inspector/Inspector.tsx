@@ -71,7 +71,7 @@ import { DEFAULT_VOICE, VOICES } from "../../lib/tts";
 import { onTabRequest, pickedTab, pickTab, showInspectorTab, takeEffect, takeRequestedTab, type Tab } from "../../state/inspectorTab";
 import { aiStore, reframeClip, setBackgroundRemoval, stabilizeClip, useAi } from "../../state/ai";
 import { applyTextStyle, deleteTextStyle, saveTextStyle, useTextStyles } from "../../state/textStyles";
-import { beginTrackBox, cancelTrackBox, cancelTracking, cannotTrack, trackMotion, useTrackBox, useTracking } from "../../state/tracking";
+import { beginTrackBox, cancelTrackBox, cancelTracking, cannotTrack, setTrackBox, trackMotion, useTrackBox, useTracking } from "../../state/tracking";
 import { LEVELS, type StabilizeLevel } from "../../lib/analysis/stabilize";
 import { canListSystemFonts, fontDraws, importFonts, loadSystemFonts, pickFontFiles, useFonts } from "../../state/fonts";
 import "./inspector.css";
@@ -1216,6 +1216,16 @@ function TrackingSection({ clip }: { clip: VisualClip }) {
           </>
         )}
       </div>
+      {placing === "pin" && !mine && (
+        <>
+          <Row label="Grow with it">
+            <Toggle on={!!box!.size} label="Grow with it" onChange={(size) => setTrackBox({ size })} />
+          </Row>
+          <Row label="Turn with it">
+            <Toggle on={!!box!.turn} label="Turn with it" onChange={(turn) => setTrackBox({ turn })} />
+          </Row>
+        </>
+      )}
     </Section>
   );
 }

@@ -170,6 +170,38 @@ it("grows and turns a mask with its subject, as if drawn on it (ADR-174)", () =>
   }
 });
 
+it("grows and turns a pinned title with its subject where asked, its distance from it too (ADR-186)", () => {
+  const { p, video, text } = setup();
+  text.transform = { ...text.transform, x: 0.1, y: -0.2, scale: 0.8, scaleY: 1.2, rotation: 5 };
+  const at = (keys: PinKeys, f: number, param: string) => paramAt(pin(p, text.id, keys).tracks[1].clips[0], `transform.${param}`, f);
+  // Where the title is seen from the subject, in the subject's own size and
+  // angle: the same all the way.
+  const from = (keys: PinKeys, f: number, turned: boolean) => {
+    const s = pointAt(growing, f / 30), dx = (at(keys, f, "x") + 0.5 - s.x) * p.width, dy = (at(keys, f, "y") + 0.5 - s.y) * p.height;
+    const c = Math.cos(turned ? s.turn : 0) / s.scale, d = Math.sin(turned ? s.turn : 0) / s.scale;
+    return [c * dx + d * dy, -d * dx + c * dy];
+  };
+  const both = pinKeys(p, video, growing, text, 0, { size: true, turn: true }), size = pinKeys(p, video, growing, text, 0, { size: true });
+  expect(Object.keys(both).sort()).toEqual(["rotation", "scale", "scaleY", "x", "y"]);
+  expect(Object.keys(size).sort()).toEqual(["scale", "scaleY", "x", "y"]);
+  for (const f of [13, 30, 47]) {
+    const s = pointAt(growing, f / 30);
+    for (const keys of [both, size]) {
+      expect(Math.abs(at(keys, f, "scale") / 0.8 - s.scale)).toBeLessThan(0.01);
+      expect(at(keys, f, "scaleY") / at(keys, f, "scale")).toBeCloseTo(1.5, 2);
+    }
+    expect(Math.abs(at(both, f, "rotation") - 5 - (s.turn * 180) / Math.PI)).toBeLessThan(0.3);
+    for (const [keys, turned] of [[both, true], [size, false]] as const) from(keys, f, turned).forEach((v, i) => expect(Math.abs(v - from(keys, 0, turned)[i])).toBeLessThan(2.5));
+  }
+  // One pinned to a point of the footage is let go of it; its mask's pin stays.
+  text.anchor = { clipId: video.id, keys: [{ f: 0, x: 0.5, y: 0.5 }] };
+  expect((pin(p, text.id, both).tracks[1].clips[0] as typeof text).anchor).toBeUndefined();
+  expect((pin(p, text.id, both, "mask").tracks[1].clips[0] as typeof text).anchor).toBeDefined();
+  // Not asked, or a subject that keeps its size: position alone.
+  expect(Object.keys(pinKeys(p, video, growing, text, 0))).toEqual(["x", "y"]);
+  expect(Object.keys(pinKeys(p, video, path, text, 0, { size: true, turn: true }))).toEqual(["x", "y"]);
+});
+
 it("sizes and turns a mask over a video by what is seen of it, through a zoom, a flip and a speed", () => {
   const { p, video } = setup();
   Object.assign(video, { speed: 2, duration: 60 });

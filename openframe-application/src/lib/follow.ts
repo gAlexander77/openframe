@@ -3,7 +3,7 @@
 // carries it onto the canvas through the followed clip's own transform at
 // each frame (its keyframes, stabilization and anchor included) and writes
 // the pinned layer's position as keyframes, so it moves with the subject
-// and stays editable. Position only: the layer keeps its scale and angle.
+// and stays editable; its size and angle too where asked (ADR-186).
 // A mask can follow instead (ADR-167), growing, shrinking and turning with
 // the subject too (ADR-174): keys on the mask's own numbers, in fractions of
 // the picture it sits on.
@@ -29,8 +29,12 @@ export interface Path {
   scale?: number[];
   turn?: number[];
   /** Source second the next shot starts at, where a cut ended the path
-   * (ADR-179). Nothing is written from there on. */
+   * (ADR-179), or takes over in a dissolve or fade (ADR-186). Nothing is
+   * written from there on. */
   cut?: number;
+  /** Source second the next shot is seen alone from, after a dissolve; null
+   * where that was not reached. */
+  next?: number | null;
 }
 
 /** Where a layer's picture is placed: what onCanvas and inSource read. With
@@ -145,11 +149,12 @@ function drawnAt(p: Project, video: VideoClip, path: Path, layer: Layer | null) 
   return path.cut !== undefined && t > path.cut - 0.25 / fps - 1e-6 ? null : pointAt(path, t);
 }
 
-/** The timeline frame the path ends before: its shot's last, or `end`. */
-export function followedTo(p: Project, video: VideoClip, path: Path, from: number, end: number): number {
-  if (path.cut === undefined) return end;
+/** The timeline frame the path ends before: its shot's last, or `end`. Given
+ * `cut`, the first frame that shows that source second or later. */
+export function followedTo(p: Project, video: VideoClip, path: Path, from: number, end: number, cut = path.cut): number {
+  if (cut === undefined) return end;
   let f = from;
-  while (f < end && drawnAt(p, video, path, layerAt(p, video, f))) f++;
+  while (f < end && drawnAt(p, video, { ...path, cut }, layerAt(p, video, f))) f++;
   return f;
 }
 
@@ -184,9 +189,16 @@ export function smooth(v: number[]): number[] {
   });
 }
 
-/** Keyframes by the parameter's own name: a transform's x and y, or any of a
- * mask's numbers. */
-export type PinKeys = { x: Keyframe[]; y: Keyframe[]; width?: Keyframe[]; height?: Keyframe[]; rotation?: Keyframe[] };
+/** Keyframes by the parameter's own name: a transform's numbers, or a mask's. */
+export type PinKeys = { x: Keyframe[]; y: Keyframe[] } & Partial<Record<"scale" | "scaleY" | "width" | "height" | "rotation", Keyframe[]>>;
+
+/** What a pinned layer takes from its subject besides its place. */
+export interface PinFit {
+  /** Grow and shrink with it. */
+  size?: boolean;
+  /** Turn with it. */
+  turn?: boolean;
+}
 
 /** Position keys at frames `fs`, smoothed, then thinned to within a pixel of
  * the canvas. */
@@ -196,64 +208,25 @@ function positionKeys(p: Project, fs: number[], xs: number[], ys: number[]): { x
   return { x: keep.map((i) => ({ f: fs[i], v: tidy(sx[i]) })), y: keep.map((i) => ({ f: fs[i], v: tidy(sy[i]) })) };
 }
 
-/**
- * Position keyframes (clip-relative frames) that move `target` with the
- * path from timeline frame `from` to the end of the shorter clip: its
- * position there plus how far the subject has moved on the canvas since.
- */
-export function pinKeys(p: Project, video: VideoClip, path: Path, target: VisualClip, from: number): PinKeys {
-  const end = Math.min(video.start + video.duration, target.start + target.duration);
+/** The subject on each timeline frame from `from` to the end of the shorter
+ * clip, on the picture `to` carries canvas pixels into (in heights of it):
+ * its center, and how many times its size at the start it is and how far it
+ * has turned since, smoothed. Null where it is not seen at the start. */
+function subjectOn(p: Project, video: VideoClip, path: Path, target: VisualClip | AdjustmentClip, from: number, to: (f: number) => ((q: { x: number; y: number }) => { x: number; y: number }) | null) {
+  const end = Math.min(video.start + video.duration, target.start + target.duration), src = sourceSize(p, video);
+  // Its center, and a tenth of the source's height along its two axes.
   const at = (f: number) => {
-    const l = layerAt(p, video, f), s = drawnAt(p, video, path, l);
-    if (!l || !s) return null;
-    const q = onCanvas(p, video, l, s.x, s.y);
-    return { x: q.x / p.width, y: q.y / p.height };
-  };
-  const ref = at(from);
-  if (!ref) return { x: [], y: [] };
-  const x0 = paramAt(target, "transform.x", from - target.start), y0 = paramAt(target, "transform.y", from - target.start);
-  const fs: number[] = [], xs: number[] = [], ys: number[] = [];
-  for (let f = from; f < end; f++) {
-    const q = at(f);
-    if (!q) continue;
-    fs.push(f - target.start);
-    xs.push(x0 + q.x - ref.x);
-    ys.push(y0 + q.y - ref.y);
-  }
-  return positionKeys(p, fs, xs, ys);
-}
-
-/**
- * Keyframes that keep mask `nth` of `target` on the subject (ADR-174): it
- * moves, grows and turns as if drawn on it. The subject is seen as it lies on
- * the picture the mask sits on, through both clips' transforms, so a zoom on
- * the video grows an adjustment's mask over it, and a flip turns it the other
- * way. Only the numbers its shape has are written, and those that change
- * nothing by a pixel at its edge are not, unless there are keys to replace.
- */
-export function maskKeys(p: Project, video: VideoClip, path: Path, target: VisualClip | AdjustmentClip, from: number, nth: number): PinKeys {
-  const none = { x: [], y: [] };
-  const { mask, moreMasks = [] } = resolveMasks(target, from - target.start), m = [mask, ...moreMasks][nth];
-  if (!m) return none;
-  const end = Math.min(video.start + video.duration, target.start + target.duration);
-  const aspect = pictureAspect(p, target, from), src = sourceSize(p, video);
-  // Its center, and a tenth of the source's height along its two axes, in
-  // heights of the mask's picture.
-  const at = (f: number) => {
-    const l = layerAt(p, video, f), s = drawnAt(p, video, path, l), space = maskSpace(p, target, f);
-    if (!l || !s || !space) return null;
+    const l = layerAt(p, video, f), s = drawnAt(p, video, path, l), carry = to(f);
+    if (!l || !s || !carry) return null;
     const c = (Math.cos(s.turn) * s.scale) / 10, d = (Math.sin(s.turn) * s.scale) / 10;
-    const to = (x: number, y: number) => {
-      const q = space.toMask(onCanvas(p, video, l, s.x + (x * src.h) / src.w, s.y + y));
-      return { x: q.x * aspect, y: q.y };
-    };
-    const o = to(0, 0), arms = [to(c, d), to(-d, c)].map((q) => ({ x: q.x - o.x, y: q.y - o.y }));
+    const put = (x: number, y: number) => carry(onCanvas(p, video, l, s.x + (x * src.h) / src.w, s.y + y));
+    const o = put(0, 0), arms = [put(c, d), put(-d, c)].map((q) => ({ x: q.x - o.x, y: q.y - o.y }));
     const long = arms.reduce((sum, a) => sum + a.x * a.x + a.y * a.y, 0);
     // A picture scaled to nothing has nothing on it to follow.
     return long > 0 && long < Infinity ? { ...o, arms, long } : null;
   };
   const ref = at(from);
-  if (!ref) return none;
+  if (!ref) return null;
   const fs: number[] = [], seen: { x: number; y: number }[] = [], sizes: number[] = [], turns: number[] = [];
   for (let f = from; f < end; f++) {
     const q = at(f);
@@ -270,22 +243,83 @@ export function maskKeys(p: Project, video: VideoClip, path: Path, target: Visua
     sizes.push(Math.hypot(re, im) / ref.long);
     turns.push(last + turn - 2 * Math.PI * Math.round(turn / (2 * Math.PI)));
   }
-  const size = smooth(sizes), turn = smooth(turns), dx = m.x * aspect - ref.x, dy = m.y - ref.y;
-  const xs = seen.map((q, i) => (q.x + size[i] * (Math.cos(turn[i]) * dx - Math.sin(turn[i]) * dy)) / aspect);
-  const ys = seen.map((q, i) => q.y + size[i] * (Math.sin(turn[i]) * dx + Math.cos(turn[i]) * dy));
-  const box = boxOf(m, aspect), edge = 1 / p.height / Math.max(((box.right - box.left) * aspect) / 2, (box.bottom - box.top) / 2);
-  const written = (param: "width" | "height" | "rotation", v: number[], start: number, value: (v: number) => number) => {
-    const keep = v.some((x) => Math.abs(x - start) > edge) ? thin(v, edge) : [];
-    const stale = target.keyframes?.[`${maskPath(target, nth)}.${param}`]?.some((k) => k.f >= fs[0] && k.f <= fs.at(-1)!);
-    const keys = keep.map((i) => ({ f: fs[i], v: tidy(value(v[i])) }));
-    return keys.length || stale ? { [param]: keys.length ? keys : [{ f: fs[0], v: tidy(value(start)) }] } : {};
+  return { ref, fs, seen, size: smooth(sizes), turn: smooth(turns) };
+}
+
+/** Where a point beside the subject at the start goes, as if drawn on it. */
+function besideIt(seen: { x: number; y: number }[], size: number[], turn: number[], dx: number, dy: number) {
+  return seen.map((q, i) => ({
+    x: q.x + size[i] * (Math.cos(turn[i]) * dx - Math.sin(turn[i]) * dy),
+    y: q.y + size[i] * (Math.sin(turn[i]) * dx + Math.cos(turn[i]) * dy),
+  }));
+}
+
+/** Keys for the number at `param` from `v`, thinned to within `edge`. None
+ * when it never leaves `start`, unless there are keys to replace. */
+function numberKeys(target: Clip, param: string, fs: number[], v: number[], start: number, edge: number, value: (v: number) => number): Keyframe[] | undefined {
+  const keep = v.some((x) => Math.abs(x - start) > edge) ? thin(v, edge) : [];
+  if (keep.length) return keep.map((i) => ({ f: fs[i], v: tidy(value(v[i])) }));
+  const stale = target.keyframes?.[param]?.some((k) => k.f >= fs[0] && k.f <= fs.at(-1)!);
+  return stale ? [{ f: fs[0], v: tidy(value(start)) }] : undefined;
+}
+
+/** Without the numbers that got no keys. */
+const only = (keys: Partial<Record<keyof PinKeys, Keyframe[] | undefined>>) => Object.fromEntries(Object.entries(keys).filter(([, k]) => k)) as Partial<PinKeys>;
+
+/**
+ * Keyframes (clip-relative frames) that move `target` with the path from
+ * timeline frame `from` to the end of the shorter clip, from where it is
+ * there. With `fit` it grows and turns with the subject too (ADR-186), and
+ * so does its distance from it: as if drawn on the subject.
+ */
+export function pinKeys(p: Project, video: VideoClip, path: Path, target: VisualClip, from: number, fit: PinFit = {}): PinKeys {
+  const on = subjectOn(p, video, path, target, from, () => (q) => ({ x: q.x / p.height, y: q.y / p.height }));
+  if (!on) return { x: [], y: [] };
+  const { ref, fs, seen } = on, aspect = p.width / p.height;
+  const size = fit.size ? on.size : seen.map(() => 1), turn = fit.turn ? on.turn : seen.map(() => 0);
+  const now = (param: string) => paramAt(target, `transform.${param}`, from - target.start);
+  const at = besideIt(seen, size, turn, (0.5 + now("x")) * aspect - ref.x, 0.5 + now("y") - ref.y);
+  const { w, h } = fittedSize(p, target), s = now("scale"), sy = target.transform.scaleY === undefined ? undefined : now("scaleY");
+  // What moves its edge by a pixel.
+  const edge = 2 / Math.max(1, w * s, h * (sy ?? s));
+  return {
+    ...positionKeys(p, fs, at.map((q) => q.x / aspect - 0.5), at.map((q) => q.y - 0.5)),
+    ...only({
+      scale: fit.size ? numberKeys(target, "transform.scale", fs, size, 1, edge, (k) => s * k) : undefined,
+      scaleY: fit.size && sy !== undefined ? numberKeys(target, "transform.scaleY", fs, size, 1, edge, (k) => sy * k) : undefined,
+      rotation: fit.turn ? numberKeys(target, "transform.rotation", fs, turn, 0, edge, (r) => now("rotation") + (r * 180) / Math.PI) : undefined,
+    }),
   };
+}
+
+/**
+ * Keyframes that keep mask `nth` of `target` on the subject (ADR-174): it
+ * moves, grows and turns as if drawn on it. The subject is seen as it lies on
+ * the picture the mask sits on, through both clips' transforms, so a zoom on
+ * the video grows an adjustment's mask over it, and a flip turns it the other
+ * way. Only the numbers its shape has are written, and those that change
+ * nothing by a pixel at its edge are not, unless there are keys to replace.
+ */
+export function maskKeys(p: Project, video: VideoClip, path: Path, target: VisualClip | AdjustmentClip, from: number, nth: number): PinKeys {
+  const { mask, moreMasks = [] } = resolveMasks(target, from - target.start), m = [mask, ...moreMasks][nth];
+  if (!m) return { x: [], y: [] };
+  const aspect = pictureAspect(p, target, from);
+  const on = subjectOn(p, video, path, target, from, (f) => {
+    const space = maskSpace(p, target, f);
+    return space && ((q) => { const at = space.toMask(q); return { x: at.x * aspect, y: at.y }; });
+  });
+  if (!on) return { x: [], y: [] };
+  const { ref, fs, size, turn } = on, at = besideIt(on.seen, size, turn, m.x * aspect - ref.x, m.y - ref.y);
+  const box = boxOf(m, aspect), edge = 1 / p.height / Math.max(((box.right - box.left) * aspect) / 2, (box.bottom - box.top) / 2);
+  const keys = (param: string, v: number[], start: number, value: (v: number) => number) => numberKeys(target, `${maskPath(target, nth)}.${param}`, fs, v, start, edge, value);
   const has = maskHandles(m.shape);
   return {
-    ...positionKeys(p, fs, xs, ys),
-    ...(has.includes("e") ? written("width", size, 1, (k) => m.width * k) : {}),
-    ...(has.includes("n") ? written("height", size, 1, (k) => m.height * k) : {}),
-    ...written("rotation", turn, 0, (r) => m.rotation + (r * 180) / Math.PI),
+    ...positionKeys(p, fs, at.map((q) => q.x / aspect), at.map((q) => q.y)),
+    ...only({
+      width: has.includes("e") ? keys("width", size, 1, (k) => m.width * k) : undefined,
+      height: has.includes("n") ? keys("height", size, 1, (k) => m.height * k) : undefined,
+      rotation: keys("rotation", turn, 0, (r) => m.rotation + (r * 180) / Math.PI),
+    }),
   };
 }
 
@@ -319,7 +353,9 @@ export function centerKeys(p: Project, video: VideoClip, path: Path, from: numbe
 
 /** Write pinned keys on the target (`moved`: its transform, or a mask's
  * path): they replace its keys for the same numbers over the frames that were
- * tracked. Those before and after stay: a layer may go on over another clip. */
+ * tracked. Those before and after stay: a layer may go on over another clip.
+ * A layer pinned to a point of the footage (lib/anchors.ts) is let go of it,
+ * which would write its own position over these. */
 export function pin(p: Project, targetId: Id, keys: PinKeys, moved = "transform"): Project {
   if (!keys.x.length) return p;
   const from = keys.x[0].f, to = keys.x.at(-1)!.f;
@@ -329,6 +365,8 @@ export function pin(p: Project, targetId: Id, keys: PinKeys, moved = "transform"
       const had = k[`${moved}.${param}`] ?? [];
       k[`${moved}.${param}`] = [...had.filter((x) => x.f < from), ...own, ...had.filter((x) => x.f > to)];
     }
-    return { ...c, keyframes: k } as Clip;
+    const next = { ...c, keyframes: k } as VisualClip;
+    if (moved === "transform" && next.anchor && !next.anchor.mask) delete next.anchor;
+    return next;
   });
 }

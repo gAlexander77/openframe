@@ -108,7 +108,8 @@ what it had tracked before, and grew where the subject came closer.
   ([[ADR-179 Tracking ends where the shot does]]).
 - Something that shrank to under a fifth in a second and a half was lost a third
   of the way in, as before; the message says so.
-- Pinned titles and stickers still move only. `trackPath` can now read their
+- Pinned titles and stickers still moved only, until
+  [[ADR-186 A pinned title can grow with its subject, and a dissolve ends the shot]]. `trackPath` can now read their
   subject's size and angle as well, so growing with it would be a small step.
 - `scripts/drive/motion-tracking.js` checks a mask on its own video and one over
   a mirrored half-size video, against the known motion.

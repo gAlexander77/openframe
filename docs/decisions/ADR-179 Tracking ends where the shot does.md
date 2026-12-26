@@ -48,8 +48,9 @@ From 1.5 s on it then follows the subject in the second shot, within 0.8 px.
 
 ## Limits
 
-- A dissolve or a fade to black has no first frame of the next shot. Tracking goes
-  on through it as before.
+- A dissolve or a fade to black has no first frame of the next shot. Tracking went
+  on through it, until
+  [[ADR-186 A pinned title can grow with its subject, and a dissolve ends the shot]].
 - A flash held for longer than 0.3 s ends it, and so can a slowly fading one.
 - A jump cut on the same subject ends it too, where going on might have worked.
 - A cutaway shorter than 0.3 s that returns to the same picture counts as a flash.

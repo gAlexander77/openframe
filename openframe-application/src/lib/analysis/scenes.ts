@@ -227,6 +227,71 @@ export function nextShot(scores: number[], looks: Uint8Array[], fps: number): nu
   }) ?? -1;
 }
 
+/** The first gradual change of shot in these consecutive frames: a dissolve, or
+ * a fade to or from one color, of 0.2 to 2.1 s. `mid` is the first frame past
+ * its middle, `end` the first of the next shot alone, faded in as well after a
+ * fade to black; null when these frames do not get there. Null without a change.
+ * Through one, each frame is the first and the last mixed, further on every
+ * time; movement is not. A light that comes on is, but leaves the same picture,
+ * and after a flash that fades the picture before it is back. The numbers are
+ * measured on 406 real shots (ADR-186). `looks` as for nextShot. */
+export function nextFade(all: Uint8Array[], rate: number): { from: number; mid: number; end: number | null } | null {
+  // About 30 a second, as measured: of twice as many, two are so alike that
+  // grain hides which way they go.
+  const every = Math.max(1, Math.round(rate / 30)), looks = all.filter((_, i) => i % every === 0), fps = rate / every;
+  const px = looks[0]?.length ?? 0, second = Math.round(fps);
+  const apart = (a: Uint8Array, b: Uint8Array) => { let s = 0; for (let i = 0; i < px; i++) s += Math.abs(a[i] - b[i]); return s / px; };
+  const spread = (a: Uint8Array) => { const m = a.reduce((s, v) => s + v, 0) / px; return { m, d: Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / px) }; };
+  const stats = looks.map(spread);
+  // How far apart two frames are where nothing moves: the calmest of them.
+  const grain = looks.slice(1).map((l, i) => apart(looks[i], l)).sort((a, b) => a - b)[Math.floor(looks.length * 0.2)] ?? 0;
+  let first: { from: number; mid: number; end: number; score: number } | null = null;
+  for (let from = 2; from < looks.length && !(first && from >= first.end); from++)
+    for (const length of [0.2, 0.27, 0.37, 0.5, 0.67, 0.9, 1.2, 1.6, 2.13]) {
+      const end = from + Math.round(length * fps);
+      if (end >= looks.length) break;
+      const a = looks[from], b = looks[end], change = apart(a, b), plain = Math.min(stats[from].d, stats[end].d) < 4;
+      if (change < (plain ? 10 : 20)) continue;
+      // The same picture, brighter or darker.
+      let alike = 0, square = 0;
+      for (let i = 0; i < px; i++) {
+        alike += (a[i] - stats[from].m) * (b[i] - stats[end].m);
+        square += (b[i] - a[i]) ** 2;
+      }
+      if (!plain && alike / px / stats[from].d / stats[end].d > 0.7) continue;
+      // At rest before or after, next to how fast it changes.
+      const rest = Math.min(from >= 3 ? apart(looks[from - 3], a) : Infinity, end + 3 < looks.length ? apart(looks[end + 3], b) : Infinity) - grain;
+      if (rest / 3 > (change / (end - from)) * 0.25) continue;
+      let mid = 0, worst = 0;
+      for (let j = from + 1; j < end && worst <= 0.3; j++) {
+        const f = looks[j];
+        let k = 0, off = 0;
+        for (let i = 0; i < px; i++) k += (f[i] - a[i]) * (b[i] - a[i]);
+        k /= square;
+        for (let i = 0; i < px; i++) off += Math.abs(f[i] - a[i] - k * (b[i] - a[i]));
+        worst = Math.abs(k - (j - from) / (end - from)) > 0.25 ? Infinity : Math.max(worst, off / px / change);
+        if (!mid && k >= 0.5) mid = j;
+      }
+      if (worst > 0.3) continue;
+      const back = (own: Uint8Array, near: Uint8Array[]) => near.some((l) => apart(own, l) < change / 3);
+      if (back(a, looks.slice(end + 1, end + second)) || back(b, looks.slice(Math.max(0, from - second), from))) continue;
+      const score = change / (0.02 + worst);
+      if (!first || score > first.score) first = { from, mid: mid || end - 1, end, score };
+    }
+  if (!first) return null;
+  const flat = (i: number) => stats[i].d < 4;
+  let end: number | null = first.end;
+  while (end < looks.length && flat(end)) end++;
+  if (end > first.end && end < looks.length) {
+    // Out of black, it may have to fade in first.
+    const rise = nextFade(looks.slice(end - 3), fps);
+    if (rise && rise.from <= 6) end = rise.end === null ? null : end - 3 + rise.end;
+  }
+  // The last frames may be anywhere in it still.
+  if (end !== null && end >= looks.length - 3) end = null;
+  return { from: first.from * every, mid: first.mid * every, end: end && end * every };
+}
+
 export interface SceneOptions {
   detector: "adaptive" | "content";
   /** ContentDetector threshold. */

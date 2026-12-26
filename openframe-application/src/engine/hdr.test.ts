@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { convertHdr, KNEE, PEAK, rollOff } from "./hdr";
+import { convertHdr, KNEE, PEAK, rollOff, toSdr } from "./hdr";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -16,6 +16,15 @@ it("leaves what is no brighter than a face alone, and folds the highlights in be
   expect(rollOff(50)).toBe(1);
   // SDR white, as a code value: bright, with room above it.
   expect(Math.round(255 * rollOff(1) ** (1 / 2.4))).toBe(239);
+});
+
+it("gives the frame as recorded when the GPU goes away under it, and closes its own", () => {
+  const gl = new Proxy({}, { get: (_, k) => (k === "isContextLost" ? () => false : k === "getProgramParameter" ? () => true : /^[A-Z]/.test(String(k)) ? 1 : () => ({})) });
+  vi.stubGlobal("OffscreenCanvas", class { getContext() { return gl; } });
+  vi.stubGlobal("VideoFrame", class { constructor() { throw new DOMException("lost"); } });
+  const copy = {}, closed = vi.fn(), frame = { codedWidth: 4, codedHeight: 4, clone: () => copy, close: closed } as unknown as VideoFrame;
+  expect(toSdr(frame, "hlg")).toBe(copy);
+  expect(closed).toHaveBeenCalledOnce();
 });
 
 it("has the decoder leave HDR frames as recorded, and touches no other video", () => {

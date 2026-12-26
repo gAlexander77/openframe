@@ -1614,7 +1614,7 @@ Example:
 
 ### pin_to_footage
 
-Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it, or with mask one of its masks on it, sized and turned with it (a blur that stays on a face); keyed in the answer names the mask's numbers that got keyframes, and cut_at the second a cut ended the shot at: follow again from there for the next one. none unpins them where they are.
+Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed point of it, so they ride its zooms and pans (a label on a screen recording). follow tracks a moving subject on this computer and keeps one clip beside it (size and turn: growing and turning with it too), or with mask one of its masks on it, sized and turned with it (a blur that stays on a face); keyed in the answer names the numbers that got keyframes, and cut_at the second a cut or dissolve ended the shot at: follow again from there, or from next_at if given, for the next one. none unpins them where they are.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -1623,7 +1623,7 @@ Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed
 | `anchor.clip_id` | string | yes | The clip whose picture it follows (the screen recording or shot under it), on the same timeline |
 | `anchor.x` | number | yes | The point across that clip's source picture: 0 its left edge, 1 its right (frame_region's units) (-1..2) |
 | `anchor.y` | number | yes | The point down it: 0 its top, 1 its bottom (-1..2) |
-| `follow` | { box, at, video_clip_id, mask } |  | Track a moving subject to the end of the clip |
+| `follow` | { box, at, video_clip_id, mask, size, turn } |  | Track a moving subject to the end of the clip |
 | `follow.box` | { x, y, w, h } |  | The subject, as a rectangle of the video's picture |
 | `follow.box.x` | number | yes | Left edge, a fraction of the picture's width |
 | `follow.box.y` | number | yes | Top edge, a fraction of its height |
@@ -1632,6 +1632,8 @@ Pin titles, shapes or stickers to a clip's picture. anchor holds them to a fixed
 | `follow.at` | number |  | Timeline seconds where box is drawn; default the playhead (0..) |
 | `follow.video_clip_id` | string |  | The video with the subject; default the one under the clip |
 | `follow.mask` | integer |  | Move, size and turn this mask of the clip, not the clip: 1 the first. The subject is what the mask covers unless box says; a video's own mask follows its own picture (1..) |
+| `follow.size` | boolean |  | The layer grows and shrinks with the subject too (default false; a mask always does) |
+| `follow.turn` | boolean |  | The layer turns with the subject too (default false; a mask always does) |
 | `none` | boolean |  | true: unpin them; they stay where they are now |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
 

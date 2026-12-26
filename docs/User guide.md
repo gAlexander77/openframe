@@ -205,8 +205,14 @@ To keep a mask on something that moves, put it over the subject and choose
 shrinking and turning with it, and gets ordinary keyframes you can edit. On an
 adjustment layer it follows the video underneath, so a blur stays on a face.
 To keep the size or the angle as it was, delete the Width and Height or the
-Rotate keyframes. A subject that turns its other side to the camera, or a cut
-inside the clip, still needs a look and a key or two by hand.
+Rotate keyframes. A subject that turns its other side to the camera still needs a
+look and a key or two by hand. A cut or a dissolve inside the clip ends the
+tracking; the message says from where to track the next shot.
+
+To pin a title or sticker to something that moves, open **Animation > Tracking**,
+choose **Pick subject**, put the box on it and choose **Track**. Turn on **Grow
+with it** first if the title should get bigger as the subject comes closer, and
+**Turn with it** if it should tilt with it.
 
 To put smoke, sparks or a light leak filmed on black over your video, open
 **Video > Remove BG** and turn on **Luma key**. **Remove: Dark** takes the

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, nextShot, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
+import { adaptiveCuts, contentCuts, contentScore, flashFilter, LUMA_WEIGHTS, nextFade, nextShot, rgbaToHsv, sceneCuts, smallFromI420 } from "./scenes";
 import fixture from "./scenes.fixture.json";
 
 const px = (...rgb: number[]) => rgbaToHsv([rgb[0], rgb[1], rgb[2], 255]);
@@ -151,6 +151,52 @@ describe("nextShot", () => {
   it("finds a cut after a flash, and under one", () => {
     expect(shotOf([...run(20, 40), 240, ...run(20, 40), ...run(20, 120)])).toBe(41);
     for (const n of [1, 3, 6]) expect(shotOf([...run(20, 40), ...run(n, 240), ...run(20, 90)]), `under ${n}`).toBe(20);
+  });
+});
+
+describe("nextFade", () => {
+  /** A shot's look: its own pattern of tones, moving a little. */
+  const look = (seed: number, i: number) => Float64Array.from({ length: 220 }, (_, k) => 120 + 70 * Math.sin(k * seed + i * 0.003) + 20 * Math.cos(k * 1.7 * seed));
+  const mix = (a: Float64Array, b: Float64Array, k: number) => Uint8Array.from(a, (v, i) => v + (b[i] - v) * k);
+  /** 30 frames of one, `n` in which it becomes the other, and 30 of that. */
+  const change = (a: (i: number) => Float64Array, b: (i: number) => Float64Array, n: number) => Array.from({ length: 60 + n }, (_, i) => mix(a(i), b(i), Math.min(1, Math.max(0, (i - 29) / (n + 1)))));
+  const one = (i: number) => look(0.9, i), two = (i: number) => look(2.3, i), black = () => new Float64Array(220).fill(16);
+  it("finds the middle and the end of a dissolve and of a fade", () => {
+    for (const [name, a, b] of [["dissolve", one, two], ["to black", one, black], ["from black", black, two]] as const) for (const n of [8, 20, 45]) {
+      const f = nextFade(change(a, b, n), 30);
+      expect(Math.abs(f!.mid - 29 - n / 2), `${name} ${n}: middle`).toBeLessThanOrEqual(Math.max(2, n / 5));
+      if (name === "to black") expect(f!.end, `${name} ${n}: no shot after it`).toBeNull();
+      else expect(Math.abs(f!.end! - 30 - n), `${name} ${n}: end`).toBeLessThanOrEqual(Math.max(3, n / 3));
+    }
+  });
+  it("names the next shot once it is faded in, and none when the frames end first", () => {
+    const out = change(one, black, 15), back = change(black, two, 15);
+    // Black from 45 to 105, all there from 121.
+    expect(Math.abs(nextFade([...out, ...back], 30)!.end! - 121)).toBeLessThanOrEqual(5);
+    // Straight out of black.
+    expect(nextFade([...out, ...Array.from({ length: 30 }, (_, i) => mix(two(i), two(i), 0))], 30)!.end).toBe(75);
+    // Not quite through the dissolve.
+    expect(nextFade(change(one, two, 20).slice(0, 51), 30)).toMatchObject({ end: null });
+  });
+  it("sees through grain at any frame rate", () => {
+    let seed = 7;
+    const grain = (l: Uint8Array) => Uint8Array.from(l, (v) => v + ((seed = (seed * 16807) % 2147483647) % 17) - 8);
+    for (const fps of [24, 30, 60, 120]) {
+      const n = fps, looks = change((i) => look(0.9, (i * 30) / fps), (i) => look(2.3, (i * 30) / fps), n).map(grain);
+      expect(Math.abs(nextFade(looks, fps)!.mid - 29 - n / 2), `${fps} fps`).toBeLessThanOrEqual(n / 5);
+    }
+  });
+  it("finds it as well at 60 frames a second, and the first of two", () => {
+    expect(Math.abs(nextFade(change(one, two, 40), 60)!.mid - 49)).toBeLessThanOrEqual(4);
+    expect(Math.abs(nextFade([...change(one, two, 20), ...change(two, one, 20)], 30)!.mid - 39)).toBeLessThanOrEqual(4);
+  });
+  it("sees none in a still or moving shot, a light that comes on, a cut or a flash that fades", () => {
+    const still = Array.from({ length: 80 }, (_, i) => mix(one(i), one(i), 0));
+    const pan = Array.from({ length: 80 }, (_, i) => mix(look(0.9, i * 40), look(0.9, i * 40), 0));
+    const light = Array.from({ length: 80 }, (_, i) => Uint8Array.from(one(i), (v) => v * (0.4 + 0.6 * Math.min(1, Math.max(0, (i - 30) / 15)))));
+    const cut = [...still.slice(0, 40), ...still.map((_, i) => mix(two(i), two(i), 0)).slice(40)];
+    const flash = still.map((l, i) => (i < 30 ? l : mix(new Float64Array(220).fill(240), Float64Array.from(l), Math.min(1, (i - 30) / 15))));
+    for (const [name, looks] of Object.entries({ still, pan, light, cut, flash, none: [], short: still.slice(0, 3) })) expect(nextFade(looks, 30), name).toBeNull();
   });
 });
 

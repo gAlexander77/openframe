@@ -55,12 +55,16 @@ async (page) => {
         return read(g.getImageData(0, 0, bmp.width, bmp.height));
       };
       const still = await api.still(0.4);
-      return { viewer: read(api.pixels(640)), still: still.url ? await picture(still.url) : still };
+      // The library's, small and squeezed as a JPEG or WebP.
+      let img;
+      for (let i = 0; i < 50 && !img; i++) { img = [...document.querySelectorAll(".media-card")].find((c) => c.textContent.includes(name))?.querySelector("img[src]"); if (!img) await new Promise((r) => setTimeout(r, 200)); }
+      return { viewer: read(api.pixels(640)), still: still.url ? await picture(still.url) : still, thumb: img ? await picture(img.src) : null };
     }, name);
     if (!seen) { details[name] = { ok: name !== "hlg.webm", skipped: "this computer does not decode it" }; continue; }
     const ok = (got) => Array.isArray(got) && patches.slice(0, 5).every(([c], n) => c.every((v, i) => Math.abs(got[n][i] - v * 255) <= (n === 4 ? 18 : 5)))
       && got[5].every((v) => v >= 232 && v <= 244) && got[6][1] > got[5][1] + 4 && got[7][1] > got[6][1] + 1;
-    details[name] = { ok: ok(seen.viewer) && ok(seen.still), ...seen };
+    const like = (got) => Array.isArray(got) && got.every((c, n) => c.every((v, i) => Math.abs(v - seen.viewer[n][i]) <= 12));
+    details[name] = { ok: ok(seen.viewer) && ok(seen.still) && like(seen.thumb), ...seen };
   }
   await page.screenshot({ path: "__REPO__/scratch/hdr.png" });
   return { ok: Object.values(details).every((d) => d.ok), details };
