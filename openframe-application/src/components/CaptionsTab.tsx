@@ -4,10 +4,12 @@ import { Captions, Download, Search, Type, Upload, WandSparkles } from "../icons
 import { replaceText } from "../lib/captions";
 import { CAPTION_LOOKS } from "../lib/captionLooks";
 import { runCommand } from "../lib/commands";
+import { TRANSLATOR } from "../lib/speechLanguage";
 import { cancelCaptions, captionClips, exportCaptions, generateCaptions, importCaptions, setCaptionLook, setCaptionsUi, useCaptionsUi } from "../state/captions";
 import { sayRefused } from "../state/lockNotice";
 import { store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
+import { setSpeechLanguage, transcribing, useSpeechLanguage, useTranscriptVersion } from "../state/transcript";
 import { Toggle } from "./inspector/controls";
 import { LookSample } from "./LookSample";
 import { TranscriptCard } from "./TranscriptCard";
@@ -100,14 +102,16 @@ function HighlightWords() {
 export function CaptionsTab() {
   const count = useEditor((s) => captionClips(s.project).length);
   const empty = useEditor((s) => s.project.tracks.every((t) => t.clips.length === 0));
-  const { language, model, replace, oneWord, look, busy } = useCaptionsUi();
+  const { translate, model, replace, oneWord, look, busy } = useCaptionsUi();
+  const language = useSpeechLanguage();
+  useTranscriptVersion();
   const file = useRef<HTMLInputElement>(null);
 
-  const english = language === "english";
-  const models = ASR_MODELS.filter((m) => (english ? true : !m.englishOnly));
+  const english = language === "english", translated = translate && !english;
+  const models = ASR_MODELS.filter((m) => (translated ? m.id === TRANSLATOR : english || !m.englishOnly));
   const chosen = models.find((m) => m.id === model) ?? models[0];
 
-  const run = () => generateCaptions({ model: chosen.id, language: chosen.englishOnly ? null : language || null, replace, oneWord, look });
+  const run = () => generateCaptions({ model: chosen.id, language: chosen.englishOnly ? null : language || null, translate: translated, replace, oneWord, look });
 
   return (
     <div className="cap-panel">
@@ -126,7 +130,7 @@ export function CaptionsTab() {
         <div className="cap-pair">
         <label className="cap-field">
           <span>Spoken language</span>
-          <select className="field" value={language} onChange={(e) => setCaptionsUi({ language: e.target.value })} disabled={!!busy}>
+          <select className="field" value={language} onChange={(e) => setSpeechLanguage(e.target.value)} disabled={!!busy || transcribing()}>
             {LANGUAGES.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
@@ -145,6 +149,13 @@ export function CaptionsTab() {
           </select>
         </label>
         </div>
+        {!english && (
+          <label className="cap-field row">
+            <span>Translate to English</span>
+            <Toggle label="Translate to English" on={translate} onChange={(v) => setCaptionsUi({ translate: v })} />
+          </label>
+        )}
+        {translated && <p className="lib-hint">A first draft: read it before you publish. From Japanese, Korean, Chinese, Hindi and Arabic it often gets the meaning wrong.</p>}
         <label className="cap-field row">
           <span>One word at a time</span>
           <Toggle label="One word at a time" on={oneWord} onChange={(v) => setCaptionsUi({ oneWord: v })} />

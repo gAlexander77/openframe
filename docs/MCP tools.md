@@ -377,7 +377,7 @@ Example:
 
 Hear the speech of a clip (clip_id), or of a recording not placed yet (asset_id, with start and end for a part of it): its sentences with source seconds and the pause after each, and every word. Choose the lines to keep, then cut_ranges from one sentence's end to the next kept one's start. words false answers the sentences alone, much shorter.
 
-Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds and model (default base.en). Times are pulled onto the sound, so they are good to about 0.1 s in clean speech, less under music; check_project names a cut that goes through a word.
+Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds, language and model (default base.en, English). Times are pulled onto the sound, so they are good to about 0.1 s in clean speech, less under music; check_project names a cut that goes through a word.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -385,6 +385,7 @@ Hear a video or audio clip's speech on this machine (Whisper) and return what is
 | `asset_id` | string |  | Instead of a clip: a file in the project, read before any of it is placed (to choose make_short's start and end) |
 | `start` | number |  | With asset_id: source seconds to read from; default 0 (0..) |
 | `end` | number |  | With asset_id: source seconds to read to; default the file's end (0..) |
+| `language` | string |  | Language spoken, such as es or spanish; auto hears which it is. Default: as the file was last heard, else the app's choice (English until someone changes it) |
 | `words` | boolean |  | false: the sentences alone (default true: every word too) |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
 
@@ -1857,7 +1858,7 @@ Example:
 
 Hear the speech on the timeline and caption it, or place captions you already have. words_per_caption 2 or 3 with look pop suits a short; left out, captions are whole readable lines. captions ([{start, end, text}], timeline seconds) places those instead of listening. Existing captions are replaced unless replace is false. detail full answers every caption. Fix a misheard name with set_caption_look replace_text.
 
-Caption what the people on the timeline say, using local Whisper and the shared source transcript. Cut clips map their words onto the cut timeline. Spoken voiceovers keep their script spelling. One undo step; refuses when no project or no speech is present. Hears only played source windows plus 3 s context per edge. Answers count, track_id, first and last captions, seconds covered, words heard, audio_seconds actually heard, hearing elapsed_seconds and model (default base.en); detail full includes every caption. Reversed and speed-curved speech is currently excluded; flatten it first.
+Caption what the people on the timeline say, using local Whisper and the shared source transcript. Cut clips map their words onto the cut timeline. Spoken voiceovers keep their script spelling. One undo step; refuses when no project or no speech is present. Hears only played source windows plus 3 s context per edge. Answers count, track_id, first and last captions, seconds covered, words heard, audio_seconds actually heard, hearing elapsed_seconds, language and model (default base.en, English); detail full includes every caption. Reversed and speed-curved speech is currently excluded; flatten it first.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -1868,7 +1869,8 @@ Caption what the people on the timeline say, using local Whisper and the shared 
 | `style` | { font, size, color, bold, weight, italic, align, highlight, highlightStyle, pill, case, background, stroke, stroke2, shadow, glow, gradient, accent, letterSpacing, lineHeight, maxWidth, vertical, bend } |  | The text's look; fields left out keep their value (or the default look for new text); its fields are add_text's style (help add_text) |
 | `y` | number |  | Vertical offset from canvas center, a fraction of its height |
 | `look` | "classic" \| "yellow" \| "boxed" \| "pop" \| "neon" \| "boldPunch" \| "pill" \| "serifAccent" \| "quiet" \| "stack" \| "clean" \| "marker" \| "minimal" |  | Caption look, as set_caption_look takes it; style and y override it |
-| `language` | string |  | Speech language (default en, English); choose a multilingual model for other languages |
+| `language` | string |  | Language spoken, such as es or spanish; auto hears which it is. Default: as the file was last heard, else the app's choice (English until someone changes it) |
+| `translate` | boolean |  | Write the captions in English whatever is spoken (default false). Machine translation: read it before it is published |
 | `model` | "onnx-community/whisper-tiny.en_timestamped" \| "onnx-community/whisper-base.en_timestamped" \| "onnx-community/whisper-small.en_timestamped" \| "onnx-community/whisper-base_timestamped" \| "onnx-community/whisper-small_timestamped" |  | Whisper model offered by the Captions panel; default balanced English (base.en). Accurate English (small.en) is available for consequential word errors; review names and technical vocabulary |
 | `track_ids` | string[] |  | Only speech on these tracks; default audible tracks except music and effects roles |
 | `detail` | "summary" \| "full" |  | full answers every caption's text, start and end; default summary |

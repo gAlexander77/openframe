@@ -21,7 +21,8 @@ import { analyzeFillers } from "./ai";
 import { runCommand } from "../lib/commands";
 import { autoCaptions } from "./captions";
 import { projectWork } from "./projectWork";
-import { clipTranscript, hearAsset } from "./transcript";
+import { clipTranscript, hearAsset, setSpeechLanguage } from "./transcript";
+import { TRANSCRIPT_MODEL, TRANSLATOR } from "../lib/speechLanguage";
 
 beforeEach(() => { vi.clearAllMocks(); state.edits = 0; projectWork.open(); });
 it("hears only a requested clip window and reuses that window without treating the rest of a VOD as heard", async () => {
@@ -77,6 +78,52 @@ it("auto captions maps cut source words, applies only the new look, and edits on
   expect(added.style.highlight).toBeDefined();
   expect(added.wordTimes).toHaveLength(2);
   expect(added.transform.y).toBe(-0.2);
+});
+
+it("translated captions are not kept as what was said, and any language is heard for itself", async () => {
+  const p = createProject();
+  const asset = { id: "spanish-source", kind: "audio" as const, name: "charla.wav", src: "charla.wav", duration: 3, hasAudio: true, hasVideo: false };
+  const clip = clipForAsset(asset, 0, p.fps), hears = () => vi.mocked(transcribePcm).mock.calls.at(-1)![2];
+  state.project = { ...p, assets: [asset], tracks: [{ ...createTrack("audio", "Interview"), role: "dialog", clips: [clip] }] };
+  vi.mocked(transcribePcm).mockResolvedValueOnce([{ text: " Good", start: 0.2, end: 0.6 }, { text: " morning.", start: 0.6, end: 1.2 }]);
+  const english = await autoCaptions("", { translate: true, detail: "full" });
+  expect(english.captions!.map((c) => c.text)).toEqual(["Good morning."]);
+  expect(hears()).toMatchObject({ model: TRANSLATOR, language: null, translate: true });
+  // What was said is heard for itself: the translation is not taken for it.
+  vi.mocked(transcribePcm).mockResolvedValueOnce([{ text: " Buenos", start: 0.2, end: 0.6 }, { text: " días.", start: 0.6, end: 1.2 }]);
+  const said = await autoCaptions("", { language: "auto", detail: "full" });
+  expect(said.captions!.map((c) => c.text)).toEqual(["Buenos días."]);
+  expect(hears()).toMatchObject({ language: null });
+  expect(hears().model).not.toContain(".en");
+  expect(hears().translate).toBeFalsy();
+  // A named language is another hearing than a guessed one.
+  vi.mocked(transcribePcm).mockResolvedValueOnce([{ text: " Hola.", start: 0.2, end: 0.6 }]);
+  await autoCaptions("", { language: "es", detail: "full" });
+  expect(hears()).toMatchObject({ language: "es" });
+  await expect(autoCaptions("", { translate: true, language: "auto", model: TRANSCRIPT_MODEL })).rejects.toThrow(/only English/);
+});
+
+it("a file heard in its own language stays so for captions and fillers, until the choice changes", async () => {
+  const p = createProject();
+  const asset = { id: "own-language", kind: "audio" as const, name: "charla.wav", src: "charla.wav", duration: 3, hasAudio: true, hasVideo: false };
+  const clip = clipForAsset(asset, 0, p.fps), calls = () => vi.mocked(transcribePcm).mock.calls;
+  state.project = { ...p, assets: [asset], tracks: [{ ...createTrack("audio", "Interview"), role: "dialog", clips: [clip] }] };
+  vi.mocked(transcribePcm).mockImplementationOnce(async (_pcm, _at, hear) => {
+    hear.last = "es"; // told by ear, as the engine writes it
+    return [{ text: " Buenos", start: 0.2, end: 0.6 }, { text: " días.", start: 0.6, end: 1.2 }];
+  });
+  expect(await clipTranscript(clip.id, { language: "auto" })).toMatchObject({ language: "es", cached: false });
+  const before = calls().length;
+  expect((await autoCaptions("", { detail: "full" })).captions!.map((c) => c.text)).toEqual(["Buenos días."]);
+  await analyzeFillers(clip.id);
+  expect(calls().length).toBe(before);
+  setSpeechLanguage("french");
+  await clipTranscript(clip.id);
+  expect(calls().length).toBe(before + 1);
+  expect(calls().at(-1)![2]).toMatchObject({ language: "french", model: expect.not.stringContaining(".en_") });
+  setSpeechLanguage("english");
+  await clipTranscript(clip.id);
+  expect(calls().at(-1)![2]).toMatchObject({ language: null, model: TRANSCRIPT_MODEL });
 });
 
 it("auto captions keeps the script spelling and clips to a requested stretch", async () => {

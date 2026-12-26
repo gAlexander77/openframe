@@ -4,8 +4,8 @@
 // produce the same clips.
 
 import { useSyncExternalStore } from "react";
-import { ASR_MODELS, transcribeTimeline, type TranscribeProgress } from "../engine/transcribe";
-import { captionReading, currentCaptions, type Caption, DEFAULT_LINES, growToRead, parseSubtitles, toSrt, toVtt, readableCaptions, wordsToCaptions } from "../lib/captions";
+import { ASR_MODELS, transcribeTimeline, type Hear, type TranscribeProgress } from "../engine/transcribe";
+import { captionReading, currentCaptions, type Caption, DEFAULT_LINES, dropPhantoms, growToRead, parseSubtitles, toSrt, toVtt, readableCaptions, wordsToCaptions } from "../lib/captions";
 import { lookWords } from "../lib/captionLooks";
 import { checkProject } from "../lib/designCheck";
 import { LockedTrackError, runCommand } from "../lib/commands";
@@ -13,7 +13,7 @@ import { trackRole, assetsOf } from "../lib/audioRoles";
 import { movedWords, timelineWords } from "../lib/transcript";
 import * as ops from "../lib/project/ops";
 import { framesToSeconds } from "../lib/time";
-import { hearClip, speechClips } from "./transcript";
+import { hearClip, speechClips, translateClip } from "./transcript";
 import { withScripts } from "../lib/scriptWords";
 import { CAPTION_LOOKS } from "../lib/captionLooks";
 import type { Project, TextStyle } from "../lib/project/types";
@@ -52,8 +52,8 @@ export function setCaptionLook(look: string) {
 
 /** The Captions tab's choices, and its job while one runs: here rather than
  * in the tab, which is gone while another one shows. */
-interface CaptionsUi { language: string; model: string; replace: boolean; oneWord: boolean; look: string; busy: TranscribeProgress | null }
-let ui: CaptionsUi = { language: "english", model: ASR_MODELS[1].id, replace: true, oneWord: false, look: captionLook(), busy: null };
+interface CaptionsUi { translate: boolean; model: string; replace: boolean; oneWord: boolean; look: string; busy: TranscribeProgress | null }
+let ui: CaptionsUi = { translate: false, model: ASR_MODELS[1].id, replace: true, oneWord: false, look: captionLook(), busy: null };
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -90,7 +90,7 @@ function addStyled(p: Project, captions: Caption[], replace: boolean, args: Reco
  * after it. */
 const lockedCaptions = (p: Project) => p.tracks.find((t) => t.locked && t.clips.some((c) => c.type === "text" && c.caption));
 
-export async function generateCaptions(opts: { model: string; language: string | null; replace: boolean; oneWord?: boolean; look?: string }) {
+export async function generateCaptions(opts: Hear & { replace: boolean; oneWord?: boolean; look?: string }) {
   if (running) return;
   const locked = opts.replace && lockedCaptions(store.get().project);
   if (locked) return sayRefused(new LockedTrackError(locked, "add_captions"), "");
@@ -112,7 +112,7 @@ export async function generateCaptions(opts: { model: string; language: string |
     signal.throwIfAborted();
     // A voice line read from a script (add_voiceover, text to speech) says
     // its script: Whisper only times it (ADR-092).
-    const said = withScripts(project, heard);
+    const real = dropPhantoms(heard), said = opts.translate ? real : withScripts(project, real);
     const now = store.get();
     if (now.nest.map((e) => e.id).join() !== nest.map((e) => e.id).join())
       return void toast("Captions weren't added: another timeline was opened while they were made. Generate them again on the one you want captioned.", "error", 12000, { label: "Generate here", run: () => void generateCaptions(opts) });
@@ -186,7 +186,7 @@ export function styleAllCaptions(style: TextStyle, y: number) {
 
 /** Agent captions use the same source hearing as transcript editing, then
  * map each piece separately: no caption spans a removed source window. */
-export async function autoCaptions(_target: string, opts: { replace?: boolean; words_per_caption?: number; start?: number; end?: number; style?: Partial<TextStyle>; y?: number; look?: string; model?: string; language?: string; track_ids?: string[]; detail?: string } = {}) {
+export async function autoCaptions(_target: string, opts: { replace?: boolean; words_per_caption?: number; start?: number; end?: number; style?: Partial<TextStyle>; y?: number; look?: string; model?: string; language?: string; translate?: boolean; track_ids?: string[]; detail?: string } = {}) {
   const p = store.get().project, signal = projectWork.capture();
   const locked = opts.replace !== false && lockedCaptions(p);
   if (locked) throw new LockedTrackError(locked, "auto_captions");
@@ -199,17 +199,13 @@ export async function autoCaptions(_target: string, opts: { replace?: boolean; w
     const tracks = p.tracks.filter((t) => !t.muted && (opts.track_ids ? opts.track_ids.includes(t.id) : !["music", "effects"].includes(trackRole(t, assetsOf(p)) ?? "")));
     const clips = tracks.flatMap((t) => speechClips(p, t)).filter((c) => !c.disabled && c.volume > 0 && framesToSeconds(c.start, p.fps) < end && framesToSeconds(c.start + c.duration, p.fps) > start);
     if (!clips.length) throw new Error("Nothing on the selected timeline tracks has speech (muted, reversed and speed-curved clips are excluded)");
-    const language = opts.language === "English" ? "en" : opts.language ?? "en";
-    const model = opts.model ?? (language === "en" || language === "english" ? undefined : "onnx-community/whisper-base_timestamped");
-    // The default English model (base.en) refuses a language: name one only
-    // for a multilingual model.
-    const english = model === undefined || /\.en(_|$)/.test(model);
+    const translate = opts.translate === true;
     const caps: Caption[] = [];
     let heard = 0, audio_seconds = 0, elapsed_seconds = 0;
-    let heardModel = model ?? "onnx-community/whisper-base.en_timestamped";
+    let heardModel = "", language: string | undefined;
     for (const [i, c] of clips.entries()) {
-      const hearing = await hearClip(p, c, { model, language: english ? null : language, start, end }, signal, s => updateToast(notice, { progress: (i + s.progress) / clips.length, text: `${s.stage}: captions for clip ${i + 1} of ${clips.length}` }));
-      audio_seconds += hearing.audio_seconds; elapsed_seconds += hearing.elapsed_seconds; heardModel = hearing.model;
+      const hearing = await (translate ? translateClip : hearClip)(p, c, { model: opts.model, language: opts.language, start, end }, signal, s => updateToast(notice, { progress: (i + s.progress) / clips.length, text: `${s.stage}: captions for clip ${i + 1} of ${clips.length}` }));
+      audio_seconds += hearing.audio_seconds; elapsed_seconds += hearing.elapsed_seconds; heardModel = hearing.model; language = hearing.language;
       const words = timelineWords(p, c, hearing.words, start, end);
       heard += words.length;
       const limit = Math.min(end, framesToSeconds(c.start + c.duration, p.fps));
@@ -236,6 +232,6 @@ export async function autoCaptions(_target: string, opts: { replace?: boolean; w
     } catch {
       // The captions are made; a check that cannot run (a timeline with no main track) says nothing.
     }
-    return { audio_seconds, elapsed_seconds, model: heardModel, readability, count: made.length, track_id: made[0].track_id, first: brief(made[0]), last: brief(made.at(-1)!), seconds: +made.reduce((n, c) => n + c.end - c.start, 0).toFixed(3), words: heard, ...(overlaps.length ? { overlaps } : {}), ...(opts.detail === "full" ? { captions: made.map(brief) } : {}) };
+    return { audio_seconds, elapsed_seconds, model: heardModel, language, readability, count: made.length, track_id: made[0].track_id, first: brief(made[0]), last: brief(made.at(-1)!), seconds: +made.reduce((n, c) => n + c.end - c.start, 0).toFixed(3), words: heard, ...(overlaps.length ? { overlaps } : {}), ...(opts.detail === "full" ? { captions: made.map(brief) } : {}) };
   } finally { dismiss(notice); }
 }

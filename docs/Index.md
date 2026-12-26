@@ -641,3 +641,4 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-182 HDR footage is converted as it leaves the decoder]] - one place for HLG and PQ, and the curve that keeps skin as recorded.
 - [[ADR-186 A pinned title can grow with its subject, and a dissolve ends the shot]] - size and angle by choice, and how a dissolve is told from movement.
 - [[ADR-187 The export dialog makes the other shapes too]] - one folder asked for once, and why it is the desktop's.
+- [[ADR-188 Captions hear which language is spoken, and can translate it]] - why "Detect automatically" always wrote English, and what a translation is worth in each language.

@@ -13,24 +13,31 @@ import { hasBeats } from "../lib/montage";
 import { aiStore, anglesNow, cutToBeat, hitTheBeats, montageSources, punchIn, punchScope, switchAngle, duckUnderSpeech, markBeats, NEEDS, normalizeLoudness, reduceNoise, reframeClip, reframeScope, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, deflickerClip, syncAudio, targetFor, useAi, type AiSettings, type ToolId } from "../state/ai";
 import { LEVELS, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { store, useEditor } from "../state/store";
+import { heardAsEnglish } from "../state/transcript";
 import "./ai-tools.css";
 import { HighlightsCard } from "./HighlightsCard";
 
 type Icon = typeof Film;
 
+/** Each tool with what its card is set to: a call that says nothing gets the
+ * defaults, since an agent cannot see the cards. */
+const card = () => aiStore.get().settings;
 const RUN: Record<ToolId, () => Promise<unknown>> = {
-  silences: () => removeSilences(),
-  fillers: () => removeFillers(),
-  scenes: () => splitScenes(),
-  beats: () => markBeats(),
-  loudness: () => normalizeLoudness(),
-  ducking: () => duckUnderSpeech(),
-  denoise: () => reduceNoise(undefined, aiStore.get().settings.denoise),
-  stabilize: () => stabilizeClip(),
+  silences: () => removeSilences(undefined, card().silences),
+  fillers: () => {
+    const on = targetFor("fillers"); // The card's models know only English.
+    return removeFillers(undefined, typeof on !== "string" && heardAsEnglish(on.asset.id) ? card().fillers : {});
+  },
+  scenes: () => splitScenes(undefined, card().scenes),
+  beats: () => markBeats(undefined, card().beats),
+  loudness: () => normalizeLoudness(undefined, card().loudness),
+  ducking: () => duckUnderSpeech(undefined, card().ducking),
+  denoise: () => reduceNoise(undefined, card().denoise),
+  stabilize: () => stabilizeClip(undefined, card().stabilize),
   deflicker: () => deflickerClip(),
   cutout: () => removeBackground(),
-  sync: () => syncAudio(),
-  reframe: () => reframeClip(undefined, { clipIds: reframeScope().ids, zoom: aiStore.get().settings.reframe.zoom }),
+  sync: () => syncAudio(undefined, { muteCamera: card().sync.camera === "mute" }),
+  reframe: () => reframeClip(undefined, { clipIds: reframeScope().ids, ...card().reframe }),
 };
 
 export function AiToolsTab() {

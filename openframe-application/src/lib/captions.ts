@@ -13,8 +13,29 @@ export interface Word {
 }
 
 /** What Whisper writes where nobody speaks (music, wind, room tone): the
- * sign-offs of the subtitles it learned from. */
-const PHANTOMS = new Set(["you", "thanks", "thank you", "thanks for watching", "thank you for watching", "bye", "music"]);
+ * sign-offs and credits of the subtitles it learned from, in each language
+ * as measured (ADR-188). */
+const PHANTOMS = new Set(["you", "thanks", "thank you", "thanks for watching", "thank you for watching", "bye", "music",
+  "adiós", "ciao", "swr", "tv", "tv gelderland", "音楽", "ご視聴ありがとうございました", "さようなら、また次の動画でお会いしましょう", "字幕製作人", "字幕製作曲", "구독과 좋아요 부탁드립니다", "субтитры"]);
+
+/** A word or a phrase of up to four said six times and more in a row, or letters
+ * eight times and more inside a word: a loop Whisper falls into over music.
+ * Three are kept, so nothing that was sung or laughed is lost. */
+function withoutLoops<W extends Word>(words: W[]): W[] {
+  const out: W[] = [];
+  const key = words.map((w) => w.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
+  for (let i = 0; i < words.length; ) {
+    let end = 0, size = 0;
+    for (let n = 1; n <= 4 && !end; n++) {
+      let j = i + n;
+      while (j < words.length && key[j] === key[j - n]) j++;
+      if (j - i >= n * 6) { end = j; size = n; }
+    }
+    out.push(...words.slice(i, end ? i + size * 3 : i + 1));
+    i = end || i + 1;
+  }
+  return out.map((w) => { const text = w.text.replace(/(\p{L}{1,4}?)\1{7,}/gu, "$1$1$1"); return text === w.text ? w : { ...w, text }; });
+}
 
 /**
  * Words without the phantoms: a lone "you", "Thanks." or "Thank you." with
@@ -27,14 +48,15 @@ const PHANTOMS = new Set(["you", "thanks", "thank you", "thanks for watching", "
  */
 export function dropPhantoms<W extends Word>(words: W[], gap = 3): W[] {
   const mark = (t: string) => /[♪♫[(*]/.test(t) && /^(music|applause|blank_audio|silence)?$/i.test(t.replace(/[♪♫[\]()*\s.]/g, ""));
-  const said = words.filter((w) => !mark(w.text));
+  const said = withoutLoops(words).filter((w) => !mark(w.text));
   const out: W[] = [];
   for (let i = 0; i < said.length; ) {
     let j = i + 1;
     while (j < said.length && said[j].start - said[j - 1].end < gap) j++;
     const run = said.slice(i, j);
-    const text = run.map((w) => w.text).join(" ").toLowerCase().replace(/[^a-z ]+/g, "").replace(/\s+/g, " ").trim();
-    if (!PHANTOMS.has(text)) out.push(...run);
+    const text = run.map((w) => w.text).join(" ").toLowerCase().replace(/[^\p{L}\p{N}、 ]+/gu, "");
+    // A lone "..." says nothing, and neither does the year of a credit.
+    if (/[\p{L}\p{N}]/u.test(text) && !PHANTOMS.has(text.replace(/\b20\d\d\b/g, "").replace(/\s+/g, " ").trim())) out.push(...run);
     i = j;
   }
   return out;

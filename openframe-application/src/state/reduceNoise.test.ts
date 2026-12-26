@@ -10,7 +10,10 @@ vi.mock("./store", () => ({ store: { subscribe: () => () => {}, get: () => ({ pr
 vi.mock("./actions", () => ({ edit: (_label: string, fn: (p: Project) => Project) => void (state.project = fn(state.project)) }));
 vi.mock("./toast", () => ({ toast: () => "toast", updateToast: () => {}, dismiss: () => {} }));
 vi.mock("../platform", () => ({ platform: {} }));
-vi.mock("../engine/analyze", () => ({ pcmBlocks: vi.fn(), decodePcm: vi.fn(async () => ({ rate: 48000, first: 0, total: 1, channels: [new Float32Array(1)] })) }));
+vi.mock("../engine/analyze", () => ({
+  // Four seconds of a tone with half a second of nothing in the middle.
+  decodeMono: vi.fn(async (_a: unknown, _from: number, _to: number, rate: number) => Float32Array.from({ length: rate * 4 }, (_, i) => (i > rate * 1.75 && i < rate * 2.25 ? 0 : 0.3 * Math.sin(i / 3)))),
+  pcmBlocks: vi.fn(), decodePcm: vi.fn(async () => ({ rate: 48000, first: 0, total: 1, channels: [new Float32Array(1)] })) }));
 vi.mock("../engine/denoise", () => ({ VOICE_MODEL_SIZE: "9 MB", denoiseWav: vi.fn(async () => new Uint8Array(46)), voiceWav: vi.fn(async () => ({ parts: ["x"], share: 0.5 })) }));
 vi.mock("./media", () => ({
   adoptAndImport: vi.fn(async ([file]: File[]) => {
@@ -22,7 +25,7 @@ vi.mock("./media", () => ({
 
 import { denoiseWav, voiceWav } from "../engine/denoise";
 import { expandGroups } from "../lib/project/groups";
-import { aiStore, reduceNoise } from "./ai";
+import { aiStore, analyzeSilences, reduceNoise } from "./ai";
 import { projectWork } from "./projectWork";
 
 const clips = () => state.project.tracks.flatMap((t) => t.clips);
@@ -54,6 +57,13 @@ it("takes the defaults when it is not told, whatever the card is set to, and say
   expect(vi.mocked(voiceWav).mock.calls[1].slice(1, 3)).toEqual(["background", 0.75]);
   expect(await reduceNoise(plain.clipId, { remove: "steady" })).toMatchObject({ removed: "steady", strength: 0.75 });
   expect(denoiseWav).toHaveBeenCalledTimes(1);
+});
+
+it("every tool does: a card set to long pauses does not hide a short one from an agent", async () => {
+  aiStore.setSettings("silences", { minSilence: 2 });
+  expect((await analyzeSilences(video.id)).ranges).toHaveLength(1);
+  expect((await analyzeSilences(video.id, aiStore.get().settings.silences)).ranges).toHaveLength(0);
+  aiStore.resetSettings("silences");
 });
 
 it("changes only where the sound comes from: its look, length and link to the picture stay", async () => {

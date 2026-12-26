@@ -38,7 +38,7 @@ was written, a voiceover recorder was in progress; it shipped in
 `601d895`, so build-order item 3 is done.
 
 **Checked again on 2026-12-25,** row by row against the code: of 95 rows that
-said "no" or "partial", 51 now read "yes", 23 "partial" and 21 "no". The
+said "no" or "partial", 51 now read "yes", 24 "partial" and 20 "no". The
 survey's own text below the tables is as it was.
 
 **Updated the same evening.** Rows shipped later on 2026-10-16 now read
@@ -237,7 +237,7 @@ Text styling is the Text tab in `Inspector.tsx`. Rasterizing is in
 | Word-by-word highlight (karaoke) and single-word captions | C P R | yes: word highlight, and One word at a time in the Captions tab | — | Keep `words: {f, d}[]` on caption clips; `engine/text.ts` highlights the active word; add caption templates. Premiere 26.3 added single-word captions and Resolve 20 added animated subtitles, so this is now table stakes. |
 | Filler-word detection and removal | C P | yes: "um", "hmm", "ah" (Whisper drops "uh"; [[Filler words]]) | — | Whisper words plus a filler list, removed with `cut_ranges`. Add it as a card in the AI tools tab. |
 | Transcript-based editing | C P R V | yes: Captions tab > Edit by transcript, `get_transcript` | — | A transcript panel; deleting words maps to `cut_ranges`. L. |
-| Translate captions / bilingual captions | C P | no | P1 | Whisper `task: "translate"` gives English cheaply (S). Other targets need a local MT model (NLLB/Marian ONNX, L). Bilingual = a second caption track. |
+| Translate captions / bilingual captions | C P | partial | P1 | To English since 2026-12-25 (ADR-188), by Whisper. Other targets need a local MT model (NLLB/Marian ONNX, L). Both languages at once is not offered. |
 | Caption find and replace | C P R | yes (`replace_caption_text`) | — | Pure function in `lib/captions.ts`. |
 | Keyword highlight, AI emojis | C | partial: Highlight words in the Captions tab, and edit styles pick numbers and strong words by themselves (ADR-158); no emojis | P2 | Emojis could come from the sticker tags, matched against the key words. S. |
 | Saved text styles (save a title's look, reuse it) | C P | yes: Text tab > Saved styles (2026-10-17) | — | Added by the everyday-gaps pass; kept per viewer like effect presets, not in the project. |

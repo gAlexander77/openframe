@@ -84,9 +84,12 @@ export function TranscriptCard() {
             Cancel
           </button>
         ) : (
-          <button className="btn primary cap-wide" onClick={() => void transcribeTrack(track.id)}>
-            <ScrollText size={15} /> Transcribe {unheard === 1 ? "1 clip" : `${unheard} clips`}
-          </button>
+          <>
+            <button className="btn primary cap-wide" onClick={() => void transcribeTrack(track.id)}>
+              <ScrollText size={15} /> Transcribe {unheard === 1 ? "1 clip" : `${unheard} clips`}
+            </button>
+            <p className="lib-hint">Listens for the spoken language chosen under Auto captions.</p>
+          </>
         ))}
       {texts.some(([, w]) => w?.length) && (
         <>

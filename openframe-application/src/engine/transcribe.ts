@@ -11,6 +11,7 @@ import { monotonicWords, quietCuts, rms10ms, type Word } from "../lib/captions";
 import { projectDuration } from "../lib/project/ops";
 import type { Project } from "../lib/project/types";
 import { framesToSeconds } from "../lib/time";
+import { SURE, type HeardLanguage } from "../lib/speechLanguage";
 import { onSound } from "../lib/transcript";
 import { workerRequest } from "../lib/workerRequest";
 import { scheduleAudio } from "./audio";
@@ -65,13 +66,26 @@ export interface TranscribeProgress {
   progress: number;
 }
 
+/** How to listen. Without a language, a model for any language tells for itself
+ * which is spoken, in each stretch of up to 28 s; `translate` writes English
+ * whatever it is. */
+export interface Hear {
+  model: string;
+  language: string | null;
+  translate?: boolean;
+  /** The language last heard for sure, which decides a stretch too short to
+   * tell. Written here as it is heard, so one listening shares one `Hear`. */
+  last?: string;
+}
+
 /** Recognize the timeline's speech; words come back in timeline seconds. */
 export async function transcribeTimeline(
   p: Project,
-  opts: { model: string; language: string | null },
+  opts: Hear,
   onProgress: (s: TranscribeProgress) => void,
   signal?: AbortSignal,
 ): Promise<Word[]> {
+  opts = { ...opts };
   onProgress({ stage: "mixing", progress: 0 });
   const end = framesToSeconds(projectDuration(p), p.fps), words: Word[] = [];
   for (let at = 0; at < end; at += 60) {
@@ -89,7 +103,7 @@ export async function transcribeTimeline(
 export async function transcribePcm(
   pcm: Float32Array,
   offset: number,
-  opts: { model: string; language: string | null },
+  opts: Hear,
   onProgress: (s: TranscribeProgress) => void,
   signal?: AbortSignal,
 ): Promise<Word[]> {
@@ -112,7 +126,8 @@ export async function transcribePcm(
       let peak = 0;
       for (let j = 0; j < slice.length; j += 32) peak = Math.max(peak, Math.abs(slice[j]));
       if (peak < 0.01) continue;
-      const r = await call<{ words: Word[] }>({ type: "transcribe", audio: slice, language: opts.language, offset: offset + bounds[i] }, undefined, [slice.buffer]);
+      const r = await call<{ words: Word[]; heard?: HeardLanguage | null }>({ type: "transcribe", audio: slice, language: opts.language, last: opts.last, translate: opts.translate, offset: offset + bounds[i] }, undefined, [slice.buffer]);
+      if (r.heard && r.heard.sure >= SURE) opts.last = r.heard.language;
       words.push(...r.words);
     }
     onProgress({ stage: "transcribing", progress: 1 });

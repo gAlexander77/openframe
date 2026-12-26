@@ -831,7 +831,10 @@ turn on **One word at a time** before generating.
 
 **Caption a voice:** pick a **Look** at the top of the Captions tab; the
 captions you generate are made in it, and picking another restyles the ones
-you have. **Highlight words**, under the looks, colors the words you list in
+you have. If the speech is not English, pick its language, or **Detect
+automatically**. **Translate to English** then writes the captions in English
+(249 MB once). Read them before you publish: names and numbers go wrong, and
+from Japanese, Korean, Chinese, Hindi and Arabic the meaning often does. **Highlight words**, under the looks, colors the words you list in
 every caption that says them. **Generate captions** hears the
 timeline on this computer. A voice made by the app (Text to speech, or an
 agent's voiceover) is captioned in the words it was given to read, at the

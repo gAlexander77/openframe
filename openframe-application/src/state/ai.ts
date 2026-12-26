@@ -357,7 +357,7 @@ export interface SilenceAnalysis {
 /** Silent ranges of a clip's source window, in source seconds. */
 export async function analyzeSilences(clipId?: Id, opts: Partial<SilenceSettings> = {}): Promise<SilenceAnalysis> {
   const { clip, asset } = resolve("silences", clipId);
-  const o = { ...state.settings.silences, ...opts };
+  const o = { ...DEFAULT_AI_SETTINGS.silences, ...opts };
   return job("silences", clip, `Finding silences in ${asset.name}`, async (progress, signal) => {
     const [from, to] = windowOf(clip);
     const pcm = await decodeMono(asset, from, to, SILENCE_RATE, progress, signal);
@@ -375,7 +375,7 @@ export interface SceneAnalysis {
 /** Scene cuts inside a clip's source window, in source seconds. */
 export async function analyzeScenes(clipId?: Id, opts: Partial<SceneSettings> = {}): Promise<SceneAnalysis> {
   const { clip, asset } = resolve("scenes", clipId);
-  const o = { ...state.settings.scenes, ...opts };
+  const o = { ...DEFAULT_AI_SETTINGS.scenes, ...opts };
   return job("scenes", clip, `Finding scenes in ${asset.name}`, async (progress, signal) => {
     const [from, to] = windowOf(clip);
     const { times, scores } = await frameScores(asset, from, to, {}, progress, signal);
@@ -632,7 +632,7 @@ export async function analyzeFillers(clipId?: Id, opts: Partial<FillerSettings> 
   const { clip, asset } = resolve("fillers", clipId);
   return job("fillers", clip, `Listening to ${asset.name}`, async (progress, signal) => {
     const [from, to] = windowOf(clip);
-    const hearing = await hearClip(store.get().project, clip, { model: opts.model ?? state.settings.fillers.model }, signal,
+    const hearing = await hearClip(store.get().project, clip, { model: opts.model }, signal,
       (s) => progress(s.progress, s.stage === "downloading" ? "Downloading the speech model" : "Finding filler words"));
     const { words, ...metrics } = hearing;
     const ranges = fillerRanges(words)
@@ -677,7 +677,7 @@ export interface SceneEdit extends SceneAnalysis {
 export async function splitScenes(clipId?: Id, opts: Partial<SceneSettings> = {}): Promise<SceneEdit> {
   const signal = projectWork.capture();
   const id = resolve("scenes", clipId).clip.id;
-  const o = { ...state.settings.scenes, ...opts };
+  const o = { ...DEFAULT_AI_SETTINGS.scenes, ...opts };
   const res = await analyzeScenes(id, o);
   signal.throwIfAborted();
   const clip = stillThere(id);
@@ -716,7 +716,7 @@ export interface BeatEdit {
  * markers follow the clip and replace its earlier Beat markers.
  */
 export async function markBeats(clipId?: Id, opts: Partial<BeatSettings> = {}): Promise<BeatEdit> {
-  const every = Math.max(1, opts.every ?? state.settings.beats.every);
+  const every = Math.max(1, opts.every ?? DEFAULT_AI_SETTINGS.beats.every);
   const song = await readSong(clipId, {});
   const fps = store.get().project.fps;
   const mapped = mapMusic(song.m, song.clip, fps, song.from);
@@ -871,7 +871,7 @@ export async function normalizeLoudness(clipIds?: Id[], opts: Partial<LoudnessSe
   // A delivery spec names the target and the true-peak ceiling (ADR-061).
   const spec = opts.spec === undefined ? undefined : LOUDNESS_SPECS[opts.spec as SpecId];
   if (opts.spec !== undefined && !spec) throw new Error(`Unknown spec ${opts.spec}: use ${SPEC_IDS.join(", ")}`);
-  const target = spec?.target ?? opts.target ?? state.settings.loudness.target;
+  const target = spec?.target ?? opts.target ?? DEFAULT_AI_SETTINGS.loudness.target;
   const ceilingDb = spec?.maxTruePeak ?? ceilingFor(target);
   const ids = clipIds ?? store.get().selection;
   const targets = ids.map((id) => targetFor("loudness", id)).filter((t): t is Target => typeof t !== "string");
@@ -1074,7 +1074,7 @@ function duckTargets(clipId: Id | undefined, trackId: Id | undefined): Target[] 
 export async function duckUnderSpeech(clipId?: Id, opts: DuckRequest = {}): Promise<DuckEdit> {
   const scope = projectWork.capture();
   const targets = duckTargets(clipId || undefined, opts.track_id || undefined);
-  let depth = opts.depth ?? state.settings.ducking.depth;
+  let depth = opts.depth ?? DEFAULT_AI_SETTINGS.ducking.depth;
   const target = opts.voice_above_music_lu;
   const minLine = opts.min_line_lu;
   const wrong = duckTargetsError(target, minLine, opts.max_line_lu);
@@ -1425,7 +1425,7 @@ function spaced(times: number[]): { from: number; rate: number; times?: number[]
 export async function stabilizeClip(clipId?: Id, opts: { level?: StabilizeLevel | "off" } = {}): Promise<StabilizeEdit> {
   const scope = projectWork.capture();
   const { clip, asset } = resolve("stabilize", clipId);
-  const level = opts.level ?? state.settings.stabilize.level;
+  const level = opts.level ?? DEFAULT_AI_SETTINGS.stabilize.level;
   if (level === "off") {
     store.edit("Remove stabilization", (p) => ops.updateClip(p, clip.id, (c) => {
       const { stabilize: _, ...rest } = c as VideoClip;
@@ -1593,7 +1593,7 @@ export async function syncAudio(clipId?: Id, opts: { videoId?: Id; muteCamera?: 
   if (!vAsset.hasAudio) refuse(`${vAsset.name} has no sound of its own to sync to`);
   const why = syncProblem(p, clip.id, video.id);
   if (why) refuse(why);
-  const muteCamera = opts.muteCamera ?? state.settings.sync.camera === "mute";
+  const muteCamera = opts.muteCamera ?? DEFAULT_AI_SETTINGS.sync.camera === "mute";
   const match = await job("sync", clip, `Syncing ${asset.name} to ${vAsset.name}`, async (progress, signal) => {
     const [vFrom, vTo] = windowOf(video);
     const [aFrom, aTo] = windowOf(clip);
@@ -1726,7 +1726,7 @@ export async function layoutOnSubjects(ids: Id[], { layout, ...options }: { layo
  * the viewer.
  */
 export async function reframeClip(clipId?: Id, opts: ReframeRequest = {}): Promise<ReframeEdit> {
-  const ratio = opts.ratio ?? state.settings.reframe.ratio;
+  const ratio = opts.ratio ?? DEFAULT_AI_SETTINGS.reframe.ratio;
   const p0 = store.get().project;
   const [rw, rh] = ratio === "keep" ? [p0.width, p0.height] : ratio.split(":").map(Number);
   const [width, height] = ratio === "keep" ? [p0.width, p0.height] : canvasSize(rw, rh, Math.min(p0.width, p0.height));

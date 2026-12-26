@@ -24,7 +24,7 @@ import { parseLine } from "../lib/voiceScript";
 import { currentScreen } from "./project";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
-import { TRANSCRIPT_MODEL } from "./transcript";
+import { TRANSCRIPT_MODEL } from "../lib/speechLanguage";
 import { dismiss, toast, updateToast } from "./toast";
 
 const RATE = 16000;

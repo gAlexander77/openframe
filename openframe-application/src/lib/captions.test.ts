@@ -200,12 +200,24 @@ it("drops what the recognizer writes over music, and keeps the same words where 
   const w = (text: string, start: number, end = start + 0.3): Word => ({ text, start, end });
   // A b-roll reel, music only: the blind test's captions read "you" and "Thanks" over the interview.
   expect(dropPhantoms([w("you", 12.6), w("Thanks.", 41), w("♪", 60), w("[Music]", 75), w("Thank", 110), w("you.", 110.4), w("Music", 142.58, 145.96)])).toEqual([]);
+  // Other languages have their own, and a lone "..." is none (measured, ADR-188).
+  expect(dropPhantoms([w("¡Adiós!", 3), w("SWR", 20), w("2020", 20.4), w("ご視聴ありがとうございました", 40), w("...", 60), w("Субтитры", 80)])).toEqual([]);
+  expect(dropPhantoms([w("20", 3), w("Год", 20), w("2020", 20.4)]).map((x) => x.text)).toEqual(["20", "Год", "2020"]);
   // The same words inside speech, or closing it, stay.
   const talk = [w("So", 1), w("thank", 1.4), w("you", 1.8), w("all.", 2.2), w("Thank", 4), w("you.", 4.4)];
   expect(dropPhantoms(talk)).toEqual(talk);
   // A lone word that is not a phantom stays, and so does music that is a word in a sentence.
   const said = [w("Wait.", 3), w("The", 20), w("music", 20.4), w("stopped.", 20.8)];
   expect(dropPhantoms(said)).toEqual(said);
+});
+
+it("a loop over music is cut to three, and what is said twice or sung four times stays", () => {
+  const say = (text: string) => text.split(" ").map((t, i) => ({ text: t, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const left = (text: string) => dropPhantoms(say(text)).map((x) => x.text).join(" ");
+  expect(left("구독, 좋아요, ".repeat(10).trim())).toBe("구독, 좋아요, 구독, 좋아요, 구독, 좋아요,");
+  expect(left("So then " + "a Céu, ".repeat(9) + "and home")).toBe("So then a Céu, a Céu, a Céu, and home");
+  expect(left("アッ" + "ハッ".repeat(60))).toBe("アッハッハッハッ");
+  for (const real of ["very very good", "no no no no no", "la la la la la oh", "hahahaha that is funny"]) expect(left(real)).toBe(real);
 });
 
 it("does not leave a subject alone at the end of a line when a comma offers the break", () => {

@@ -8,12 +8,13 @@ import { retainedBytes } from "../lib/memory";
 
 import { useSyncExternalStore } from "react";
 import { decodeMono } from "../engine/analyze";
-import { transcribePcm } from "../engine/transcribe";
+import { transcribePcm, type Hear, type TranscribeProgress } from "../engine/transcribe";
 import { dropPhantoms, type Word } from "../lib/captions";
 import { runCommand } from "../lib/commands";
+import { hearingOf, isEnglish, TRANSLATOR } from "../lib/speechLanguage";
 import { frameOfSource } from "../lib/project/cut";
 import * as ops from "../lib/project/ops";
-import type { Clip, Id, Project, Track } from "../lib/project/types";
+import type { Asset, Clip, Id, Project, Track } from "../lib/project/types";
 import { merge, missing, speechWindow, wordRanges, wordsIn, type Heard } from "../lib/transcript";
 import { assetWords } from "../lib/scriptWords";
 import { edit } from "./actions";
@@ -22,8 +23,29 @@ import { assetsOf, trackRole } from "../lib/audioRoles";
 import { store } from "./store";
 import { dismiss, toast, updateToast } from "./toast";
 
-/** Base keeps "um" and runs at a third of small's download. */
-export const TRANSCRIPT_MODEL = "onnx-community/whisper-base.en_timestamped";
+const LANGUAGE_KEY = "ve.speechLanguage";
+let chosen = "english";
+try {
+  chosen = localStorage.getItem(LANGUAGE_KEY) ?? chosen;
+} catch {
+  /* storage blocked: English */
+}
+/** The language people speak in the footage, as chosen in the Captions tab;
+ * "" is told by ear. Everything that listens uses it. */
+export const useSpeechLanguage = () => useSyncExternalStore(subscribe, () => chosen);
+export function setSpeechLanguage(language: string) {
+  if (language === chosen) return;
+  chosen = language;
+  try {
+    localStorage.setItem(LANGUAGE_KEY, language);
+  } catch {
+    /* storage blocked: the choice lasts until the app closes */
+  }
+  // Heard as another language, the words are wrong: they are heard again.
+  heard.clear(); models.clear(); languages.clear(); spoken.clear(); changed();
+}
+/** Whether a file is heard as English, by what it was heard in or the choice. */
+export const heardAsEnglish = (assetId: Id) => hearingOf(models.has(assetId) ? { model: models.get(assetId) } : { language: chosen }).model.includes(".en_");
 
 const heard = new Map<Id, Heard>();
 let version = 0;
@@ -83,9 +105,11 @@ export const wordFrame = (p: Project, c: SpeechClip, w: Word) => Math.max(c.star
 /** Model and language belong to the cached source windows. */
 const models = new Map<Id, string>();
 const languages = new Map<Id, string | null>();
+/** The language each file turned out to be in. */
+const spoken = new Map<Id, string>();
 let hearing: Promise<void> = Promise.resolve();
 memoryOwners.register("transcript_words", () => ({ bytes: retainedBytes([heard, models, languages]), count: heard.size, estimated: true }), () => {
-  heard.clear(); models.clear(); languages.clear(); busy?.abort(); hearing = Promise.resolve(); changed();
+  heard.clear(); models.clear(); languages.clear(); spoken.clear(); busy?.abort(); hearing = Promise.resolve(); changed();
 });
 /** What these files were heard to say, to give back after the project
  * changes (which forgets it): make_short opens a new project with a
@@ -102,44 +126,36 @@ export function keepHeard(ids: Id[]): () => void {
   };
 }
 
-export interface Hearing { audio_seconds: number; elapsed_seconds: number; model: string; cached: boolean }
+export interface Hearing { audio_seconds: number; elapsed_seconds: number; model: string; language?: string; cached: boolean }
 
 /** Highlight refinement and clip tools share the same window cache and ASR
  * queue. Words always remain in source seconds. */
-export async function hearWindow(p: Project, assetId: Id, from: number, to: number, signal: AbortSignal, onProgress: (s: import("../engine/transcribe").TranscribeProgress) => void): Promise<Word[]> {
-  await hearAsset(p, assetId, { from, to, model: TRANSCRIPT_MODEL, language: null }, signal, onProgress);
+export async function hearWindow(p: Project, assetId: Id, from: number, to: number, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): Promise<Word[]> {
+  await hearAsset(p, assetId, { from, to }, signal, onProgress);
   return wordsIn(heard.get(assetId)?.words ?? [], from, to);
 }
-export async function hearAsset(p: Project, assetId: Id, opts: { model?: string; language?: string | null; from?: number; to?: number } = {}, signal = projectWork.capture(), onProgress: (s: import("../engine/transcribe").TranscribeProgress) => void = () => {}): Promise<Hearing> {
+export async function hearAsset(p: Project, assetId: Id, opts: { model?: string; language?: string | null; from?: number; to?: number } = {}, signal = projectWork.capture(), onProgress: (s: TranscribeProgress) => void = () => {}): Promise<Hearing> {
   const started = performance.now();
   const asset = ops.getAsset(p, assetId);
   if (!asset?.hasAudio) throw new Error("The media has no speech audio");
   const from = Math.max(0, opts.from ?? 0), to = Math.min(asset.duration, opts.to ?? asset.duration);
-  const model = opts.model ?? models.get(assetId) ?? TRANSCRIPT_MODEL;
-  const language = opts.language === undefined ? languages.get(assetId) ?? null : opts.language;
+  // As it was heard before, unless the caller says how; a voice made here is English.
+  const { model, language } = opts.model !== undefined || opts.language !== undefined ? hearingOf(opts)
+    : models.has(assetId) ? { model: models.get(assetId)!, language: languages.get(assetId) ?? null }
+    : hearingOf({ language: asset.speech ? "english" : chosen });
   const task = hearing.catch(() => {}).then(async () => {
     signal.throwIfAborted();
-    const compatible = models.get(assetId) === model && (languages.get(assetId) ?? "en") === (language ?? "en");
-    if (compatible && !missing(heard.get(assetId), from, to)) return { audio_seconds: 0, elapsed_seconds: (performance.now() - started) / 1000, model, cached: true };
-    const words: Word[] = [];
-    let audioSeconds = 0;
-    // Keep at most 62 s of PCM, even for get_transcript on a multi-hour VOD.
-    // The overlap supplies word context; each word belongs to one window.
-    for (let at = from; at < to; at += 60) {
-      signal.throwIfAborted();
-      const lo = Math.max(from, at - 1), hi = Math.min(to, at + 61);
-      const pcm = await decodeMono(asset, lo, hi, 16000, progress => onProgress({ stage: "mixing", progress }), signal);
-      audioSeconds += Math.min(to, at + 60) - at;
-      const result = await transcribePcm(pcm, lo, { model, language }, onProgress, signal);
-      words.push(...result.filter(w => w.start >= at && w.start < Math.min(to, at + 60)));
-    }
-    signal.throwIfAborted();
+    const compatible = models.get(assetId) === model && (languages.get(assetId) ?? null) === language;
+    if (compatible && !missing(heard.get(assetId), from, to)) return { audio_seconds: 0, elapsed_seconds: (performance.now() - started) / 1000, model, language: spoken.get(assetId), cached: true };
+    const hear: Hear = { model, language };
+    const words = await listen(asset, from, to, hear, signal, onProgress);
     // Footage is heard without what the recognizer writes over its music; a
     // voiced line with a script is speech by construction ("Thanks for
     // watching!" is a line someone may have written).
     heard.set(assetId, merge(compatible ? heard.get(assetId) : undefined, from, to, assetWords(p, assetId, from, to, asset.speech ? words : dropPhantoms(words))));
-    models.set(assetId, model); languages.set(assetId, language); changed();
-    return { audio_seconds: audioSeconds, elapsed_seconds: (performance.now() - started) / 1000, model, cached: false };
+    const said = language ?? hear.last ?? (model.includes(".en_") ? "en" : undefined);
+    models.set(assetId, model); languages.set(assetId, language); if (said) spoken.set(assetId, said); changed();
+    return { audio_seconds: to - from, elapsed_seconds: (performance.now() - started) / 1000, model, language: said, cached: false };
   });
   hearing = task.then(() => {}, () => {});
   // Cancel promptly while queued; the queued task checks again before ASR.
@@ -150,9 +166,34 @@ export async function hearAsset(p: Project, assetId: Id, opts: { model?: string;
   });
 }
 
-export async function hearClip(p: Project, c: SpeechClip, opts: { model?: string; language?: string | null; start?: number; end?: number } = {}, signal = projectWork.capture(), onProgress: (s: import("../engine/transcribe").TranscribeProgress) => void = () => {}) {
+/** Recognize the seconds [from, to) of a file; words in source seconds. */
+async function listen(asset: Asset, from: number, to: number, opts: Hear, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): Promise<Word[]> {
+  const words: Word[] = [];
+  // Keep at most 62 s of PCM, even for get_transcript on a multi-hour VOD.
+  // The overlap supplies word context; each word belongs to one window.
+  for (let at = from; at < to; at += 60) {
+    signal.throwIfAborted();
+    const lo = Math.max(from, at - 1), hi = Math.min(to, at + 61);
+    const pcm = await decodeMono(asset, lo, hi, 16000, progress => onProgress({ stage: "mixing", progress }), signal);
+    const result = await transcribePcm(pcm, lo, opts, onProgress, signal);
+    words.push(...result.filter(w => w.start >= at && w.start < Math.min(to, at + 60)));
+  }
+  signal.throwIfAborted();
+  return words;
+}
+
+/** A clip's speech in English, whatever is spoken. It is not what was said, so
+ * it is not kept with it: cuts by the words go on using the words. */
+export async function translateClip(p: Project, c: SpeechClip, opts: { model?: string; language?: string | null; start?: number; end?: number }, signal = projectWork.capture(), onProgress: (s: TranscribeProgress) => void = () => {}) {
+  const started = performance.now(), [from, to] = speechWindow(p, c, opts.start, opts.end), asset = ops.getAsset(p, c.assetId)!;
+  const hear: Hear = { ...hearingOf({ model: opts.model ?? TRANSLATOR, language: opts.language ?? (isEnglish(chosen) ? null : chosen) }), translate: true };
+  const words = dropPhantoms(await listen(asset, from, to, hear, signal, onProgress));
+  return { audio_seconds: to - from, elapsed_seconds: (performance.now() - started) / 1000, model: hear.model, language: hear.language ?? hear.last, words: wordsIn(words, c.in, ops.sourceTimeAt(c, c.start + c.duration, p.fps)) };
+}
+
+export async function hearClip(p: Project, c: SpeechClip, opts: { model?: string; language?: string | null; start?: number; end?: number } = {}, signal = projectWork.capture(), onProgress: (s: TranscribeProgress) => void = () => {}) {
   const [from, to] = speechWindow(p, c, opts.start, opts.end);
-  const hearing = await hearAsset(p, c.assetId, { ...opts, model: opts.model ?? TRANSCRIPT_MODEL, language: opts.language ?? null, from, to }, signal, onProgress);
+  const hearing = await hearAsset(p, c.assetId, { model: opts.model, language: opts.language, from, to }, signal, onProgress);
   return { ...hearing, words: wordsIn(heard.get(c.assetId)?.words ?? [], c.in, ops.sourceTimeAt(c, c.start + c.duration, p.fps)) };
 }
 
@@ -186,7 +227,7 @@ export const cancelTranscript = () => busy?.abort();
 
 /** For agents: hear the clip's track if needed and return the clip's words
  * in source seconds, ready for cut_ranges. */
-export async function clipTranscript(clipId: Id, opts: { model?: string; assetId?: Id; from?: number; to?: number } = {}) {
+export async function clipTranscript(clipId: Id, opts: { model?: string; language?: string; assetId?: Id; from?: number; to?: number } = {}) {
   const signal = projectWork.capture();
   const notice = toast("Listening to clip\u2026", "progress");
   try {

@@ -4,15 +4,21 @@
 // model downloads once from Hugging Face and is cached by the browser; the
 // audio never leaves the machine.
 
-import { env, pipeline } from "@huggingface/transformers";
+import { env, pipeline, Tensor } from "@huggingface/transformers";
+import { nobodySpeaks, writtenIn, type HeardLanguage } from "../lib/speechLanguage";
 
 env.allowLocalModels = false;
 
 type Msg =
   | { id: number; type: "load"; model: string }
-  | { id: number; type: "transcribe"; audio: Float32Array; language: string | null; offset: number };
+  | { id: number; type: "transcribe"; audio: Float32Array; language: string | null; last?: string; translate?: boolean; offset: number };
 
-type Asr = (audio: Float32Array, opts: Record<string, unknown>) => Promise<{ chunks?: { text: string; timestamp: [number, number | null] }[] }>;
+type Asr = ((audio: Float32Array, opts: Record<string, unknown>) => Promise<{ chunks?: { text: string; timestamp: [number, number | null] }[] }>) & {
+  processor: (audio: Float32Array) => Promise<{ input_features: Tensor }>;
+  model: ((inputs: Record<string, Tensor>) => Promise<{ logits: Tensor }>) & {
+    generation_config: { is_multilingual?: boolean; decoder_start_token_id: number; no_timestamps_token_id: number; lang_to_id: Record<string, number> };
+  };
+};
 
 let asr: Asr | null = null;
 let loaded = "";
@@ -40,6 +46,22 @@ async function load(id: number, model: string) {
   loaded = model;
 }
 
+/** The language spoken, as Whisper hears it, and whether anybody speaks: the
+ * first thing it writes is a language's token, or the one for no speech. The
+ * library never asks, and without a language it writes English (4.3.1),
+ * whatever is spoken. */
+async function spoken(audio: Float32Array): Promise<HeardLanguage> {
+  const { model, processor } = asr!, { decoder_start_token_id: start, no_timestamps_token_id, lang_to_id: codes } = model.generation_config;
+  const { input_features } = await processor(audio);
+  const { logits } = await model({ input_features, decoder_input_ids: new Tensor("int64", BigInt64Array.from([BigInt(start)]), [1, 1]) });
+  const said = Object.entries(codes).map(([token, i]) => ({ language: token.slice(2, -2), v: Number(logits.data[i]) }));
+  const best = said.reduce((a, b) => (b.v > a.v ? b : a));
+  let all = 0;
+  for (const v of logits.data as Float32Array) all += Math.exp(Number(v) - best.v);
+  // No speech is the token before the one for no timestamps.
+  return { language: best.language, sure: 1 / said.reduce((sum, x) => sum + Math.exp(x.v - best.v), 0), silent: Math.exp(Number(logits.data[no_timestamps_token_id - 1]) - best.v) / all };
+}
+
 self.onmessage = async (e: MessageEvent<Msg>) => {
   const m = e.data;
   try {
@@ -49,17 +71,25 @@ self.onmessage = async (e: MessageEvent<Msg>) => {
       return;
     }
     if (!asr) throw new Error("no model loaded");
+    const heard = asr.model.generation_config.is_multilingual ? await spoken(m.audio) : null;
+    if (heard && nobodySpeaks(heard, m.audio.length / 16000)) return post({ id: m.id, type: "words", words: [] });
+    const language = m.language ?? (heard ? writtenIn(heard, m.last) : undefined);
     const out = await asr(m.audio, {
       return_timestamps: "word",
       chunk_length_s: 30,
-      ...(m.language ? { language: m.language, task: "transcribe" } : {}),
+      ...(language ? { language, task: m.translate ? "translate" : "transcribe" } : {}),
+    }).catch((err: Error) => {
+      // Music with no words can make the model write nothing, and the library
+      // (4.3.1) then throws from its own decoder instead of answering no words.
+      if (err.message.includes("token_ids must be a non-empty array")) return { chunks: [] };
+      throw err;
     });
     const words = (out.chunks ?? []).map((c) => ({
       text: c.text,
       start: c.timestamp[0] + m.offset,
       end: (c.timestamp[1] ?? c.timestamp[0] + 0.3) + m.offset,
     }));
-    post({ id: m.id, type: "words", words });
+    post({ id: m.id, type: "words", words, heard });
   } catch (err) {
     post({ id: m.id, type: "error", message: err instanceof Error ? err.message : String(err) });
   }

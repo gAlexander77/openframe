@@ -10,7 +10,7 @@ import type { Caption, Word } from "../lib/captions";
 import { chunkCaptions, markBreaks, overLimit, voiceWordTimes } from "../lib/captionWords";
 import type { Asset } from "../lib/project/types";
 import { parseLine } from "../lib/voiceScript";
-import { TRANSCRIPT_MODEL } from "./transcript";
+import { TRANSCRIPT_MODEL } from "../lib/speechLanguage";
 
 const RATE = 16000;
 

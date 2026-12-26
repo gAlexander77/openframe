@@ -26,8 +26,6 @@ None.
   desktop priority on 2026-10-14. Retain ADR-003 and the existing shared core;
   log browser import/persistence/export/codec/model capability checks with
   revision and platform evidence before promising web parity.
-- **Still open from the survey** ([[Feature gaps 2026-10-16]]): translated
-  captions (waits on a non-English speech fixture).
 - **Proxies on the web** via mediabunny `Conversion` (short-GOP 720p).
 - **Desktop check of the 2026-12-22 round**: close the window right after
   an edit and reopen (the new `core:window:allow-destroy`), export a short

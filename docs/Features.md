@@ -1125,6 +1125,10 @@ element rows stay private, and captions stay on top.
   script's words, timed by what Whisper heard, so a synthetic voice's "All
   of it, home" is no longer "Olivet Helmed"; the transcript of a whole take
   says its script too ([[ADR-092 A voice's known script decides its words, a second hearing decides who misheard]]).
+  **Detect automatically** hears which language is spoken, and **Translate to
+  English** writes English captions whatever is spoken: a first draft, good
+  from European languages and often wrong from Japanese, Korean, Chinese,
+  Hindi and Arabic ([[ADR-188 Captions hear which language is spoken, and can translate it]]).
   Agents use **auto_captions** after cutting an interview or vlog: whole
   readable lines, or `words_per_caption` 1-3 with each word's highlight
   time kept (one word at a time stays up through gaps under 0.3 s, so it

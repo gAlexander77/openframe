@@ -1006,6 +1006,7 @@ const PACE: JsonSchema = { type: "string", enum: ["slow", "normal", "fast"], des
 // The local AI tools: analysis on this machine, then one undoable edit each
 // ([[AI tools]], ADR-019). They take a while on long clips.
 const clipId = { type: "string", description: "Video or audio clip id" } as const;
+const spokenLanguage = { type: "string", description: "Language spoken, such as es or spanish; auto hears which it is. Default: as the file was last heard, else the app's choice (English until someone changes it)" } as const;
 const sensitivity = { type: "number", minimum: 0, maximum: 1, description: "0..1, default 0.5" } as const;
 APP_TOOLS.push(
   {
@@ -1021,7 +1022,7 @@ APP_TOOLS.push(
   },
   {
     name: "auto_captions",
-    description: "Caption what the people on the timeline say, using local Whisper and the shared source transcript. Cut clips map their words onto the cut timeline. Spoken voiceovers keep their script spelling. One undo step; refuses when no project or no speech is present. Hears only played source windows plus 3 s context per edge. Answers count, track_id, first and last captions, seconds covered, words heard, audio_seconds actually heard, hearing elapsed_seconds and model (default base.en); detail full includes every caption. Reversed and speed-curved speech is currently excluded; flatten it first.",
+    description: "Caption what the people on the timeline say, using local Whisper and the shared source transcript. Cut clips map their words onto the cut timeline. Spoken voiceovers keep their script spelling. One undo step; refuses when no project or no speech is present. Hears only played source windows plus 3 s context per edge. Answers count, track_id, first and last captions, seconds covered, words heard, audio_seconds actually heard, hearing elapsed_seconds, language and model (default base.en, English); detail full includes every caption. Reversed and speed-curved speech is currently excluded; flatten it first.",
     inputSchema: obj({
       replace: { type: "boolean", description: "Remove existing captions first (default true)" },
       words_per_caption: { type: "integer", minimum: 1, maximum: 3, description: "Words per caption, with spoken-word times for highlight; omitted makes whole readable lines (or what the look is made for: quiet one word, stack three)" },
@@ -1030,7 +1031,8 @@ APP_TOOLS.push(
       style: TEXT_STYLE_SCHEMA,
       y: { type: "number", description: "Vertical offset from canvas center, a fraction of its height" },
       look: { type: "string", enum: Object.keys(CAPTION_LOOKS), description: "Caption look, as set_caption_look takes it; style and y override it" },
-      language: { type: "string", description: "Speech language (default en, English); choose a multilingual model for other languages" },
+      language: spokenLanguage,
+      translate: { type: "boolean", description: "Write the captions in English whatever is spoken (default false). Machine translation: read it before it is published" },
       model: { type: "string", enum: ["onnx-community/whisper-tiny.en_timestamped", "onnx-community/whisper-base.en_timestamped", "onnx-community/whisper-small.en_timestamped", "onnx-community/whisper-base_timestamped", "onnx-community/whisper-small_timestamped"], description: "Whisper model offered by the Captions panel; default balanced English (base.en). Accurate English (small.en) is available for consequential word errors; review names and technical vocabulary" },
       track_ids: { type: "array", items: { type: "string" }, description: "Only speech on these tracks; default audible tracks except music and effects roles" },
       detail: { type: "string", enum: ["summary", "full"], description: "full answers every caption's text, start and end; default summary" },
@@ -1039,11 +1041,11 @@ APP_TOOLS.push(
   },
   {
     name: "get_transcript",
-    description: "Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds and model (default base.en). Times are pulled onto the sound, so they are good to about 0.1 s in clean speech, less under music; check_project names a cut that goes through a word.",
-    inputSchema: obj({ clip_id: clipId, asset_id: { type: "string", description: "Instead of a clip: a file in the project, read before any of it is placed (to choose make_short's start and end)" }, start: { type: "number", minimum: 0, description: "With asset_id: source seconds to read from; default 0" }, end: { type: "number", minimum: 0, description: "With asset_id: source seconds to read to; default the file's end" }, words: { type: "boolean", description: "false: the sentences alone (default true: every word too)" } }),
+    description: "Hear a video or audio clip's speech on this machine (Whisper) and return what is said with source-second times: sentences (each with its text, where it starts and ends in the file, and pause_after, the breath before the next one: the place to cut), and every word. Choose the lines to keep by sentence, then cut with cut_ranges from one sentence's end to the next kept one's start (Premiere's text-based editing); words false answers the sentences alone, a few hundred bytes a minute instead of several thousand. Hears only the clip's source window plus 3 s context per edge, merging cached windows. Reports audio_seconds actually heard (0 when cached), hearing elapsed_seconds, language and model (default base.en, English). Times are pulled onto the sound, so they are good to about 0.1 s in clean speech, less under music; check_project names a cut that goes through a word.",
+    inputSchema: obj({ clip_id: clipId, asset_id: { type: "string", description: "Instead of a clip: a file in the project, read before any of it is placed (to choose make_short's start and end)" }, start: { type: "number", minimum: 0, description: "With asset_id: source seconds to read from; default 0" }, end: { type: "number", minimum: 0, description: "With asset_id: source seconds to read to; default the file's end" }, language: spokenLanguage, words: { type: "boolean", description: "false: the sentences alone (default true: every word too)" } }),
     call: async (h, a) => {
       if (!a.clip_id === !a.asset_id) throw new Error("give clip_id (a clip on the timeline) or asset_id (a file), one of them");
-      const r = (await h.ai("clipTranscript", String(a.clip_id ?? ""), given({ assetId: a.asset_id, from: a.start, to: a.end }))) as { words?: { text: string; start: number; end: number }[] };
+      const r = (await h.ai("clipTranscript", String(a.clip_id ?? ""), given({ assetId: a.asset_id, from: a.start, to: a.end, language: a.language }))) as { words?: { text: string; start: number; end: number }[] };
       const { words = [], ...rest } = r;
       return appJson({ ...rest, sentences: sentencesOf(words), ...(a.words === false ? {} : { words }) });
     },
