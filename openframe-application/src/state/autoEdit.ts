@@ -17,13 +17,14 @@ import { placeClipText } from "../lib/clipTemplate";
 import { LockedTrackError, runCommand } from "../lib/commands";
 import { checkProject } from "../lib/designCheck";
 import { DEFAULT_EDIT_STYLE, EDIT_STYLE_IDS, EDIT_STYLES, type Cue, type EditStyle, joinRanges, type KeyMoment, keyMoments, placeCues, type PlacedCue, planCuts, spacedSounds, wholeWords, WORD_SLACK } from "../lib/editStyles";
+import { carryHiding } from "../lib/hideFaces";
 import { punchInCuts, punchMoments } from "../lib/punchIn";
 import { cutRanges, splitAtSourceTimes } from "../lib/project/cut";
 import { clipForAsset, createTrack } from "../lib/project/defaults";
 import { addClip, addTrack, clipEnd, deleteClips, findClip, getAsset, mainTrack, projectDuration, pruneEmptyTracks, setLevel, sourceTimeAt, updateClip } from "../lib/project/ops";
 import type { Asset, Id, Project, TextClip, VideoClip, VisualClip } from "../lib/project/types";
 import { canvasSize } from "../lib/canvas";
-import { headFocus, headIn, headsOn, inPixels } from "../lib/heads";
+import { headFocus, headIn, headsOn, inPixels, type HeadBox } from "../lib/heads";
 import type { SubjectNote } from "../lib/reframe";
 import { withScripts } from "../lib/scriptWords";
 import { SFX } from "../lib/sfx";
@@ -191,17 +192,19 @@ const CLOSE_UP = 0.25;
 /** A title in the style's own type: in the band over the speaker, else
  * wherever it is clear of the head on screen then (canvas fractions) and of
  * the captions. A close-up fills the frame and leaves only its forehead
- * (`tight`): the head is measured as the upper half of the person, which on
- * a close-up ends at the eyes, so "under the head" would be on the nose.
+ * (`tight`): a head that is guessed is the upper half of the person, which on
+ * a close-up ends at the eyes, so "under the head" would be on the nose. With
+ * faces found it is under the chin, and the title keeps off every one of them,
+ * or off the largest when there is no room for that.
  * No `id` when there is no room at all. */
-export function titled(p: Project, text: string, start: number, end: number, style: EditStyle, head?: Rect01): { project: Project; id?: Id; tight?: boolean } {
+export function titled(p: Project, text: string, start: number, end: number, style: EditStyle, head?: HeadBox): { project: Project; id?: Id; tight?: boolean } {
   const before = p;
   p = runCommand(p, "add_text", { text, start, duration: end - start, x: p.height > p.width ? -0.04 : 0, y: -0.27, style: style.hook });
   const [id] = added(before, p);
-  const face = head ? [inPixels(p, head)] : [], under = { left: 0, right: p.width, top: p.height * 0.32, bottom: p.height };
+  const face = head ? (head.faces ?? [head]).map((f) => inPixels(p, f)) : [], under = { left: 0, right: p.width, top: p.height * 0.32, bottom: p.height };
   let placed = { project: p, findings: [] as unknown[] }, tight = false;
-  const close = !!head && head.bottom - head.top > CLOSE_UP;
-  for (const avoid of [[...face, under], ...(close ? [[under], face] : [face, [under]])]) {
+  const close = !!head && !head.faces && head.bottom - head.top > CLOSE_UP;
+  for (const avoid of [[...face, under], ...(close ? [[under], face] : [face, head ? [inPixels(p, head)] : [], [under]])]) {
     placed = placeClipText(p, id, "hook", { layout: "full" }, avoid);
     tight = !!head && avoid.length === 1 && avoid[0] === under;
     if (!placed.findings.length) break;
@@ -518,7 +521,7 @@ export async function openWith(name: string, assetIds: (Id | undefined)[]): Prom
   alone();
   const source = store.document();
   const wanted = new Set([...assetIds, ...Object.values(source.brand?.logos ?? {})]);
-  const carried = source.assets.filter((x) => wanted.has(x.id));
+  const carried = carryHiding(source, source.assets.filter((x) => wanted.has(x.id)));
   const remember = keepHeard(carried), { leftTab } = store.get();
   if (!(await newProject({ name }))) throw new Error("A new project could not be started; the app shows why.");
   // It brings its media along: whoever pressed the button stays where it is.

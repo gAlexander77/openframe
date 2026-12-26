@@ -159,7 +159,8 @@ which opens by itself for a clip that uses them.
 To turn a whole wide edit into a tall one, clear the selection, open
 **AI tools > Auto reframe**, pick a shape in its settings and press
 **Reframe**: every shot on the main track is framed on its subject, in one
-undo step. With clips selected, only those are. When it is unsure of some,
+undo step. With clips selected, only those are. It goes by the faces it finds, on
+this computer, and without one by what stands out. When it is unsure of some,
 the message offers **Show what to check**, which selects them; crowds,
 scenery, dark and busy pictures are where it guesses, and it keeps
 near the center when it cannot tell. Clips you framed yourself
@@ -227,6 +228,27 @@ To keep the size or the angle as it was, delete the Width and Height or the
 Rotate keyframes. A subject that turns its other side to the camera still needs a
 look and a key or two by hand. A cut or a dissolve inside the clip ends the
 tracking; the message says from where to track the next shot.
+
+To hide the faces in a video, select it and choose **Hide faces** in the library's
+**AI tools** tab; its settings choose between a blur and blocks, both too strong to see
+through. It looks through what your clips show of the file, which takes longer than
+playing it. From then on the file's faces are covered in this project everywhere: in every
+clip of it, before and after you cut, zoom, speed up or copy one, in versions and in
+exports. If you let a clip out to footage it has not looked at, that part is covered
+whole, and the **Check** tab asks you to run Hide faces again; it then looks only at what
+is new.
+
+**It can miss a face**: one turned away, small, dark or partly covered. The message says
+how many it hid and where it found none, so look through those stretches first, then the
+rest. For a face it missed, add an adjustment layer with a blur and a round mask, and
+choose **Track mask** (**Mask** tab). If it covered something that is no face, put the
+playhead there and choose **Uncover** on the card; the same button covers it again. Undo
+takes the whole pass back.
+
+**The file on your disk is not changed.** Give others the exported video: **Collect
+files**, an exported timeline (OTIO, FCPXML, EDL) and the project file all lead to the
+original, with every face in it. The media library shows the original too. Before you
+publish, look at the exported file.
 
 To pin a title or sticker to something that moves, open **Animation > Tracking**,
 choose **Pick subject**, put the box on it and choose **Track**. Turn on **Grow
@@ -1456,8 +1478,9 @@ Solid **Canvas fill** covers the entire frame even when the picture is cropped.
 
 Review `export_versions` with `check: true` before exporting. `check_times`
 and `check_at` accept up to eight moments per call; request another check
-for additional moments. Read `options`: automatic subject framing uses
-visual saliency and can favor a background monitor over an interviewee.
+for additional moments. Read `options`: automatic subject framing goes by the
+faces found; where there is none it goes by what stands out, and can favor a
+background monitor over an interviewee.
 Use `preview_media` to locate the speaker in the original picture, then give
 `focus: [{clip_id: "the-shot-id", x: 0.68, y: 0.5}]` with that person's
 coordinates, measured from the source's top-left corner. An explicit focus

@@ -1,7 +1,7 @@
 import { measureMix } from "../engine/mixdown";
 import { normalizeGain } from "../lib/analysis/loudness";
 import { lookWords } from "../lib/captionLooks";
-import { clipCaptions, clipSubjects, boxedText, placeClipText, prepareClipText } from "../lib/clipTemplate";
+import { clipCaptions, clipFaces, clipSubjects, boxedText, placeClipText, prepareClipText } from "../lib/clipTemplate";
 import { checkProject, seenTexts, type Finding } from "../lib/designCheck";
 import { lookAtShots } from "./subjects";
 import { measureForCheck } from "./check";
@@ -13,6 +13,7 @@ import { projectSummary } from "../lib/project/summary";
 import type { Asset, Project, VideoClip } from "../lib/project/types";
 import { framesToSeconds, secondsToFrames } from "../lib/time";
 import { timelineWords } from "../lib/transcript";
+import { carryHiding } from "../lib/hideFaces";
 import { platform } from "../platform";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
@@ -29,7 +30,7 @@ export const createdClipProjects = () => [...latest];
 export async function makeClipProject(source: Project, asset: Asset, plan: ClipPlan, template: ClipTemplate, signal: AbortSignal, onProgress?: (fraction: number, stage: string) => void): Promise<{ project: Project; captions: number; notes: string[]; findings: Finding[] }> {
   let p = createProject({ name: plan.name, width: plan.width, height: plan.height, fps: source.fps });
   // References only, including playbackProxy. Brand logos also share files.
-  p.assets = source.assets.filter(a => a.id === asset.id || Object.values(source.brand?.logos ?? {}).includes(a.id));
+  p.assets = carryHiding(source, source.assets.filter(a => a.id === asset.id || Object.values(source.brand?.logos ?? {}).includes(a.id)));
   if (source.brand) p.brand = structuredClone(source.brand);
   const video = { ...clipForAsset(asset, 0, p.fps), in: plan.sourceIn, duration: plan.frames } as VideoClip;
   p = addClip(p, mainTrack(p).id, video);
@@ -73,7 +74,8 @@ export async function makeClipProject(source: Project, asset: Asset, plan: ClipP
     const shot = p.tracks.flatMap(t => t.clips).find((c): c is VideoClip => c.type === "video");
     if (shot) {
       const looks = await lookAtShots(p, signal, [{ ...shot, duration: Math.min(shot.duration, secondsToFrames(Math.max(2.5, 0.4 * plan.title.trim().split(/\s+/).length), p.fps)) }]);
-      subjects = clipSubjects(p, shot, looks[shot.id]);
+      subjects = clipFaces(p, shot, looks[shot.id]);
+      if (!subjects.length) subjects = clipSubjects(p, shot, looks[shot.id]);
       if (!subjects.length) notes.push("No distinct subject found for the hook; using a boxed upper-third fallback.");
     }
   }

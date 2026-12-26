@@ -5,12 +5,12 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { thumbs } from "../engine/thumbs";
-import { Activity, AudioLines, AudioWaveform, Captions, Check, Clapperboard, Drum, Eraser, Film, Gauge, Merge, Funnel, Focus, Volume1, Loader2, MousePointerClick, Ratio, SlidersHorizontal, Speech, Video, X, ZoomIn } from "../icons";
+import { Activity, AudioLines, AudioWaveform, Captions, Check, Clapperboard, Drum, Eraser, Film, Gauge, Merge, Funnel, Focus, Volume1, Loader2, MousePointerClick, Ratio, ScanFace, SlidersHorizontal, Speech, Video, X, ZoomIn } from "../icons";
 import { formatDuration, framesToSeconds } from "../lib/time";
 import { angleAt, anglesAt, programOf } from "../lib/multicam";
 import { punchInCuts } from "../lib/punchIn";
 import { hasBeats } from "../lib/montage";
-import { aiStore, anglesNow, cutToBeat, hitTheBeats, montageSources, punchIn, punchScope, switchAngle, duckUnderSpeech, markBeats, NEEDS, normalizeLoudness, reduceNoise, reframeClip, reframeScope, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, deflickerClip, syncAudio, targetFor, useAi, type AiSettings, type ToolId } from "../state/ai";
+import { aiStore, anglesNow, cutToBeat, hitTheBeats, montageSources, punchIn, punchScope, switchAngle, duckUnderSpeech, markBeats, NEEDS, normalizeLoudness, reduceNoise, reframeClip, reframeScope, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, deflickerClip, hideFaces, coversHere, toggleCover, syncAudio, targetFor, useAi, type AiSettings, type ToolId } from "../state/ai";
 import { LEVELS, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { store, useEditor } from "../state/store";
 import { heardAsEnglish } from "../state/transcript";
@@ -36,6 +36,7 @@ const RUN: Record<ToolId, () => Promise<unknown>> = {
   stabilize: () => stabilizeClip(undefined, card().stabilize),
   deflicker: () => deflickerClip(),
   cutout: () => removeBackground(),
+  faces: () => hideFaces(undefined, card().faces),
   sync: () => syncAudio(undefined, { muteCamera: card().sync.camera === "mute" }),
   reframe: () => reframeClip(undefined, { clipIds: reframeScope().ids, ...card().reframe }),
 };
@@ -62,6 +63,7 @@ export function AiToolsTab() {
         <ToolCard tool="sync" icon={Merge} title="Sync audio" blurb="Line up a separately recorded sound with the camera's, by waveform." action="Sync" settings={<SyncSettings />} />
         <AngleCard />
         <ToolCard tool="cutout" icon={Eraser} title="Remove background" blurb="Keep the person or main subject, drop the background." action="Remove" />
+        <ToolCard tool="faces" icon={ScanFace} title="Hide faces" blurb="Cover every face it finds in the video's file, in all its clips." action="Hide" settings={<FacesSettings />} more={<FaceCovers />} />
         <LinkCard icon={Captions} title="Auto captions" blurb="Turn speech into captions, on your computer." action="Open Captions" onClick={() => store.set({ leftTab: "captions" })} />
         <ToolCard tool="reframe" icon={Ratio} title="Auto reframe" blurb="Frame each shot on its subject in 9:16, 1:1 or 4:5, and follow it." action="Reframe" settings={<ReframeSettings />} />
         <HighlightsCard />
@@ -466,6 +468,38 @@ function DenoiseSettings() {
       />
     </>
   );
+}
+
+function FacesSettings() {
+  const [s, set] = useSettings("faces");
+  return (
+    <Segmented
+      label="Under"
+      value={s.style}
+      options={[
+        ["blur", "Blur"],
+        ["pixelate", "Blocks"],
+      ]}
+      onChange={(v) => set({ style: v })}
+    />
+  );
+}
+
+/** The covers at the playhead, each to be taken off where it is over no face,
+ * and those taken off, to be put back. */
+function FaceCovers() {
+  const here = () => coversHere().map((c) => ({ ...c, where: c.x < 0.4 ? "left" : c.x > 0.6 ? "right" : "middle" }));
+  useEditor(() => JSON.stringify(here().map((c) => [c.face, c.off, c.where])));
+  const covers = here();
+  return covers.length ? (
+    <div className="ai-more">
+      {covers.map((c) => {
+        const same = covers.filter((o) => o.where === c.where), name = `${c.where}${same.length > 1 ? ` ${same.indexOf(c) + 1}` : ""}`;
+        return <button key={c.face} className="btn ai-angle" data-tip={c.off ? "Cover this face again" : "For a cover over what is no face"} onClick={() => toggleCover(c.face)}>{c.off ? `Cover the ${name}` : `Uncover the ${name}`}</button>;
+      })}
+      <p className="ai-hint">Covers at the playhead. For a face it missed: an adjustment layer with a Blur, a round mask over the face, and Track mask.</p>
+    </div>
+  ) : null;
 }
 
 function DuckSettings() {

@@ -55,7 +55,7 @@ export const TOOL_GROUPS: { name: string; blurb: string; tools: string[] }[] = [
   {
     name: "Picture and motion",
     blurb: "Frame, crop, mask, speed up and animate pictures.",
-    tools: ["frame_region", "set_param", "set_keyframes", "set_animation", "set_speed", "set_picture", "set_mask", "apply_layout", "align_clips", "auto_reframe", "remove_background", "pin_to_footage", "clean_up_clip"],
+    tools: ["frame_region", "set_param", "set_keyframes", "set_animation", "set_speed", "set_picture", "set_mask", "apply_layout", "align_clips", "auto_reframe", "remove_background", "hide_faces", "pin_to_footage", "clean_up_clip"],
   },
   { name: "Titles and graphics", blurb: "Text, captions, built ad elements, shapes and callouts.", tools: ["set_brand", "add_text", "set_text", "add_ad_element", "add_text_template", "auto_captions", "set_caption_look", "add_callout", "add_shape", "add_sticker", "add_progress_bar", "add_audio_visualizer", "add_credits", "text_behind_subject"] },
   { name: "Short-form elements", blurb: "What modern shorts are built from, each one call that leaves ordinary clips in a group.", tools: ["add_social_card", "add_chat", "add_ranked_list", "add_name_card", "add_before_after"] },
@@ -278,6 +278,7 @@ export const EXAMPLES: Record<string, Record<string, unknown>> = {
   remove_background: { clip_id: "c_2", color: "#00b140" },
   pin_to_footage: { clip_ids: ["c_label"], anchor: { clip_id: "c_rec", x: 0.52, y: 0.31 } },
   clean_up_clip: { clip_id: "c_talk", fix: "noise" },
+  hide_faces: { clip_id: "c_street", style: "pixelate" },
   // titles and graphics
   set_brand: { name: "Northwind", primary: "#1f6feb", accent: "#ffd23f", background: "#0d1117", text: "#ffffff", heading_font: "Arial Black", body_font: "Segoe UI", logo: "a_9", url: "northwind.example", tagline: "Run further" },
   add_text: { text: "50% OFF", start: 1, duration: 2.5, y: -0.1, role: "headline", style: { size: 160, stroke: { color: "#000000", width: 8 } } },

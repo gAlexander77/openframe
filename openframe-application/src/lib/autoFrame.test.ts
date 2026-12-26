@@ -62,6 +62,24 @@ describe("a shot framed on its subject", () => {
     expect(r.sure).toBe("high");
   });
 
+  it("goes by the faces found, not by what stands out more, and says when one is left out", async () => {
+    const { p, c } = tall();
+    const rels = [0, 40, 80], frames = rels.map(() => wall([{ u: 0.8 }])), face = (x: number, size = 0.1) => ({ left: x - size / 2, right: x + size / 2, top: 0.2, bottom: 0.2 + 2 * size });
+    const framed = async (faces: ReturnType<typeof face>[][]) => {
+      const r = autoFrame(p, c, await clipShots(120, { w: W, h: H, rels, frames, cuts: [], faces }));
+      return { x: shown(p, r.clip as VideoClip, 60).x, sure: r.sure, why: r.why };
+    };
+    const one = await framed(rels.map(() => [face(0.3)]));
+    expect(Math.abs(one.x - 0.3)).toBeLessThan(0.03);
+    expect(one.sure).toBe("high");
+    // A second one as large on the other side: one of them, and it says so.
+    const two = await framed(rels.map(() => [face(0.25), face(0.75)]));
+    expect(two.sure).toBe("medium");
+    expect(two.why).toContain("another face");
+    // None: as before.
+    expect(Math.abs((await framed([[], [], []])).x - 0.8)).toBeLessThan(0.05);
+  });
+
   it("stays on the picture for a subject at its edge", async () => {
     const { p, c } = tall();
     const s = shown(p, autoFrame(p, c, await look(120, () => wall([{ u: 0.04 }]))).clip as VideoClip, 0);

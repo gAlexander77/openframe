@@ -71,6 +71,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
           MP3 files are encoded by the <LinkButton page="lame">LAME MP3 Encoder</LinkButton> (LGPL).
         </p>
         <p className="about-note">Fonts that come with the app: {BUNDLED_FONTS.join(", ")}. Permanent Marker is under the Apache License 2.0, the others under the SIL Open Font License 1.1.</p>
+        <p className="about-note">Faces are found with YuNet, which comes with the app (MIT License, © 2020 Shiqi Yu).</p>
       </section>
       <footer>
         <button className="btn primary" onClick={onClose}>

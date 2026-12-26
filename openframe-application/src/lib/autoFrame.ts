@@ -17,7 +17,8 @@
 import { framingOf, regionTransform } from "./align";
 import { contentScore, rgbaToHsv } from "./analysis/scenes";
 import { gaussian } from "./analysis/stabilize";
-import { centerPull, followPath, salienceInside, shotMaps, subjectBox, windowScores, CANDIDATES, PAN_COST, type Rect01, type ShotMap } from "./analysis/subject";
+import { led } from "./analysis/faces";
+import { centerPull, faced, followPath, salienceInside, shotMaps, subjectBox, windowScores, CANDIDATES, PAN_COST, type Rect01, type ShotMap } from "./analysis/subject";
 import { thin } from "./analysis/track";
 import { interpolate } from "./keyframes";
 import type { LayoutFocus } from "./layouts";
@@ -36,6 +37,8 @@ export interface ShotFrames {
   rels: number[];
   frames: ArrayLike<number>[];
   cuts: number[];
+  /** The faces found in each, which the framing then goes by (ADR-183). */
+  faces?: Rect01[][];
 }
 
 /** One shot of a clip: its frames [from, to), the looks among them and
@@ -50,8 +53,8 @@ export interface Shot {
 /** How much of all that stands out has to be in the frame to be sure of it. */
 const SURE_SHARE = 0.8;
 
-/** high: a person or something that moves is in the frame, with nearly all
- * that stands out. medium: something outside it competes. low: it went by what stands
+/** high: a face, a person or something that moves is in the frame, with nearly
+ * all that stands out. medium: something outside it competes. low: it went by what stands
  * out alone, or kept to the center, which on scenery, crowds, busy and dark
  * pictures is a guess. */
 export type Sure = "high" | "medium" | "low";
@@ -211,7 +214,7 @@ export async function clipShots(duration: number, seen: ShotFrames, pause: () =>
     if (!own.length) own.push(seen.rels.reduce((b, r, i) => (Math.abs(r - from) < Math.abs(seen.rels[b] - from) ? i : b), 0));
     const maps: ShotMap[] = [];
     for (const m of shotMaps(own.map((i) => seen.frames[i]), seen.w, seen.h)) {
-      maps.push(m);
+      maps.push(led(m, seen.faces?.[own[maps.length]]));
       await pause();
     }
     shots.push({ from, to, rels: own.map((i) => seen.rels[i]), maps });
@@ -282,9 +285,9 @@ export function autoFrame(p: Project, c: Framable, shots: Shot[], o: { zoom?: nu
     const look = rels.length >> 1, place = { at: rels[look], x: centers.x[look], y: centers.y[look] };
     if (vague) doubts.push({ ...place, sure: "low", why: "nothing stands out in the picture, so it is framed on its center" });
     else if (torn) doubts.push({ ...place, sure: "low", why: "too much stands out to tell what the shot is about, so it is framed on its center" });
-    else if (skin < 0.001 && moves < 0.005) doubts.push({ ...place, sure: "low", why: "no skin tone and nothing that moves is in the frame: it went by what stands out most" });
-    else if (rival) doubts.push({ ...place, sure: "medium", why: `there is a second center of interest at ${rival.axis} ${rival.at.toFixed(2)} of the picture, outside this frame` });
-    else if (median(maps.map((m, i) => salienceInside(m, wins[i], inside))) < SURE_SHARE) doubts.push({ ...place, sure: "medium", why: "much of what stands out in the picture is outside this frame" });
+    else if (skin < 0.001 && moves < 0.005 && !faced(maps)) doubts.push({ ...place, sure: "low", why: "no skin tone and nothing that moves is in the frame: it went by what stands out most" });
+    else if (rival) doubts.push({ ...place, sure: "medium", why: `there is ${faced(maps) ? "another face" : "a second center of interest"} at ${rival.axis} ${rival.at.toFixed(2)} of the picture, outside this frame` });
+    else if (median(maps.map((m, i) => salienceInside(m, wins[i], inside))) < SURE_SHARE) doubts.push({ ...place, sure: "medium", why: `${faced(maps) ? "part of the faces" : "much of what stands out"} in the picture is outside this frame` });
     else doubts.push({ ...place, sure: "high" });
     for (const axis of ["x", "y"] as const) {
       const list = keysOf(rels, centers[axis], from, to, size[axis], fps);

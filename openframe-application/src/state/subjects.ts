@@ -3,12 +3,15 @@ import { MiB, trackCache } from "../engine/memory";
 // The app's look at a project's shots before export_versions frames them
 // (ADR-097): every full-frame video or picture on the timeline, sampled
 // every half second (at most 24 times a shot), decoded 128 pixels wide and
-// turned into a saliency map (lib/analysis/subject.ts). lib/reframe.ts
+// turned into a saliency map (lib/analysis/subject.ts), or one of the faces
+// found in them, looked for 320 pixels wide (ADR-183). lib/reframe.ts
 // places each version's crop on what the maps show. Maps are kept for the
 // session by media and source second, so the check sheet and the export
 // that follows it decode each picture once.
 
 import { sourceFrames } from "../engine/analyze";
+import { leadFaces } from "../engine/faces";
+import { led, LEAD_SIDE, sized } from "../lib/analysis/faces";
 import { saliencyMap, type SaliencyMap } from "../lib/analysis/subject";
 import { getAsset, sourceTimeAt } from "../lib/project/ops";
 import type { Project, VisualClip } from "../lib/project/types";
@@ -63,15 +66,22 @@ export async function lookAtShots(p: Project, signal?: AbortSignal, shots = shot
     const missing = times.filter((t) => !seen.has(key(t)));
     if (missing.length) {
       try {
-        const pics = await sourceFrames(asset, missing, WIDTH, signal);
+        const near = sized(asset.width, asset.height, LEAD_SIDE);
+        const pics = await sourceFrames(asset, missing, near.w, signal);
+        /** The picture as RGBA, w x h. */
+        const drawn = (pic: CanvasImageSource, w: number, h: number) => {
+          canvas.width = w;
+          canvas.height = h;
+          g.imageSmoothingQuality = "high";
+          g.drawImage(pic, 0, 0, w, h);
+          return g.getImageData(0, 0, w, h).data;
+        };
         for (const [i, pic] of pics.entries()) {
           signal?.throwIfAborted();
           if (!pic) continue;
           const w = WIDTH, h = Math.max(8, Math.round((WIDTH * asset.height) / asset.width));
-          canvas.width = w;
-          canvas.height = h;
-          g.drawImage(pic, 0, 0, w, h);
-          remember(key(missing[i]), saliencyMap(g.getImageData(0, 0, w, h).data, w, h));
+          const faces = await leadFaces(drawn(pic, near.w, near.h), near.w, near.h, signal);
+          remember(key(missing[i]), led(saliencyMap(drawn(pic, w, h), w, h), faces));
         }
       } catch {
         // Undecodable here: this shot keeps the centered framing.

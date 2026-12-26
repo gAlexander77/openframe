@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-The 99 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 96 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+The 100 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 96 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -39,7 +39,7 @@ Playbooks, step by step: help with topic ad, epic_edit (cut to music), documenta
 
 ## The three lists
 
-A client is offered the 99 tools and `call_tool`. One that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 55 of them and `call_tool`, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]); `?tools=full` or `--full-tools` offers every name there is. Every list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
+A client is offered the 100 tools and `call_tool`. One that connects with `?tools=core` (HTTP) or `--core-tools` (stdio) is offered 55 of them and `call_tool`, for a small model or a client that caps the number of tools ([[ADR-149 A short tool list for small models, and descriptions with a budget]]); `?tools=full` or `--full-tools` offers every name there is. Every list gives descriptions by their opening sentences, the rest left to `help` with the tool's name; this page has them whole. The short list, in the order a video gets made:
 
 `help`, `make_short`, `build_video`, `describe_project`, `list_catalog`, `new_project`, `import_media`, `preview_media`, `add_media_clip`, `add_color_clip`, `add_adjustment_clip`, `split`, `trim_clip`, `move_clip`, `delete_clips`, `cut_ranges`, `close_gaps`, `remove_silences`, `jl_cut`, `batch`, `undo`, `add_voiceover`, `get_transcript`, `auto_captions`, `add_text`, `set_text`, `set_animation`, `add_ad_element`, `set_caption_look`, `transform_group`, `align_clips`, `set_brand`, `frame_region`, `auto_reframe`, `add_callout`, `set_param`, `set_keyframes`, `set_speed`, `set_transition`, `set_color`, `add_effect`, `generate_music`, `analyze_music`, `cut_to_beats`, `duck_under_speech`, `set_fades`, `set_crossfade`, `add_sound_effect`, `normalize_loudness`, `preview_frames`, `preview_audio`, `check_project`, `measure_loudness`, `export_video`, `job_status`
 
@@ -52,7 +52,7 @@ A client is offered the 99 tools and `call_tool`. One that connects with `?tools
 - **Timeline**: `add_media_clip`, `add_slideshow`, `add_color_clip`, `add_adjustment_clip`, `edit_track`, `split`, `trim_clip`, `move_clip`, `duplicate_clips`, `delete_clips`, `cut_ranges`, `close_gaps`, `remove_silences`, `jl_cut`, `punch_in_cuts`, `switch_angles`, `set_clip`, `transform_group`, `edit_compound`, `batch`, `undo`
 - **Voice**: `add_voiceover`, `review_voiceover`, `retake_voiceover`
 - **Music and beats**: `generate_music`, `analyze_music`, `cut_music`, `fit_music`, `cut_to_beats`, `add_beat_hits`, `edit_markers`
-- **Picture and motion**: `frame_region`, `set_param`, `set_keyframes`, `set_animation`, `set_speed`, `set_picture`, `set_mask`, `apply_layout`, `align_clips`, `auto_reframe`, `remove_background`, `pin_to_footage`, `clean_up_clip`
+- **Picture and motion**: `frame_region`, `set_param`, `set_keyframes`, `set_animation`, `set_speed`, `set_picture`, `set_mask`, `apply_layout`, `align_clips`, `auto_reframe`, `remove_background`, `hide_faces`, `pin_to_footage`, `clean_up_clip`
 - **Titles and graphics**: `set_brand`, `add_text`, `set_text`, `add_ad_element`, `add_text_template`, `auto_captions`, `set_caption_look`, `add_callout`, `add_shape`, `add_sticker`, `add_progress_bar`, `add_audio_visualizer`, `add_credits`, `text_behind_subject`
 - **Short-form elements**: `add_social_card`, `add_chat`, `add_ranked_list`, `add_name_card`, `add_before_after`
 - **Look**: `set_color`, `match_color`, `add_effect`, `set_transition`, `add_cinematic_bars`
@@ -1573,7 +1573,7 @@ Example:
 
 ### auto_reframe
 
-Frame every wide shot of a timeline on its subject in a tall or square canvas and follow it, in one call: the canvas takes the ratio (its short side kept) and each clip fills it. Finds the subject by itself on this computer, no box needed: give clip_id for one clip, clip_ids for several, or neither for the whole main track. A subject that stays put gets a still frame, one that moves gets a few smooth position keyframes, each shot inside a clip its own framing on its hard cuts, and black bars burned into a file are left out. Answers how sure it is of each clip and look_at, the few to check: look with preview_frames at those times, and correct a wrong one with box, or set_param transform.x. Clips framed by hand are left alone and listed in skipped, unless replace. One undoable edit.
+Frame every wide shot of a timeline on its subject in a tall or square canvas and follow it, in one call: the canvas takes the ratio (its short side kept) and each clip fills it. Finds the subject by itself on this computer, faces first, no box needed: give clip_id for one clip, clip_ids for several, or neither for the whole main track. A subject that stays put gets a still frame, one that moves gets a few smooth position keyframes, each shot inside a clip its own framing on its hard cuts, and black bars burned into a file are left out. Answers how sure it is of each clip and look_at, the few to check: look with preview_frames at those times, and correct a wrong one with box, or set_param transform.x. Clips framed by hand are left alone and listed in skipped, unless replace. One undoable edit.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -1620,6 +1620,24 @@ Example:
 
 ```json
 {"name":"remove_background","arguments":{"clip_id":"c_2","color":"#00b140"}}
+```
+
+### hide_faces
+
+Hide every face it finds in a video file under a strong blur or blocks, on this computer. The covers belong to the file: every clip of it, cut, copied, sped up, in a compound clip, another version or a project made from it, shows and exports them, and no setting makes them weaker. It looks through all the footage the project's clips of that file show, and a second past their ends; footage nobody looked at is covered whole, and check_project says so: call again after letting a clip out further, which looks only at what is new. It can miss a face (turned away, small, dark, covered), so look before you call it done: preview_frames over none_found, the seconds with no cover, and over maybe, what looked a little like a face and was left. faces counts each once a shot, not people; covers lists them with where each is at its second `at`: uncover takes those over no face off by name. For a face it missed: an adjustment clip with a blur and a round mask (set_mask), then call_tool track_motion with mask. The file on disk is not altered: other editors, and a timeline or a folder handed over (call_tool export_timeline, call_tool collect_project), get it with its faces bare.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `clip_id` | string | yes | Video or audio clip id |
+| `style` | "blur" \| "pixelate" |  | What covers a face, both as strong (default the one the file has, else blur) |
+| `uncover` | string[] |  | The covers to take off, by their face in covers; the rest go back on, so [] puts all back. Looks at nothing new |
+| `off` | boolean |  | Show every face of the file again |
+| `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
+
+Example:
+
+```json
+{"name":"hide_faces","arguments":{"clip_id":"c_street","style":"pixelate"}}
 ```
 
 ### pin_to_footage
@@ -2692,7 +2710,7 @@ Example:
 
 Export the open project, one frame of it, or several projects, and answer the file paths. No dialog: files go to the user's Videos folder, or folder. loudness -14 suits online video. An existing file is kept (the new one is numbered) unless replace is true with folder. format mp3, m4a or wav is the sound alone; prores, prores4444 and dnxhr are masters for another editor. transparent leaves the background out (prores4444, webm). queue true answers at once and exports after those before it. captions burn (default), srt (a file beside it), both or none. frame_at with format png or jpg writes that frame: a cover. project_ids exports saved projects (ratios adds shapes; [] for all create_clips made). Other shapes and lengths of the open project are export_versions. Long exports answer a job: follow it with job_status.
 
-Export the open project to a video file in the user's Videos folder (in a folder named after the app), or in folder, with no dialog; an existing file is never replaced: the new one takes a numbered name (Trip (2).mp4) and the answer's note says so, unless replace is true with folder: then a file of the same name in that folder is replaced (to supersede your own earlier export) and the note says so. Returns the file's path when done. loudness brings the mix to an integrated LUFS with its true peak held under -1 dBTP: -14 for YouTube, TikTok and Spotify, -23 for EBU R128 broadcast, -24 for ATSC A/85 US TV (held under -2 dBTP); the answer's loudness says what the mix reached. Each exported file answers the loudness its mix reached (loudness, info), as export_video does, and titles: a title behind its subject that the subject hides in that shape. Exports that take over about four minutes answer a job: follow it with job_status. format mp3, m4a or wav exports the sound alone; prores (422 HQ), prores4444 and dnxhr (HQX) are 10-bit masters in a .mov with uncompressed sound, for more editing or a client who asks for one: about 220 to 330 Mbps at 1080p, desktop only, through FFmpeg. transparent true leaves the project's background out, so titles, lower thirds and stickers lie over video in another editor (format prores4444, or webm for browsers and OBS); a clip that fills the frame still covers it. queue true adds the export behind those before it and answers its job_id and path at once: the project is taken as it is then, so go on editing, or queue the next format. preview_media with file: the answer's path shows the exported file's own frames. captions decides what becomes of the captions: burn (default) draws them into the picture, srt writes them as a .srt file beside the video (answered as captions_file) and leaves the picture clean, both does both, none leaves them out.
+Export the open project to a video file in the user's Videos folder (in a folder named after the app), or in folder, with no dialog; an existing file is never replaced: the new one takes a numbered name (Trip (2).mp4) and the answer's note says so, unless replace is true with folder: then a file of the same name in that folder is replaced (to supersede your own earlier export) and the note says so. Returns the file's path when done. loudness brings the mix to an integrated LUFS with its true peak held under -1 dBTP: -14 for YouTube, TikTok and Spotify, -23 for EBU R128 broadcast, -24 for ATSC A/85 US TV (held under -2 dBTP); the answer's loudness says what the mix reached. In a project that hides faces, faces says how many are covered and what was not looked at. Each exported file answers the loudness its mix reached (loudness, info), as export_video does, and titles: a title behind its subject that the subject hides in that shape. Exports that take over about four minutes answer a job: follow it with job_status. format mp3, m4a or wav exports the sound alone; prores (422 HQ), prores4444 and dnxhr (HQX) are 10-bit masters in a .mov with uncompressed sound, for more editing or a client who asks for one: about 220 to 330 Mbps at 1080p, desktop only, through FFmpeg. transparent true leaves the project's background out, so titles, lower thirds and stickers lie over video in another editor (format prores4444, or webm for browsers and OBS); a clip that fills the frame still covers it. queue true adds the export behind those before it and answers its job_id and path at once: the project is taken as it is then, so go on editing, or queue the next format. preview_media with file: the answer's path shows the exported file's own frames. captions decides what becomes of the captions: burn (default) draws them into the picture, srt writes them as a .srt file beside the video (answered as captions_file) and leaves the picture clean, both does both, none leaves them out.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -2921,7 +2939,7 @@ Example:
 
 Not in the tool list: run it with call_tool.
 
-Copy the project JSON and its local media (proxies, LUTs, cutouts and imported fonts too) into a new folder named after the project (numbered when the name is taken), so it opens on another computer; nothing existing is overwritten. folder (an absolute path, created if missing) is where that new folder goes; without it the native dialog asks. Desktop only (the web downloads the JSON from File > Collect files). Answers the collected project.json's path.
+Copy the project JSON and its local media (proxies, LUTs, cutouts and imported fonts too) into a new folder named after the project (numbered when the name is taken), so it opens on another computer; nothing existing is overwritten. folder (an absolute path, created if missing) is where that new folder goes; without it the native dialog asks. Desktop only (the web downloads the JSON from File > Collect files). The videos are copied as they are, bare of what hide_faces covers. Answers the collected project.json's path.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -2931,7 +2949,7 @@ Copy the project JSON and its local media (proxies, LUTs, cutouts and imported f
 
 Not in the tool list: run it with call_tool.
 
-Save the timeline as OpenTimelineIO, FCPXML 1.10 or CMX 3600 EDL through the platform save path. Desktop writes into folder (or its usual exports folder), with numbered names when taken. Web uses a save dialog or download. EDL writes the main video track plus one file per audio track. Answers file paths and format limitations; does not copy media.
+Save the timeline as OpenTimelineIO, FCPXML 1.10 or CMX 3600 EDL through the platform save path. Desktop writes into folder (or its usual exports folder), with numbered names when taken. Web uses a save dialog or download. EDL writes the main video track plus one file per audio track. Answers file paths and format limitations; does not copy media, so faces hidden with hide_faces are bare in what it points at.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|

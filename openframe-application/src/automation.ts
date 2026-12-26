@@ -37,7 +37,7 @@ import type { SoundCue } from "./lib/sfx";
 import { loudnessReport } from "./state/delivery";
 import { autoCaptions } from "./state/captions";
 import { clipTranscript, findSpeech } from "./state/transcript";
-import { analyzeBeats, analyzeFillers, analyzeMusic, analyzeScenes, analyzeSilences, assetShots, duckUnderSpeech, keepFilterLoudness, markBeats, normalizeLoudness, reduceNoise, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, deflickerClip, syncAudio, reframeClip, layoutOnSubjects, textBehindSubject } from "./state/ai";
+import { analyzeBeats, analyzeFillers, analyzeMusic, analyzeScenes, analyzeSilences, assetShots, duckUnderSpeech, keepFilterLoudness, markBeats, normalizeLoudness, reduceNoise, removeBackground, removeFillers, removeSilences, splitScenes, stabilizeClip, deflickerClip, hideFaces, syncAudio, reframeClip, layoutOnSubjects, textBehindSubject } from "./state/ai";
 import { importLuts } from "./state/luts";
 import { importEach, importFiles } from "./state/media";
 import { importFolder } from "./state/folders";
@@ -64,6 +64,7 @@ import { evenSpeeds } from "./lib/analysis/action";
 import { pictureInsideBars } from "./lib/analysis/bars";
 import { readFileChapters } from "./lib/chapters";
 import { probe } from "./engine/media";
+import { hidingOf } from "./lib/hideFaces";
 import type { Asset } from "./lib/project/types";
 
 export /** Imports belong to the open project (ADR-039). On Home none is open, and
@@ -192,7 +193,7 @@ const automation = {
   /** The AI tools: analyze, then apply as one undoable edit.
    * removeBackground(clipId?) makes the clip's matte and turns it on; the
    * set_background_removal command toggles it afterwards. */
-  ai: { autoCaptions, generateMusic, removeSilences, removeFillers, analyzeFillers, clipTranscript, findSpeech, splitScenes, markBeats, normalizeLoudness, duckUnderSpeech, reduceNoise, stabilizeClip, deflickerClip, removeBackground, textToSpeech, autoAdjustClip, matchColor, voiceover, trackMotion, syncAudio, reframeClip, layoutOnSubjects, addSoundEffect, addSoundEffects, addAmbience, analyzeMusic, loudnessReport, textBehindSubject, retakeVoiceover, reviewVoiceover },
+  ai: { autoCaptions, generateMusic, removeSilences, removeFillers, analyzeFillers, clipTranscript, findSpeech, splitScenes, markBeats, normalizeLoudness, duckUnderSpeech, reduceNoise, stabilizeClip, deflickerClip, hideFaces, removeBackground, textToSpeech, autoAdjustClip, matchColor, voiceover, trackMotion, syncAudio, reframeClip, layoutOnSubjects, addSoundEffect, addSoundEffects, addAmbience, analyzeMusic, loudnessReport, textBehindSubject, retakeVoiceover, reviewVoiceover },
   /** export_versions: one file per version (lib/versions.ts), the project
    * left as it is; versionsSheet draws them all without exporting. */
   exportVersions: (o: VersionsOptions) => (needProject(), exportVersions(o)),
@@ -419,7 +420,7 @@ const mcpHost: McpHost = {
       const bmp = await createImageBitmap(await platform.blobFor(a.src));
       return tiles([{ src: bmp, label: `${bmp.width}x${bmp.height}`, w: bmp.width, h: bmp.height }], tileWidth, 1, grid);
     }
-    const pics = await sourceFrames(a, times, tileWidth, projectWork.capture());
+    const pics = await sourceFrames(a, times, tileWidth, projectWork.capture(), hidingOf(store.document(), a));
     return tiles(times.map((t, i) => ({ src: pics[i], label: `${+t.toFixed(2)} s`, w: a.width || 16, h: a.height || 9 })), tileWidth, columns, grid);
   },
   mediaShots: async (assetId, o) => {
@@ -430,7 +431,7 @@ const mcpHost: McpHost = {
     // A sheet holds 60 tiles: the shots past them are a second call's, from where this one ends.
     const looks = shotLooks(inside);
     const shots = [...new Set(looks.map((l) => l.shot))];
-    const pics = await sourceFrames(a, looks.map((l) => l.at), o.tileWidth, projectWork.capture());
+    const pics = await sourceFrames(a, looks.map((l) => l.at), o.tileWidth, projectWork.capture(), hidingOf(store.document(), a));
     const image = await tiles(looks.map((l, i) => ({ src: pics[i], label: l.of > 1 ? `${l.shot.n}: ${+l.at.toFixed(1)} s (${l.k + 1}/${l.of})` : `${l.shot.n}: ${+l.shot.start.toFixed(1)}-${+l.shot.end.toFixed(1)} s`, w: a.width || 16, h: a.height || 9 })), o.tileWidth, o.columns);
     const tilesOf = new Map(looks.map((l) => [l.shot, l.of]));
     const w = o.tileWidth, h = Math.max(2, Math.round((w * (a.height || 9)) / (a.width || 16)));
@@ -452,7 +453,7 @@ const mcpHost: McpHost = {
     if (!info.hasVideo) throw new Error(`${name} is sound only; preview_media shows pictures and videos`);
     const asset = { id: "file", kind: info.kind, name, src, duration: info.duration, width: info.width, height: info.height, hasVideo: info.hasVideo, hasAudio: info.hasAudio } as Asset;
     const times = info.kind === "image" ? [0] : given ?? Array.from({ length: count }, (_, i) => +((info.duration * (i + 0.5)) / count).toFixed(2));
-    const pics = info.kind === "image" ? [await createImageBitmap(await platform.blobFor(src))] : await sourceFrames(asset, times, tileWidth, signal);
+    const pics = info.kind === "image" ? [await createImageBitmap(await platform.blobFor(src))] : await sourceFrames(asset, times, tileWidth, signal, hidingOf(store.document(), asset));
     const image = await tiles(times.map((t, i) => ({ src: pics[i], label: info.kind === "image" ? `${info.width}x${info.height}` : `${+t.toFixed(2)} s`, w: info.width || 16, h: info.height || 9 })), tileWidth, info.kind === "image" ? 1 : columns);
     let chapters: Awaited<ReturnType<typeof readFileChapters>> = [];
     let chapterNote = "Chapter inspection reads Nero MP4/MOV chapter tables (as OpenFrame writes); other containers and QuickTime chapter tracks are not inspected.";

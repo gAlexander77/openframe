@@ -6,7 +6,7 @@
 
 import { clipSubjects } from "../lib/clipTemplate";
 import { runCommand } from "../lib/commands";
-import { share } from "../lib/heads";
+import { headIn, headsOn, share } from "../lib/heads";
 import { DEFAULT_EDIT_STYLE, EDIT_STYLES, type EditStyle } from "../lib/editStyles";
 import { STYLES as MUSIC, type StyleId } from "../lib/music/styles";
 import { canvasSize } from "../lib/canvas";
@@ -115,7 +115,8 @@ export async function buildVideo(plan: VideoPlan): Promise<BuiltVideo> {
         if (clip().type === "image" && !s.to_region) p = pushed(p, id, 1.06);
         if (s.callout) p = runCommand(p, "add_callout", { clip_id: id, region: s.callout, at: at(Math.min(t.start + 0.4, last - 0.2)), duration: at(Math.max(0.3, last - t.start - 0.6)) });
         if (s.title) {
-          const before = p, subject = looks[id] && clip().type === "video" ? clipSubjects(p, clip() as never, looks[id]).map((b) => share(p, b))[0] : undefined;
+          const before = p, seen = looks[id] && clip().type === "video" ? looks[id] : undefined, found = headIn(headsOn(p, [clip() as never], looks));
+          const subject = found?.faces ? found : clipSubjects(p, clip() as never, seen).map((b) => share(p, b))[0];
           p = titled(p, s.title, t.start, s.color ? t.end : Math.min(t.end, t.start + 3.5), style, subject).project;
           if (p === before) notes.push(`shots[${i}]: there was no clear room for the title "${s.title}".`);
         }

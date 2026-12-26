@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import { prepare } from "../engine/thumbs";
 import { player } from "../engine/player";
 import { createProject, normalizeProject, uid, type ProjectInit } from "../lib/project/defaults";
+import { facesIn } from "../lib/facesShown";
 import { projectSummary } from "../lib/project/summary";
 import type { Project } from "../lib/project/types";
 import { platform, type ProjectSummary } from "../platform";
@@ -488,6 +489,7 @@ export async function collectProject(desktopOnly = false, folder?: string) {
     const p = store.document(), { files, installed, missing } = await fontsToTake(p);
     const result = await platform.collectProject(p, progress => updateToast(id, { progress }), folder, files);
     if (result) toast(result);
+    if (result && facesIn(p) && platform.kind === "desktop") toast("The videos are copied as they are: the faces hidden in this project are bare in them.", "error");
     if (result && installed.length) toast(`${installed.join(", ")}: installed on this computer and not copied. Install ${installed.length > 1 ? "them" : "it"} on the other one, or import the font file here first.`);
     if (result && missing.length) toast(`${missing.join(", ")}: not on this computer, so the text is shown in another font and ${missing.length > 1 ? "they were" : "it was"} not copied. Import the font file and collect again.`, "error");
     return result;

@@ -33,12 +33,14 @@ import type { GradeParams } from "../lib/grade";
 import { lensShape } from "../lib/lens";
 import { UNMOVED, type Steady } from "../lib/analysis/stabilize";
 import { fit1d, type Lut } from "../lib/lut";
+import { COVER_PROGRAMS, FaceCover } from "./faceCover";
 import { FrameFlow, type Noisy } from "./flow";
 import { FLOW_PROGRAMS } from "./flowShaders";
 import { lutFor } from "./luts";
 import type { Placement } from "../lib/motionBlur";
 import type { BlendMode, Border, DropShadow, MatteMode, Mask } from "../lib/project/types";
 import { floodSteps } from "../lib/border";
+import type { Cover } from "../lib/hideFaces";
 import type { Layer, PlanItem, ResolvedEffect, Tone } from "../lib/render/plan";
 import { featherReach, HOLE, MAX_LEVELS, parseColor, shapeExtent, SOUND_LOOKS, strokePx } from "../lib/shapes";
 import { tiltMatrix } from "../lib/tilt";
@@ -98,10 +100,13 @@ export interface SourceImage {
    * `flow`, optical flow draws the picture w of the way between the two
    * (ADR-163). `flow` stands for the pair, so its motion is measured once;
    * `matte` is the next frame's. */
-  next?: { image: TexImageSource; w: number; flow?: [object, object]; matte?: TexImageSource; noisy?: Noisy };
+  next?: { image: TexImageSource; w: number; flow?: [object, object]; matte?: TexImageSource; noisy?: Noisy; cover?: Cover };
   /** Noise reduction (ADR-185): the frames around this one, drawn as their
    * average instead of `image`. */
   noisy?: Noisy;
+  /** The faces hidden in this frame (ADR-183), painted onto it before
+   * anything else is done with it. */
+  cover?: Cover;
 }
 
 type Program = { prog: WebGLProgram; loc: Map<string, WebGLUniformLocation | null> };
@@ -264,6 +269,8 @@ export class Compositor {
   /** Optical flow, made on first use; null where the platform cannot
    * render to half floats, which blends the two frames instead. */
   private flow: FrameFlow | null | undefined;
+  /** What paints hidden faces over, made on first use. */
+  private covers: FaceCover | null = null;
   /** The border's jump flood ping-pongs between these (ADR-099), made on first use. */
   private flood: [Target, Target] | null = null;
   /** startRead's copy of the frame, on first use, and the bytes it is packed into. */
@@ -405,6 +412,7 @@ export class Compositor {
       ["border:step", FULLSCREEN_VS, FLOOD_STEP_FS],
       ["border", FULLSCREEN_VS, BORDER_FS],
       ...Object.entries(EFFECT_SHADERS).map(([k, fs]): [string, string, string] => [`fx:${k}`, FULLSCREEN_VS, fs]),
+      ...Object.entries(COVER_PROGRAMS).map(([k, [vs, fs]]): [string, string, string] => [`cover:${k}`, vs, fs]),
       ...(flow ? Object.entries(FLOW_PROGRAMS) : []).map(([k, [vs, fs]]): [string, string, string] => [`flow:${k}`, vs, fs]),
     ];
     const frame = () => new Promise((r) => setTimeout(r, 16));
@@ -952,6 +960,7 @@ export class Compositor {
     // Full texImage2D re-spec (not texSubImage2D) keeps Chrome's zero-copy
     // VideoFrame upload path (docs/research/Web media engine.md §3.1).
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src.image);
+    if (src.cover) this.paintCover(tex, src.image, src.cover, src.rotation);
     const bytes = src.width * src.height * 4;
     if (src.key && bytes <= this.sourceTextures.budget) this.sourceTextures.set(src.key, tex, bytes);
     else {
@@ -961,6 +970,13 @@ export class Compositor {
       this.slotBytes[slot] = bytes;
     }
     return tex;
+  }
+
+  /** Hide faces: a frame just uploaded, covered. */
+  private paintCover(tex: WebGLTexture, image: TexImageSource, cover: Cover, turns: 0 | 1 | 2 | 3) {
+    this.covers ??= new FaceCover(this.gl, this.quad, (k) => this.use(this.program(`cover:${k}`, COVER_PROGRAMS[k][0], COVER_PROGRAMS[k][1])));
+    this.covers.paint(tex, image, cover, turns);
+    this.gl.bindVertexArray(this.vao);
   }
 
   /** Whether optical flow can be drawn here. */
@@ -973,12 +989,12 @@ export class Compositor {
     const { next, noisy } = src, gl = this.gl, mixed = (next?.w ?? 0) >= 0.005;
     if (!noisy && !(next?.flow && mixed)) return null;
     if (this.flow === undefined) {
-      this.flow = this.drawsFlow ? new FrameFlow(gl, this.quad, (k) => this.use(this.program(`flow:${k}`, FLOW_PROGRAMS[k][0], FLOW_PROGRAMS[k][1]))) : null;
+      this.flow = this.drawsFlow ? new FrameFlow(gl, this.quad, (k) => this.use(this.program(`flow:${k}`, FLOW_PROGRAMS[k][0], FLOW_PROGRAMS[k][1])), (...a) => this.paintCover(...a)) : null;
     }
     if (!this.flow) return null;
     const got = next?.flow && mixed
-      ? { ...this.flow.draw({ a: next.flow[0], b: next.flow[1], images: [src.image, next.image], ...(noisy && next.noisy ? { noisy: [noisy, next.noisy] } : {}), ...(src.matte && next.matte ? { mattes: [src.matte, next.matte] } : {}) }, next.w), moved: true }
-      : { picture: this.flow.clean(noisy!).tex, ...(next?.noisy && mixed ? { next: this.flow.clean(next.noisy).tex } : {}) };
+      ? { ...this.flow.draw({ a: next.flow[0], b: next.flow[1], images: [src.image, next.image], covers: [src.cover, next.cover], turns: src.rotation, ...(noisy && next.noisy ? { noisy: [noisy, next.noisy] } : {}), ...(src.matte && next.matte ? { mattes: [src.matte, next.matte] } : {}) }, next.w), moved: true }
+      : { picture: this.flow.clean(noisy!, src.rotation).tex, ...(next?.noisy && mixed ? { next: this.flow.clean(next.noisy, src.rotation).tex } : {}) };
     gl.bindVertexArray(this.vao);
     return got;
   }
@@ -1000,7 +1016,9 @@ export class Compositor {
     // Frame blending's next frame uploads first, while unit 0 is free.
     const next = src && !isRendered(src) && !flowed?.moved && (src.next?.w ?? 0) >= 0.005 ? src.next : undefined;
     gl.activeTexture(gl.TEXTURE0);
-    const nextTex = flowed?.next ? flowed.next : next && src && !isRendered(src) ? this.sourceTexture({ ...src, image: next.image, key: undefined, next: undefined } as SourceImage, slot + NEXT_SLOTS, fresh) : null;
+    const nextTex = flowed?.next ? flowed.next : next && src && !isRendered(src) ? this.sourceTexture({ ...src, image: next.image, key: undefined, next: undefined, cover: next.cover } as SourceImage, slot + NEXT_SLOTS, fresh) : null;
+    // Its own too: covering faces takes passes, before the layer's program is in use.
+    const own = src && !isRendered(src) && !flowed ? this.sourceTexture(src, slot, fresh) : null;
     const shape = layer.source.kind === "shape" ? layer.source.shape : undefined;
 
     let sw: number, sh: number, fit: number;
@@ -1112,7 +1130,7 @@ export class Compositor {
       this.bindTex(0, mainTex, u("u_tex"));
       gl.uniform2f(u("u_texel"), 1 / W, 1 / H);
     } else if (src && !solid && !shape) {
-      mainTex = flowed?.picture ?? this.sourceTexture(src, slot, fresh);
+      mainTex = flowed?.picture ?? own!;
       this.bindTex(0, mainTex, u("u_tex"));
       const tw = src.rotation % 2 ? src.height : src.width;
       const th = src.rotation % 2 ? src.width : src.height;
@@ -1660,7 +1678,7 @@ export class Compositor {
    * programs usable for the next project. */
   releaseProject() {
     this.freeTargets(); this.clearCompare(); this.sourceTextures.clear();
-    this.flow?.dispose(); this.flow = undefined;
+    this.flow?.dispose(); this.flow = undefined; this.covers?.dispose(); this.covers = null;
     for (const tex of [...this.slotTextures, ...this.matteTextures, ...this.curveTextures.values()]) this.gl.deleteTexture(tex);
     for (const { tex } of this.lutTextures.values()) this.gl.deleteTexture(tex);
     for (const { tex } of this.pathMasks.values()) this.gl.deleteTexture(tex);
@@ -1684,7 +1702,7 @@ export class Compositor {
     liveCompositors.delete(this);
     const gl = this.gl;
     this.freeTargets();
-    this.flow?.dispose(); this.flow = undefined;
+    this.flow?.dispose(); this.flow = undefined; this.covers?.dispose(); this.covers = null;
     this.clearCompare();
     for (const tex of [...this.slotTextures, ...this.matteTextures, ...this.curveTextures.values()]) gl.deleteTexture(tex);
     for (const { tex } of this.lutTextures.values()) gl.deleteTexture(tex);

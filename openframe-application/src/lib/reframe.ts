@@ -10,7 +10,7 @@
 // point of the picture) overrides it per clip. Each version also says
 // where its framing cuts the subject, for the check sheet.
 
-import { centerPull, followPath, subjectBox, windowScores, shareInside, type Rect01, type SaliencyMap } from "./analysis/subject";
+import { centerPull, faced, followPath, subjectBox, windowScores, shareInside, type Rect01, type SaliencyMap } from "./analysis/subject";
 import { thin } from "./analysis/track";
 import { inSource, onCanvas } from "./follow";
 import { ease, paramAt } from "./keyframes";
@@ -287,9 +287,8 @@ export function reframeShot(master: Project, q: Project, before: VisualClip, aft
     if (focus?.some((x) => x[a] !== undefined) && !axes.includes(a)) said?.push({ option: "focus", clip_id: after.id, note: `${after.id} shows its picture's whole ${a === "x" ? "width" : "height"} in this shape, so focus ${a} has nothing to move` });
   }
   if (!axes.length) return none;
-  // ponytail: saliency has no speaker identity; retain this warning until
-  // a semantic person/face detector supplies calibrated confidence.
-  if (aim === "subject" && look && !focus) {
+  // What stands out may not be who speaks; a face that was found is a person.
+  if (aim === "subject" && look && !focus && !faced(look.maps)) {
     const core = subjectBox(look.maps[0]);
     const x = core ? +((core.left + core.right) / 2).toFixed(2) : 0.5;
     const y = core ? +((core.top + core.bottom) / 2).toFixed(2) : 0.5;

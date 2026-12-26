@@ -3,6 +3,7 @@
 // pair is measured once and kept while the pair is on screen; each moment
 // between them is then one short set of passes. The same motions line a frame
 // up with those around it, to average their noise away (ADR-185).
+import type { Cover } from "../lib/hideFaces";
 import { FLOW_PROGRAMS } from "./flowShaders";
 
 /** 8-bit RGBA, half-float RGBA, or a source picture's upload. */
@@ -22,6 +23,10 @@ export interface FlowFrames {
   a: object;
   b: object;
   images: [TexImageSource, TexImageSource];
+  /** The faces hidden in them (ADR-183), which lie `turns` quarter turns
+   * before the picture: painted before any motion is measured. */
+  covers?: [Cover | undefined, Cover | undefined];
+  turns?: 0 | 1 | 2 | 3;
   /** Their noise is taken out first. */
   noisy?: [Noisy, Noisy];
   /** Their background mattes, moved with the picture. */
@@ -36,17 +41,17 @@ interface Motion { ab: Tex; ba: Tex; fa: Tex; fb: Tex; doubt: Tex; w0: number; h
 
 /** A frame of a file: the same object is the same picture. `light` is
  * deflicker's gain. */
-export interface Pic { image: ImageBitmap; light: number }
+export interface Pic { image: ImageBitmap; light: number; cover?: Cover }
 /** A frame between the two before and the two after it in the file (null: there
  * is none), and how strong the noise is: its deviation, 0 to 1. */
 export interface Noisy { frames: (Pic | null)[]; strength: number }
-interface Seen { tex: Tex; features: Tex[]; used: number }
+interface Seen { tex: Tex; features: Tex[]; cover?: string; used: number }
 interface Step { a: object; b: object; ab: Tex; ba: Tex; used: number }
 interface Clean { image: ImageBitmap; how: string; out: Tex; used: number }
 /** What a cleaned picture depends on besides its frame. */
-const howOf = ({ frames, strength }: Noisy) => [strength, ...frames.map((f) => f?.light ?? 0)].join();
+const howOf = ({ frames, strength }: Noisy) => [strength, ...frames.map((f) => `${f?.light ?? 0}${f?.cover?.key ?? ""}`)].join();
 
-interface Pair { a: object; b: object; clean?: string; pics: [Tex, Tex]; mattes?: [Tex, Tex]; motion: Motion; w?: number; out: Tex[]; used: number }
+interface Pair { a: object; b: object; clean?: string; covers: string; pics: [Tex, Tex]; mattes?: [Tex, Tex]; motion: Motion; w?: number; out: Tex[]; used: number }
 
 const sizeOf = (i: TexImageSource): [number, number] =>
   typeof VideoFrame !== "undefined" && i instanceof VideoFrame ? [i.displayWidth, i.displayHeight] : [(i as ImageBitmap).width, (i as ImageBitmap).height];
@@ -71,8 +76,9 @@ export class FrameFlow {
 
   /** `quadBuffer` holds the unit quad as a strip; `use` makes one of
    * FLOW_PROGRAMS current and looks its uniforms up. Drawing leaves this
-   * class's vertex array and framebuffer bound. */
-  constructor(private gl: WebGL2RenderingContext, quadBuffer: WebGLBuffer, private use: (program: keyof typeof FLOW_PROGRAMS) => Loc) {
+   * class's vertex array and framebuffer bound. `cover` paints hidden faces
+   * onto a frame just uploaded. */
+  constructor(private gl: WebGL2RenderingContext, quadBuffer: WebGLBuffer, private use: (program: keyof typeof FLOW_PROGRAMS) => Loc, private cover: (tex: WebGLTexture, image: TexImageSource, cover: Cover, turns: 0 | 1 | 2 | 3) => void) {
     this.quad = gl.createVertexArray()!;
     gl.bindVertexArray(this.quad);
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
@@ -90,15 +96,16 @@ export class FrameFlow {
   /** The picture `w` (0..1) of the way from a to b, and its matte. The
    * textures are this class's own and hold until the next draw of the pair. */
   draw(f: FlowFrames, w: number): { picture: WebGLTexture; matte?: WebGLTexture } {
-    const pictures = f.noisy?.map((n) => this.clean(n)) as [Tex, Tex] | undefined;
+    const pictures = f.noisy?.map((n) => this.clean(n, f.turns)) as [Tex, Tex] | undefined;
     // Motion is measured on their mipmaps.
     for (const t of pictures ?? []) this.shrink(t, "blurred");
     const clean = f.noisy?.map(howOf).join();
-    let p = this.pairs.find((x) => x.a === f.a && x.b === f.b && x.clean === clean && !!x.mattes === !!f.mattes);
+    const covers = (f.covers ?? []).map((c) => c?.key).join();
+    let p = this.pairs.find((x) => x.a === f.a && x.b === f.b && x.clean === clean && x.covers === covers && !!x.mattes === !!f.mattes);
     if (!p) {
-      const pics: [Tex, Tex] = pictures ?? [this.upload(f.images[0]), this.upload(f.images[1])];
+      const pics: [Tex, Tex] = pictures ?? [this.upload(f.images[0], f.covers?.[0], f.turns), this.upload(f.images[1], f.covers?.[1], f.turns)];
       const mattes: [Tex, Tex] | undefined = f.mattes && [this.upload(f.mattes[0]), this.upload(f.mattes[1])];
-      this.pairs.push((p = { a: f.a, b: f.b, clean, pics, mattes, motion: this.measure(...pics), out: [], used: 0 }));
+      this.pairs.push((p = { a: f.a, b: f.b, clean, covers, pics, mattes, motion: this.measure(...pics), out: [], used: 0 }));
     }
     p.used = this.tick;
     if (p.w !== w) {
@@ -112,10 +119,10 @@ export class FrameFlow {
   /** The middle frame with its noise averaged away: each neighbor is moved onto
    * it along its motion, and counts where it then shows the same. Held until
    * a frame is drawn without it. */
-  clean(noisy: Noisy): Tex {
+  clean(noisy: Noisy, turns: 0 | 1 | 2 | 3 = 0): Tex {
     const { frames, strength } = noisy, gl = this.gl, mid = frames[2]!, how = howOf(noisy);
     // The same sample twice (past the file's end) is one frame.
-    const pics = frames.map((f, i) => (f && (i === 2 || f.image !== mid.image) && frames.findIndex((g) => g?.image === f.image) === i ? this.look(f.image) : null));
+    const pics = frames.map((f, i) => (f && (i === 2 || f.image !== mid.image) && frames.findIndex((g) => g?.image === f.image) === i ? this.look(f, turns) : null));
     const step = (i: number) => (pics[i] && pics[i + 1] ? this.step(frames[i]!.image, frames[i + 1]!.image, pics[i]!, pics[i + 1]!) : null);
     const steps = [0, 1, 2, 3].map(step);
     let c = this.cleaned.find((x) => x.image === mid.image && x.how === how);
@@ -155,13 +162,18 @@ export class FrameFlow {
   }
 
   /** A frame on the GPU, and the pictures its motion is measured on. */
-  private look(image: ImageBitmap): Seen {
+  private look({ image, cover }: Pic, turns: 0 | 1 | 2 | 3): Seen {
     let s = this.seen.get(image);
+    // Its faces were hidden, or shown, while it is on screen.
+    if (s && s.cover !== cover?.key) {
+      this.free(s.tex, ...s.features);
+      s = undefined;
+    }
     if (!s) {
-      const tex = this.upload(image);
+      const tex = this.upload(image, cover, turns);
       this.gl.bindVertexArray(this.quad);
       this.gl.disable(this.gl.BLEND);
-      this.seen.set(image, (s = { tex, features: this.features(tex), used: 0 }));
+      this.seen.set(image, (s = { tex, features: this.features(tex), cover: cover?.key, used: 0 }));
     }
     s.used = this.tick;
     return s;
@@ -288,11 +300,12 @@ export class FrameFlow {
     return out;
   }
 
-  private upload(image: TexImageSource): Tex {
+  private upload(image: TexImageSource, cover?: Cover, turns: 0 | 1 | 2 | 3 = 0): Tex {
     const gl = this.gl, [w, h] = sizeOf(image), t = this.make(w, h, "upload", true);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    if (cover) this.cover(t.tex, image, cover, turns);
     gl.generateMipmap(gl.TEXTURE_2D);
     return t;
   }

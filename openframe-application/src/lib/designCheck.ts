@@ -28,6 +28,7 @@ import { CLICK_DB, DIP_DB, TAIL_DB, type EdgeReport } from "./analysis/edges";
 import { continues, wholeSoundEffect } from "./audio";
 import { mediaUsage } from "./mediaLibrary";
 import { crossfadeJoin } from "./crossfadeJoin";
+import { facesIn, facesNote } from "./facesShown";
 import { strayFrames, type SourceCut } from "./strayFrames";
 import type { SplitWord } from "./transcript";
 import { calloutsOffFrame, textOverCallouts } from "./versionCallouts";
@@ -871,6 +872,13 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
     }
   }
 
+  // The faces hidden in its files (ADR-183), inside compound clips too.
+  const faces = facesIn(p);
+  if (faces) {
+    for (const { clip_id, compound_clip_id, seconds } of faces.not_looked_at)
+      add({ rule: "faces_not_looked_at", level: "error", clip_id, ...(compound_clip_id ? { compound_clip_id } : {}), at: seconds[0][0], message: `${clip_id} shows footage nobody looked at for faces, from ${seconds.slice(0, 3).map(([x, y]) => `${x} to ${y} s`).join(", ")}${seconds.length > 3 ? " and on" : ""}: its whole picture is covered there`, fix: `hide_faces {"clip_id": "${clip_id}"} looks at what is new and covers only the faces` });
+    add({ rule: "faces_hidden", level: faces.not_run_on.length ? "warning" : "tip", message: facesNote({ ...faces, not_looked_at: [] }), fix: `preview_frames over the video, most of all where hide_faces answered none_found or maybe; a face it missed: set_mask on an adjustment clip with a blur, then call_tool track_motion with mask${faces.not_run_on.length ? "; hide_faces on a clip of each file named, when its people should be hidden too" : ""}` });
+  }
   // A cut inside a word: the word is clipped, and its caption often gone.
   for (const s of strayFrames(p, measured.sourceCuts ?? {}, beatFrames(p))) add({ rule: "stray_frames", level: "warning", clip_id: s.clipId, at: +framesToSeconds(s.at, p.fps).toFixed(2), message: `${s.clipId} shows ${s.frames} ${s.frames === 1 ? "frame" : "frames"} of another shot at its ${s.edge}: its file cuts at ${+s.cut.toFixed(2)} s`, fix: `trim_clip {"clip_id": "${s.clipId}", "mode": "slip", "by": ${s.slip}} plays it clear of that cut and keeps its place and length; or trim_clip its ${s.edge}` });
   for (const w of measured.splitWords ?? []) {

@@ -112,6 +112,7 @@ export {
   Repeat,
   RotateCw,
   Scan,
+  ScanFace,
   ScanLine,
   Scissors,
   ScrollText,

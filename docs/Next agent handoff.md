@@ -9,10 +9,10 @@ Claude Code or Codex pickup. Read it before resuming previous tasks.
   HDR footage in its right colors, picture repair, a learned noise reduction,
   titles that grow with their subject, faces found on this computer, captions in
   the language spoken or in English, and footage searched by what is said in it.
-- **Three models are downloaded when first used**, from Hugging Face: the voice
-  model (9 MB), the face finder, and speech in any language (77 or 249 MB).
-  Everything works offline after that. A drive that uses one needs the internet
-  once.
+- **Two new models are downloaded when first used**, from Hugging Face: the voice
+  model (9 MB) and speech in any language (77 or 249 MB). Everything works
+  offline after that. A drive that uses one needs the internet once. The face
+  finder (230 KB) is part of the app.
 - **What was heard in a file is kept in the app's storage**, by the file's
   content (`state/heardFiles.ts`). A test that wants to hear must clear
   `ve.heard` first, as `footage-search.js` does.

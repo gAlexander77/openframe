@@ -16,6 +16,7 @@ import { cleanInserts } from "../audioInserts";
 import { cleanCompressor } from "../compressor";
 import { cleanSoundFx, FX_KEYS, VOICE_PRESETS } from "../soundFx";
 import { cleanGrade } from "../grade";
+import { cleanHiding } from "../hideFaces";
 import { cleanPoints } from "../speed";
 import { cleanShape } from "../shapes";
 import { cleanShadow } from "../shadow";
@@ -432,9 +433,10 @@ export function normalizeProject(raw: unknown): Project {
       throw new ProjectError(`assets[${i}]: needs at least a "src"`);
     }
     const kind = a.kind === "audio" || a.kind === "image" ? a.kind : "video";
-    const { musicGrid: rawGrid, playbackProxy: rawProxy, ...rest } = a;
+    const { musicGrid: rawGrid, playbackProxy: rawProxy, hideFaces: rawHiding, ...rest } = a;
     const playbackProxy = normalizePlaybackProxy(rawProxy);
     const musicGrid = normalizeMusicGrid(rawGrid);
+    const hideFaces = cleanHiding(rawHiding);
     return {
       ...rest,
       id: typeof a.id === "string" ? a.id : uid("a"),
@@ -447,6 +449,7 @@ export function normalizeProject(raw: unknown): Project {
       hasAudio: typeof a.hasAudio === "boolean" ? a.hasAudio : kind !== "image",
       ...(musicGrid ? { musicGrid } : {}),
       ...(playbackProxy ? { playbackProxy } : {}),
+      ...(hideFaces ? { hideFaces } : {}),
     } as Asset;
   });
   const assetIds = new Set(assets.map((a) => a.id));

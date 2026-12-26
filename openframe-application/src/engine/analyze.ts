@@ -14,10 +14,11 @@ import { borrowImage } from "./media";
 
 import { ALL_FORMATS, AudioSampleSink, CanvasSink, Input, VideoSampleSink, type InputVideoTrack, type VideoSample } from "mediabunny";
 import { DECODE_PREROLL, mediaOrigin, soundOrigin } from "./media";
+import { coverAt, paintCells } from "../lib/hideFaces";
 import { LoudnessMeter } from "../lib/analysis/loudness";
 import { TruePeakMeter } from "../lib/analysis/truePeak";
 import { contentScore, DEFAULT_WEIGHTS, LUMA_WEIGHTS, rgbaToHsv, smallFromI420 } from "../lib/analysis/scenes";
-import type { Asset, Compressor } from "../lib/project/types";
+import type { Asset, Compressor, FaceHiding } from "../lib/project/types";
 import { compressorNodes } from "./audio";
 import { stereoFold } from "../lib/audio";
 import { platform } from "../platform";
@@ -393,15 +394,16 @@ function smallReader(width: number, height: number | undefined, direct: boolean)
  * as small RGBA frames of one size, for looking at a shot: sourceFrames
  * without a canvas per frame on the GPU, whose pixels are slow to read
  * back, and like a thumbnail from the playback proxy where there is one. A
- * time the file has no picture for takes the one before it.
+ * time the file has no picture for takes the one before it. `closer` is handed
+ * each picture `width` wide too, by its place in `times`, and waited for.
  */
-export async function framesAt(asset: Asset, times: number[], width: number, signal?: AbortSignal): Promise<{ w: number; h: number; frames: Uint8ClampedArray[] }> {
+export async function framesAt(asset: Asset, times: number[], width: number, signal?: AbortSignal, closer?: { width: number; use: (rgba: Uint8ClampedArray, h: number, i: number) => Promise<unknown> }): Promise<{ w: number; h: number; frames: Uint8ClampedArray[] }> {
   const input = await openInput(asset, sourceForPurpose(asset, "thumbnail"));
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!track || !(await track.canDecode())) throw new Error(`${asset.name} has no picture this app can decode`);
     const t0 = await mediaOrigin(track, await input.getPrimaryAudioTrack());
-    const read = smallReader(width, undefined, true);
+    const read = smallReader(width, undefined, true), readCloser = closer && smallReader(closer.width, undefined, true);
     // Rising times are one pass of the decoder; a reversed clip's fall.
     const order = times.map((_, i) => i).sort((a, b) => times[a] - times[b]);
     const frames: Uint8ClampedArray[] = [];
@@ -413,6 +415,10 @@ export async function framesAt(asset: Asset, times: number[], width: number, sig
           const got = await read(sample);
           h = got.h;
           frames[order[k]] = got.rgba.slice();
+          if (readCloser) {
+            const near = await readCloser(sample);
+            await closer.use(near.rgba, near.h, order[k]);
+          }
         } else if (k) frames[order[k]] = frames[order[k - 1]];
         k++;
       } finally {
@@ -517,9 +523,10 @@ export async function frameScores(
 /**
  * The frames of an asset's video at source seconds `times`, `width` pixels
  * wide: what an agent looks at to choose the moments to cut. A time past
- * the end gives the last frame; a file without picture gives nulls.
+ * the end gives the last frame; a file without picture gives nulls. With
+ * `hide`, its faces are covered: for pictures somebody is shown.
  */
-export async function sourceFrames(asset: Asset, times: number[], width: number, signal?: AbortSignal): Promise<(CanvasImageSource | null)[]> {
+export async function sourceFrames(asset: Asset, times: number[], width: number, signal?: AbortSignal, hide?: FaceHiding): Promise<(CanvasImageSource | null)[]> {
   if (asset.kind === "image") return Promise.all(times.map(async t => {
     const borrowed = await borrowImage(asset, t);
     try {
@@ -540,6 +547,12 @@ export async function sourceFrames(asset: Asset, times: number[], width: number,
     // from the keyframe before it.
     for await (const got of sink.canvasesAtTimestamps(times.map((t) => t0 + Math.max(0, Math.min(t, asset.duration - 1e-3))))) {
       signal?.throwIfAborted();
+      const cover = got && coverAt(hide, got.timestamp - t0);
+      if (cover) {
+        const g = got.canvas.getContext("2d") as OffscreenCanvasRenderingContext2D, px = g.getImageData(0, 0, got.canvas.width, got.canvas.height);
+        paintCells(px.data, px.width, px.height, cover);
+        g.putImageData(px, 0, 0);
+      }
       out.push(got?.canvas ?? null);
     }
     return out;

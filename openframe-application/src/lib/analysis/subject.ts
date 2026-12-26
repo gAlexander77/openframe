@@ -29,6 +29,9 @@ export interface SaliencyMap {
   w: number;
   h: number;
   v: Float32Array;
+  /** The faces found in the picture: the map is then of them alone
+   * (analysis/faces.ts led). */
+  faces?: Rect01[];
 }
 
 /** A rectangle of the picture, fractions of its width and height. */
@@ -320,6 +323,9 @@ function profile(map: SaliencyMap, axis: "x" | "y", within: Rect01): Float64Arra
  * window centers on one bright detail and cuts the rest off. */
 const edgeWeight = (u: number) => 0.5 + 0.5 * Math.sin(Math.PI * Math.min(1, Math.max(0, u)));
 
+/** Is a shot about the faces in it: on half of its looks or more? */
+export const faced = (maps: SaliencyMap[]) => 2 * maps.filter((m) => m.faces).length >= maps.length;
+
 /** How strongly a shot's windows are drawn to the middle of the picture
  * across, in salience lost per picture width, from each look's map and the
  * part of the picture it may show. Nothing while one thing stands out of a
@@ -327,6 +333,7 @@ const edgeWeight = (u: number) => 0.5 + 0.5 * Math.sin(Math.PI * Math.min(1, Mat
  * stands out most is often not the subject, and people compose near the
  * middle: leaving it takes clearly more (ADR-164). */
 export function centerPull(looks: { map: SaliencyMap; within: Rect01 }[]): number {
+  if (faced(looks.map((l) => l.map))) return 0;
   const means = looks.map(({ map: { w, h, v }, within }) => {
     let sum = 0, n = 0;
     for (let y = Math.max(0, Math.floor(within.top * h)); y < Math.min(h, Math.ceil(within.bottom * h)); y++) for (let x = Math.max(0, Math.floor(within.left * w)); x < Math.min(w, Math.ceil(within.right * w)); x++) (sum += v[y * w + x]), n++;
@@ -445,6 +452,7 @@ export function subjectBox(map: SaliencyMap, within: Rect01 = { left: 0, top: 0,
       }
       if (!best || mass > best.mass) best = { left: l / w, right: (r + 1) / w, top: t / h, bottom: (b + 1) / h, mass };
     }
+  if (map.faces) return best;
   // No dominant component in repeating foam, or almost the whole frame
   // salient: neither is a reliable subject to crop around (ADR-135).
   let total = 0;

@@ -65,6 +65,8 @@ const GROUP: Record<string, CheckGroup> = {
   media_missing: "timing",
   callout_off_frame: "timing",
   source_upscaled: "timing",
+  faces_not_looked_at: "timing",
+  faces_hidden: "timing",
   stray_frames: "timing",
   cuts_off_beat: "timing",
   no_beat_grid: "timing",
@@ -272,6 +274,18 @@ function words(f: Finding, name: string, inCompound: boolean, caption: boolean, 
         title: "Check the zoom on this shot",
         detail: m,
         action: "Check the picture at full size. Reduce Scale in the Video tab or use a higher-resolution recording.",
+      };
+    case "faces_not_looked_at":
+      return {
+        title: `${name} is covered whole for part of its length`,
+        detail: "Its faces are hidden, and it shows footage nobody has looked through for faces yet.",
+        action: `Select ${name} and choose Hide faces in the AI tools tab again: it looks at what is new and covers only the faces.`,
+      };
+    case "faces_hidden":
+      return {
+        title: `${num(m, /^(\d+ faces?) hidden/) ?? "Faces"} hidden: look through the picture yourself`,
+        detail: m.replace(/^.*?(before you share it\. ?|$)/, "") || undefined,
+        action: "Hide faces can miss one (turned away, small, dark). Put an adjustment layer with a Blur and a round mask over it, and choose Track mask.",
       };
     case "callout_off_frame": {
       const share = num(m, /: (\d+)% of it is outside/), from = num(m, /leaving from ([\d.]+) s/);

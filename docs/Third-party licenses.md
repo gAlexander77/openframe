@@ -59,6 +59,20 @@ Inter (`opsz=32`) and TikTok Sans (`opsz=36 wdth=100 slnt=0`), then
 --name-IDs=0,1,2,3,4,5,6,7,8,9,11,13,14
 --unicodes=U+0000-024F,U+0259,U+02BB-02BC,U+02C6-02C7,U+02D8-02DD,U+0300-0308,U+030A-030C,U+0326-0328,U+1E00-1EFF,U+2000-206F,U+2070-2079,U+2080-2089,U+20A0-20BF,U+2113,U+2116,U+2122,U+2190-2193,U+2212,U+2215,U+221E,U+2248,U+2260,U+2264-2265,U+FEFF,U+FFFD`.
 
+## Bundled model weights
+
+Shipped in `openframe-application/public/models` since 2026-12-25 (ADR-183),
+with the copyright line and license text in `LICENSES.txt` beside it, and named
+in Help > About.
+
+| Model | Used for | License | Source |
+|---|---|---|---|
+| YuNet, `face_detection_yunet_2026may.onnx` (230 KB, SHA-256 `ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0`), unmodified | Finding faces | MIT, copyright 2020 Shiqi Yu | https://github.com/opencv/opencv_zoo at commit `eb9f4f2d4b79b58e5513b5d25d5f0243a8357bf4` |
+
+MIT is GPL-3.0 compatible. It was trained on WIDER FACE, whose pictures have
+their own terms; none of them is shipped. It runs on ONNX Runtime Web (MIT),
+which `@huggingface/transformers` installs and the app already shipped.
+
 ## Downloaded model weights
 
 Fetched from Hugging Face by the user's machine on first use and cached by

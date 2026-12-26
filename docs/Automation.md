@@ -274,9 +274,13 @@ for music and other sounds that are not speech, and a `note` says when hardly an
 voice was found), `sync_audio`
 (line a separately recorded sound up with its video by waveform, or place
 it by a known `offset`),
+`hide_faces` (a strong blur or blocks over every face it finds in a clip's file, in every
+clip of that file and every export: it can miss one, so look at `none_found` and `maybe`
+with `preview_frames` before saying it is done; `uncover` takes a cover off what is no
+face; every export's answer has `faces`, with what was not looked at),
 `pin_to_footage` (hold a layer to a point of a clip's picture, or `follow` a subject in it),
 `auto_reframe` (every wide shot of a timeline into another canvas shape on its
-subject, no box needed: `clip_id`, `clip_ids`, or neither for the main track. The
+subject, faces first, no box needed: `clip_id`, `clip_ids`, or neither for the main track. The
 answer's `look_at` names the few clips to check with `preview_frames`; `skipped`
 the ones framed by hand, which `replace: true` takes too; `box` picks the subject
 of one clip),
@@ -716,7 +720,8 @@ version instead, and with `"save_projects": true` it saves each version as
 a project of its own (named as its file, sharing the media) to fine-tune
 and export with `export_video`. Footage a new shape crops is framed on its
 subject and follows it ([[ADR-097 Checks and versions judge by the picture]]):
-the app looks at every full-frame shot every half second, finds what
+the app looks at every full-frame shot every half second, finds the faces in it
+([[ADR-183 Faces are found, not guessed]]), or without any what
 stands out (minimum barrier distance plus spectral residual), places the
 crop over it inside what the master showed (keyed pushes and pans kept),
 and keys the shot's position; `reframe: "center"` keeps the old centered

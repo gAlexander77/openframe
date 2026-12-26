@@ -151,6 +151,28 @@ export interface Asset {
    * (generate_music): analyze_music, mark_beats and check_project read
    * the song through it. */
   musicGrid?: MusicGrid;
+  /** Hide faces (ADR-183): what is covered wherever this file is shown. */
+  hideFaces?: FaceHiding;
+}
+
+/** The faces hidden in a video file (lib/hideFaces.ts), in source seconds and
+ * fractions of its picture. */
+export interface FaceHiding {
+  style: "blur" | "pixelate";
+  /** The seconds [from, to) whose faces were looked for, in order. A frame
+   * outside them is covered whole. */
+  looked: [number, number][];
+  faces: HiddenFace[];
+}
+
+/** The cover of one face through one shot. */
+export interface HiddenFace {
+  id: Id;
+  /** Rows of five numbers: the second, the middle of the oval (x, y), half its
+   * width and half its height. Straight between the rows. */
+  path: number[];
+  /** Taken off by hand: it covers nothing. */
+  off?: true;
 }
 
 export interface SpeechInfo {

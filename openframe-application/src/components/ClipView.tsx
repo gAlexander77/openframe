@@ -10,6 +10,7 @@ import { editOnCanvas } from "../state/textEdit";
 import { compoundHasSound, compoundPeaks, compoundStrip } from "../engine/compoundThumbs";
 import { useTimelineDisplay } from "../state/timelineDisplay";
 import { useMediaState } from "../state/missing";
+import { coverAt, fillCovers, hidingOf } from "../lib/hideFaces";
 import { thumbs } from "../engine/thumbs";
 import { AudioLines, Captions, Square, Sticker, Group, Image, Layers, Snowflake, Sparkles, SlidersHorizontal, Type } from "../icons";
 import { CLIP_LABELS, EFFECTS, FILTERS } from "../lib/catalog";
@@ -83,17 +84,20 @@ function paintStrip(cv: HTMLCanvasElement, p: Props, h: number, x0: number, w: n
   const dpr = cv.width / Math.max(1, w);
   const tileW = h * strip.aspect;
   const first = Math.floor(x0 / tileW) * tileW;
-  const c = p.clip;
+  const c = p.clip, hide = hidingOf(store.get().project, p.asset);
   for (let x = first; x < x0 + w; x += tileW) {
-    let img: ImageBitmap | undefined;
+    let img: ImageBitmap | undefined, i = 0;
     if (strip.step === Infinity) img = strip.frames[0];
     else {
       const raw = sourceAt(c, (x + tileW / 2) / p.zoom, p.fps);
       const t = p.asset?.animated && p.asset.duration > 0 ? ((raw % p.asset.duration) + p.asset.duration) % p.asset.duration : raw;
-      const i = Math.min(strip.frames.length - 1, Math.max(0, Math.round(t / strip.step)));
-      img = strip.frames[i] ?? strip.frames.find(Boolean);
+      i = Math.min(strip.frames.length - 1, Math.max(0, Math.round(t / strip.step)));
+      // Still decoding: any other picture, but not one whose faces would show.
+      img = strip.frames[i] ?? (hide ? undefined : strip.frames.find(Boolean));
     }
-    if (img) ctx.drawImage(img, (x - x0) * dpr, 0, tileW * dpr, h * dpr);
+    if (!img) continue;
+    ctx.drawImage(img, (x - x0) * dpr, 0, tileW * dpr, h * dpr);
+    if (hide) fillCovers(ctx, (x - x0) * dpr, 0, tileW * dpr, h * dpr, coverAt(hide, i * strip.step));
   }
 }
 
@@ -224,7 +228,7 @@ export const ClipView = memo(function ClipView(p: Props) {
   const showWave = display.waveforms && ((c.type === "video" && !c.muted && p.asset?.hasAudio) || c.type === "audio" || (c.type === "compound" && !c.muted && compoundSound));
   const bodyH = c.type === "audio" ? height - LABEL_H : height - LABEL_H - (showWave ? WAVE_H : 0);
 
-  const strip = useCanvas((cv) => isVideo && paintStrip(cv, p, bodyH, x0, visW), [v, x0, visW, zoom, c, bodyH, p.compound, isVideo]);
+  const strip = useCanvas((cv) => isVideo && paintStrip(cv, p, bodyH, x0, visW), [v, x0, visW, zoom, c, bodyH, p.compound, isVideo, p.asset?.hideFaces]);
   const waveH = c.type === "audio" ? bodyH : WAVE_H;
   const wave = useCanvas(
     (cv) => showWave && paintWave(cv, p, waveH, x0, visW, c.type === "audio" ? "#3f95d6" : "rgb(170 230 235 / 55%)"),

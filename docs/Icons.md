@@ -26,6 +26,7 @@ not icons. Keep their SVG geometry with the feature that owns it.
 | Compound layers | Layers |
 | Stabilize / deflicker / reduce noise | Focus / Activity / Funnel |
 | Preview axis / tracking subject | ScanLine / Crosshair |
+| Hide faces | ScanFace |
 | Pin to footage / unpin / callout | Pin / PinOff / Scan |
 | Punch-in cuts, zoom in | ZoomIn |
 | More tabs (the library's) | Ellipsis |

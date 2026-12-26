@@ -13,7 +13,7 @@ import { memoryOwners, MiB, onGpuLost, trackCache } from "./memory";
 import { soundGainAt, soundingClips } from "../lib/audio";
 import { compoundView } from "../lib/project/compound";
 import { getAsset, sourceOffset, timelineEnd } from "../lib/project/ops";
-import type { Compound, Project } from "../lib/project/types";
+import type { Compound, FaceHiding, Project } from "../lib/project/types";
 import { planFrame } from "../lib/render/plan";
 import { framesToSeconds } from "../lib/time";
 import { Compositor } from "./compositor";
@@ -31,15 +31,24 @@ const stopJobs = () => { generation++; queue.length = 0; };
 memoryOwners.register("compound_jobs", () => ({ bytes: 0, count: queue.length + Number(busy) }), stopJobs);
 onGpuLost(() => { stopJobs(); strips.clear(); notifyThumbs(); });
 
+/** The covers a strip was drawn with: Hide faces changes the files, not the compound. */
+const drawnWith = new WeakMap<Filmstrip, FaceHiding[]>();
+
 /** The compound's filmstrip, frames arriving as they render. Inner
  * seconds index it, like a file's. */
 export function compoundStrip(p: Project, k: Compound): Filmstrip {
   let s = strips.get(k);
+  const covers = p.assets.flatMap((a) => a.hideFaces ?? []), was = s && drawnWith.get(s);
+  if (was && (was.length !== covers.length || was.some((h, i) => h !== covers[i]))) {
+    strips.delete(k);
+    s = undefined;
+  }
   if (!s) {
     const seconds = framesToSeconds(timelineEnd(k.tracks), p.fps);
     // Fewer than a file's: every thumbnail is a full composite.
     const step = Math.max(0.5, seconds / 60);
     s = { step, frames: new Array(Math.max(1, Math.ceil(seconds / step))), aspect: p.width / p.height };
+    drawnWith.set(s, covers);
     strips.set(k, s, s.frames.length * Math.min(512, Math.max(2, Math.round(THUMB_H * s.aspect))) * THUMB_H * 4);
     const strip = s;
     const session = generation;

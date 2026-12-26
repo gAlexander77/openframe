@@ -64,7 +64,7 @@ Brand   { name?, colors: { primary, secondary, accent, background, text },
           url?, tagline? }   (set_brand; a logo whose asset is gone is dropped on load)
 Asset   { id, kind: video|audio|image, name, src, proxy?, playbackProxy?, duration,
           width?, height?, fps?, frameShift?, hasVideo, hasAudio, rotation?,
-          sticker?, folder?, favorite?, speech?, role?, sound?, musicGrid? }   (sticker: the library sticker an image was drawn from;
+          sticker?, folder?, favorite?, speech?, role?, sound?, musicGrid?, hideFaces? }   (sticker: the library sticker an image was drawn from;
           role: dialog|music|effects|ambience, what a file the app made is;
           sound: { id, seed? }, the built-in effect or ambience bed it was made from;
           musicGrid: { bpm, firstDownbeat, sections?: [{ at, label }] }, a song's
@@ -223,6 +223,15 @@ plays a nested timeline from `compounds` the way a video clip plays a file
   open unchanged.
 
 ## Playback proxies
+
+`Asset.hideFaces?: { style, looked, faces }` covers the faces of a video file wherever it
+is drawn ([[ADR-183 Faces are found, not guessed]]). `style` is `blur` or `pixelate`.
+`looked` `[[from, to], ...]` are the source seconds that were looked through; **any other
+second is covered whole**. Each of `faces` is `{ id, path, off? }`: `path` is rows of five
+numbers, `second, x, y, half width, half height`, an oval in fractions of the upright
+picture, straight between the rows and absent before the first and from the last on;
+`off` is a cover taken off by hand. A record that cannot be read whole counts as nothing
+looked at. An older version of the app ignores the field and shows the faces.
 
 `Asset.playbackProxy?: { src, width, height, size, fingerprint }` is a
 preview-only cache reference. `size` is `"half"`, `"quarter"` or `"720p"`;

@@ -58,6 +58,7 @@ import { isUnfinished, turns, useExportQueue } from "../state/exportQueue";
 import { documentOf, rootInPoint, rootOutPoint, store, useEditor } from "../state/store";
 import { toast } from "../state/toast";
 import { chordFor } from "../state/actions";
+import { facesIn, facesNote } from "../lib/facesShown";
 import { checkCounts, checkHeadline } from "../lib/checkFindings";
 import { openCheck, useCheck } from "../state/check";
 import { chordText } from "../lib/keymap";
@@ -555,6 +556,7 @@ function SettingsView() {
             </p>
           )}
           <CheckRow />
+      <FacesHint />
           <p className="export-row-hint">Queued exports run one after another while you go on working. Each is of the project as it is when you add it: later edits are not in the file.</p>
         </div>
       </div>
@@ -626,6 +628,12 @@ function CheckRow() {
       </div>
     </Row>
   );
+}
+
+/** What Hide faces covers in this project, and what it does not (ADR-183). */
+function FacesHint() {
+  const faces = facesIn(useEditor(documentOf));
+  return faces ? <p className="export-row-hint">{facesNote(faces)}</p> : null;
 }
 
 /** The frame under the playhead, as CapCut shows its cover. */

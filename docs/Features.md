@@ -1391,7 +1391,8 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
 - **Auto reframe** (CapCut's and Premiere's; AI tools card,
   `auto_reframe`): the selected clips, or the whole main track, into 9:16,
   1:1 or 4:5 in one step. It finds each shot's subject on this computer, no
-  box to draw: a still one gets a still frame, a moving one a few smooth
+  box to draw, and goes by the faces in it where there are any ([[ADR-183 Faces
+  are found, not guessed]]): a still one gets a still frame, a moving one a few smooth
   position keyframes, each shot inside a clip its own framing. Bars burned
   into a file are left out, a clip framed by hand is left alone, and the
   shots it is unsure of are listed ([[ADR-164 Auto reframe finds the subject
@@ -1415,6 +1416,16 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   the message (`cut_at`, `next_at` for agents) says where and where the next shot
   starts ([[ADR-179 Tracking ends where the shot does]], [[ADR-186 A pinned title
   can grow with its subject, and a dissolve ends the shot]]).
+- **Hide faces** (AI tools card, `hide_faces`): finds the faces in a video on this
+  computer and covers them, strongly, with a blur or blocks. The covers belong to the
+  file, not to a clip: every clip, copy, split, compound clip, version and project made
+  from it shows and exports them, under any zoom, crop, effect, speed or transition.
+  Footage it has not looked at (a clip let out further) is covered whole until it is run
+  again, and the Check says so. A cover on what is no face can be taken off. It can miss a
+  face, so it says how many it hid and where it found none, and so do the export window
+  and every export's answer. The file on disk is not changed: interchange files and
+  Collect files warn that they give the faces away ([[ADR-183 Faces are found, not
+  guessed]]).
 - **Sync audio by waveform** (CapCut's Sync video and audio, Resolve's
   Auto Sync Audio > Based on Waveform; `sync_audio`): select a separately
   recorded sound (a lav, a recorder) and its video, right-click, and
@@ -1562,8 +1573,9 @@ A quiet recording need not leave the music nearly silent.
 
 ## Ads and deliverables
 
-- **Portrait interview checks:** saliency-based framing is labeled low
-  confidence because a bright monitor can outweigh a speaker. Inspect the
+- **Portrait interview checks:** a frame goes by the faces found
+  ([[ADR-183 Faces are found, not guessed]]). Without one it goes by what stands
+  out and is labeled low confidence, as a bright monitor can outweigh a speaker. Inspect the
   preview and give `export_versions.focus` on the intended person, or use
   `fit: "fit"`/`"blur"` to preserve the full picture. Explicit focus owns
   the subject choice; diagnostics do not suggest restoring an excluded
@@ -2080,8 +2092,9 @@ where they come from: [[Short-form edit styles]].
 - **Words stay whole**: transcripts are laid over the pauses in the sound, and
   the check names a cut that goes through a word (`cut_in_word`) with the
   trim that keeps it.
-- **Limits**: the speaker is found by what stands out, not by a face
-  detector, so two people or a busy background can be framed wrong; the
+- **Limits**: the speaker is the largest sharp face
+  ([[ADR-183 Faces are found, not guessed]]), so of two people it can be the one
+  who listens; with no face found, a busy background can be framed instead. The
   answer's `framing` says when a frame cuts its subject.
 ## Stream clips
 

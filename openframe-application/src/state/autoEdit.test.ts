@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { EDIT_STYLES } from "../lib/editStyles";
+import type { HeadBox } from "../lib/heads";
 import { createProject } from "../lib/project/defaults";
 import type { TextClip } from "../lib/project/types";
 import { setTextMeasure } from "../lib/render/size";
@@ -76,7 +77,7 @@ describe("where a style's title goes", () => {
   // Two lines of letters, half the frame wide.
   beforeAll(() => setTextMeasure((c, w, h) => ({ width: 0.5 * w, height: ((c.style.size * h) / 1080) * c.style.lineHeight * 2 })));
   const p = createProject({ width: 1080, height: 1920 });
-  const place = (head?: { left: number; right: number; top: number; bottom: number }) => {
+  const place = (head?: HeadBox) => {
     const r = titled(p, "Global warming vs climate change", 0, 90, EDIT_STYLES.boldPunch, head);
     const c = r.project.tracks.flatMap((t) => t.clips).find((x) => x.id === r.id) as TextClip;
     return { y: 0.5 + c.transform.y, tight: r.tight };
@@ -107,6 +108,18 @@ describe("where a style's title goes", () => {
     const { y, tight } = place({ left: 0.05, right: 0.95, top: 0.03, bottom: 0.35 });
     expect(y).toBeLessThan(0.3);
     expect(tight).toBe(true);
+  });
+
+  it("goes under the chin of a face that was found and fills the band, clear of every other face", () => {
+    const face = { left: 0.2, right: 0.8, top: 0.1, bottom: 0.4 }, other = { left: 0.1, right: 0.4, top: 0.41, bottom: 0.5 };
+    const { y, tight } = place({ ...face, faces: [face] });
+    expect(y).toBeGreaterThan(0.4);
+    expect(tight).toBe(false);
+    expect(place({ ...face, faces: [face, other] }).y).toBeGreaterThan(0.5);
+    // No room clear of both: over the smaller one, never the speaker.
+    const crowded = place({ ...face, faces: [face, { ...other, bottom: 0.95 }] });
+    expect(crowded.y).toBeGreaterThan(0.4);
+    expect(crowded.tight).toBe(false);
   });
 
   it("goes under a small head that is in the band", () => {

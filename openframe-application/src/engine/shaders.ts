@@ -666,7 +666,7 @@ void main() {
 /** The read-back shared by UP_FS and SHADOW_FS: a cubic B-spline through
  * a small level's texels, as four bilinear reads (GPU Gems 2, ch. 20), and
  * a dither of about one 8-bit step, so a wide, dim glow does not band. */
-const READ_BACK = `
+export const READ_BACK = `
 float dhash(vec2 p) { p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y) * p.x); }
 // Triangular noise in -1..1 8-bit steps; seed picks an independent stream.
 float dither(float seed) { return (dhash(gl_FragCoord.xy + seed) - dhash(gl_FragCoord.xy + seed + 37.1)) / 255.0; }

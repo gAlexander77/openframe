@@ -40,5 +40,7 @@ export function relinkAsset(p: Project, id: string, replacement: Asset): Project
   if (replacement.kind !== "image" && replacement.duration + slack(replacement) <= used) throw new Error(`The replacement must be longer than ${used.toFixed(3)} seconds to cover the clips that use it.`);
   // Identity, label and library annotations belong to the original asset.
   const { src, proxy, animated, duration, gapless, width, height, fps, frameShift, hasVideo, hasAudio, size, videoCodec, audioCodec, rotation } = replacement;
-  return { ...p, assets: p.assets.map((a) => a.id === id ? { ...a, src, proxy, animated, duration, gapless, width, height, fps, frameShift, hasVideo, hasAudio, size, videoCodec, audioCodec, rotation } : a) };
+  // The faces found in another file are not this one's: nobody has looked at it.
+  const hideFaces = original.hideFaces && (size === undefined || size !== original.size) ? { ...original.hideFaces, looked: [], faces: [] } : original.hideFaces;
+  return { ...p, assets: p.assets.map((a) => a.id === id ? { ...a, src, proxy, animated, duration, gapless, width, height, fps, frameShift, hasVideo, hasAudio, size, videoCodec, audioCodec, rotation, ...(hideFaces ? { hideFaces } : {}) } : a) };
 }

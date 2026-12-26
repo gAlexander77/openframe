@@ -1,0 +1,235 @@
+# Faces are found, not guessed
+
+2026-12-25 · Accepted
+
+Where a face is was guessed as the upper half of what stands out in the picture
+([[ADR-158 A finished short in one call]]), and a frame was placed on what stands
+out ([[ADR-164 Auto reframe finds the subject by itself]]), which on a fast edit was
+no better than a center crop. A busy background, a bright screen or a hand can stand
+out more than the person.
+
+## Decision
+
+**The app ships YuNet** (Wu, Peng and Yu 2023; MIT; 230 KB), a detector that says
+where faces are and never whose. It is part of the app, not a download, so it works
+offline and a test checks its hash. It runs in a worker on the processor with the
+ONNX runtime the app already carries for Remove background, in the web build and the
+desktop app alike. `onnxruntime-web` is imported through transformers.js, which
+brings it; it is not a dependency of ours.
+
+**Faces lead the framing where there are any.** The picture's map of what stands out
+is replaced by one of only its faces (`led` in `lib/analysis/faces.ts`). All of what
+follows it (the path, the cuts, how sure it is, the crop of a version) stays as it
+was. Where no face is found nothing changes.
+
+- **A face out of focus does not count** when a sharper one is there (`inFocus`):
+  someone in front of the camera, back to it, is larger than the one the shot is
+  about. Detail is measured against the face's own contrast, so that a dark face is
+  not taken for a blurred one, and its size.
+- `auto_reframe`, `export_versions`, `make_short`, `build_video`, `apply_layout` with
+  `follow_subjects`, punch-ins and hooks all read the same looks, so all of them get it.
+- **Titles and hooks keep off every face found**, or off the largest when there is no
+  room for that. On a close-up they go under the chin, which a guess could not do: it
+  ended at the eyes.
+- If the detector cannot run, framing goes by what stands out, as before, and says so
+  in the console only.
+
+**Hide faces covers the file's own picture, and never says it is sure.** The covers are
+kept on the media file in the project (`Asset.hideFaces`: the style, the source seconds
+that were looked at, and an oval by source second for each face, in fractions of the
+upright picture). `engine/faceCover.ts` paints them on each frame as it is uploaded, before
+the crop, the lens, the effects, a transition, a blurred fill, optical flow or a compound
+clip gets to see it. So whatever shows the file shows it covered, and there is nothing to
+keep aligned.
+
+- *It fails closed.* A second nobody looked at is covered whole, and `check_project`, the
+  Check tab, the export window and every export's answer say which stretches those are.
+  Running Hide faces again looks only at what is new. A record in a saved project that
+  cannot be read, or a file relinked to one of another size, counts as not looked at. If
+  the graphics cannot paint a cover, drawing fails; it does not go on without.
+- *One strength.* Every cover is worked out from a grid of eight cells along its longer side,
+  anchored to the oval, so it moves and grows with the face. A cell is the average of all
+  pixels around it, weighed by a Gaussian of one cell. Blur draws the cells smooth, Blocks
+  draws them as cells. There is no slider: the only choices are the style and to take a
+  cover off.
+- *Looked for harder than for framing.* Ten times a second, and on the first frame of
+  each shot, at 960 and at 320 pixels, in all that the file's clips show and a second past
+  their ends. A face is followed while the detector is 0.4 sure or more and hidden when
+  it was 0.6 sure once; it is hidden through 1.5 seconds of not being found, and for 0.4
+  seconds before and after. The oval is 1.6 times the width and 1.7 times the height of
+  all the face passes between the look before and the look after, and grows while it is not
+  found: following the finds exactly left half a face bare where one look had caught only
+  its other half, or the head turned fast.
+- *A cover can be taken off* where it is over no face: at the playhead on the AI tools
+  card, or by name with `uncover`. For a face it missed there is the tracked mask with a
+  blur ([[ADR-174 A tracked mask grows and turns with its subject]]).
+- *It says what it hid, and that it can miss some.* The answer and the message give how
+  many faces were hidden and every stretch of half a second or more where none was found;
+  the tool's answer also lists what looked nearly like a face.
+- *It counts faces, not people*: once a shot, since who somebody is is not looked at.
+
+**Where a file's picture goes.** The viewer, exports in the page and through FFmpeg (which
+is handed finished frames), GIFs, stills, `--render`, the source monitor, effect previews,
+compound clips' thumbnails and the home screen's cards all draw through the one place that
+paints the covers. Playback proxies are covered as they are drawn. The pictures
+of a file that an agent is shown, the timeline's filmstrip and the library's hover are covered
+on their own.
+
+| Made from the picture | What of it |
+|---|---|
+| The matte of Remove background, and text behind a subject | A gray outline, no picture; it is made from the uncovered frames |
+| A cutout of a picture | Of photos only, which Hide faces does not take |
+| Playback and thumbnail proxies | Bare, in the app's own storage; in no exported video, but Collect files copies them with the originals |
+| Freeze frame, reverse, repair, stabilize, slow motion | No new file; worked out from the covered frame |
+| Collect files, OTIO, FCPXML, EDL | Point at or copy the original, bare: they say so |
+
+## Measured
+
+**The detector**, on 530 Open Images V7 validation pictures (CC BY 2.0) with faces
+marked by people: 350 with 642 faces, 90 with people and no face, 90 with nobody.
+Score 0.6 or more:
+
+| | Faces found | Finds a face where there is none, of 90 and 90 |
+|---|---|---|
+| BlazeFace short range | 32% | 11, 23 |
+| BlazeFace full range | 40% | 2, 1 |
+| **YuNet, 320 px** | 65% | 11, 16 |
+| **YuNet, 640 px** | 76% | 14, 19 |
+| YuNet, 960 px | 81% | 12, 23 |
+
+At 640 px it finds 42% of the faces lower than 4% of the picture, 70% up to 8%, and
+80 to 89% of the larger ones. What it misses of those is mostly partly hidden,
+turned away, on its side or very dark. What it finds wrongly is mostly animals,
+drawings, masks and statues.
+
+**Against the guess**: the guess is on the largest face in 32% of the pictures, YuNet
+at 320 px and 0.7 in 62%. Where there is no face, the guess says a head on 87% and
+78%, YuNet on 9% and 12%.
+
+**Time**: 28 ms a picture at 320 px, 93 at 640, about 200 at 960, in a headless
+browser on a shared machine; the first one takes 1.5 s. The smaller ONNX runtime
+made for the processor alone was as fast and would have added 14 MB.
+
+**Framing 16:9 into 9:16.** Stills: 186 of the pictures above. Clips: nine freely
+licensed edited films, up to 90 s of each, 151 moments where one could say what the
+shot is about, marked by eye before any framing was run. Right is the marked place
+in the middle 60% of the frame:
+
+| | Center crop | Before | Faces lead |
+|---|---|---|---|
+| Stills | 49% | 48% | 67% |
+| Stills where a face was found | 49% | 53% | 82% |
+| Clips | 60% (90) | 69% (104) | 81% (122) |
+
+On two of the nine clips the center crop is still best (20 of 20 against 17, 19 of 22
+against 18): both are cut to keep everything in the middle. Pictures without a face
+moved by more than 5% in 4 to 5% of cases.
+
+**Titles**: seven shorts made from five of the clips, before and after, looked at. Two
+titles came off eyes or a mouth. One went onto the mouth of a second face, in an
+opening whose shots leave no band free of faces for its three seconds. Four are
+where they were, one of them over a forehead, as nothing else is free.
+
+**Hiding**, on the first 30 seconds of the same nine clips. The check is a second look
+by the same detector at pictures the first never saw: other frames, mirrored, and
+half as large again. A face counts as covered when its middle four fifths are: 971 of
+1,021 finds at 0.6 (95%), 912 of the 924 at 0.7 (99%). With ovals a little smaller it left 17 of
+the surer ones; looked at one by one, 15 of those are no face, one is a cut-out and one is a
+picture on a wall. Looking five or three times a second instead of ten lost 1 and 2% more. The numbers of the ovals were chosen on these clips, and the same
+detector shares its blind spots, so **the pictures marked by people say more: of their
+642 faces the two sizes together find 84%** when 0.6 sure (89% at 0.4), and 90% (93%) of
+those at least 8% of the picture high.
+
+It takes 1.6 to 1.9 seconds for a second of footage, on a shared machine. The nine clips'
+covers take 1.1 MB of project file for an hour, and finding a frame's covers in an hour
+of 3,000 faces takes 0.1 ms.
+
+**Painting**, on an RTX 500 Ada laptop, headless, on a shared machine: 1.0 to 1.7 ms a frame
+for one face a tenth of the picture wide, 1.7 (1080p) and 3.2 ms (4K) for one a third wide,
+2.3 to 2.4 ms for six faces, and 1.9 to 2.1 ms for a picture covered whole. A whole export
+took 10.0 to 10.7 ms a frame at 1080p with covers and 10.6 without, 37.3 to 37.9 and 37.4
+at 4K: nothing that can be told from the noise.
+
+**What an edit can do to it.** The first version laid adjustment layers over the clip and
+moved them after every edit. A reviewer who exported files instead of looking at
+stills found bare faces in seven ways, none of them told by the Check. `hide-faces.js` now
+exports each case, decodes the file and runs the detector on it, and exports it without the
+covers too, where the detector has to see the faces: 30 ways of changing a clip and four
+kinds of file (HDR, turned, pixels that are not square, shaken and stabilized). At most 8% of
+the detail of a bare face is left in any of them, and 3% or less in all but three. The first
+version, put through the same 30, failed 25: in 12 a face was wholly bare, and in 11 of those
+the Check said nothing.
+
+**Undoing it.** A film of a drawn face, 120 frames, moving on a path that is known exactly.
+The attacker is also given each cover's place, the wall behind it and the face's outline, and
+solves for the one face that explains the cells of all frames, at up to 600 steps and five
+strengths of smoothing, of which the best counts. It is one film and one path: a sign, not a
+proof.
+
+| Cells | Detector's score of the best rebuild (the face itself 0.94) | Its likeness to the face |
+|---|---|---|
+| One pixel each, as the first version did | a clear face | |
+| Plain averages with hard edges | 0.91 | 0.76 |
+| Averages three cells wide (B-spline), 8-bit | 0.81 | 0.58 |
+| The same, from an exported file (150 steps) | 0.60 | 0.50 |
+| **Gaussian of one cell**, 8-bit | 0.70 | 0.27 |
+| **The same, from an exported file at 40 Mbps** | 0.32 | 0.23 |
+| The whole picture covered, from an exported file | 0.22 | 0.21 |
+
+8-bit is what an export without loss would hold. The Gaussian's rebuild from it is a head's
+outline, which the attacker was given, with one faint band at the height of the eyes and a
+darker patch at the mouth: enough for the detector to call it a face, and not for eyes or a
+mouth to be told. From an exported file the band is gone. Three cells wide gave back the dark of
+both eyes and the mouth, and hard edges a face anybody would know. A first run with 80 steps
+had given the Gaussian 0.49: an attack that is stopped while it still gains says too little.
+
+**The lessons.** A cover that has to be kept in step with a picture will be out of step
+somewhere: put it where the picture comes from. Blocks are no protection by being blocks:
+a face that moves under a grid gives another sample of itself on every frame, so what
+counts is how little of its detail reaches a cell, not how large the cell is. And a check that
+looks at the project cannot see what only the exported file shows. That a face is found is no
+proof either: a skin-colored blur with something dark on top is a face to the detector, so the
+drive compares the detail with the bare frame. It found one more this way: Chromium uploads a
+video whose pixels are not square at its stored size, not the size it reports, and
+the cover sat beside the face. The size is now asked of the graphics.
+
+## Considered
+
+- *A larger picture* (640 px): 71% of the stills right against 67%, for three times
+  the time. Not worth it for framing.
+- *Weighing larger faces more*, *holding a face through looks that miss it*, *leaving
+  out small ones*: no better (117, 118 and the same of 151), so not built.
+- *MediaPipe's or a cloud's detector*: a dependency, or a server.
+- *Following each face with the tracker of [[ADR-174 A tracked mask grows and turns with
+  its subject]]*: it needs a box to start from, drifts, and ends at the first thing that
+  passes in front. Finding the face again in every tenth of a second does not drift.
+- *Adjustment layers above the clip*, one mask a face: built first, since each cover could then
+  be moved and restyled by hand. They were bare under a transition, a compound clip, an
+  effect that moves pixels, a blurred fill, and in every project made from the file.
+- *An effect on the clip*: follows by itself, but a copy without effects, a new clip of the
+  file and the blurred fill are bare.
+- *A strength slider*: its lower end is a recognizable face.
+- *A solid shape*: cannot be undone at all, but nobody would publish it. The blur and the
+  blocks keep the color of a head and nothing of the face.
+
+## Limits
+
+- The two numbers in `inFocus` were chosen on the clips they are measured with. On the
+  stills, which had no part in it, the rule changed nothing.
+- Of two sharp faces the larger wins, whoever is speaking.
+- **Hide faces can miss a face**, most of all one that is turned away, cut by the edge,
+  small, dark or partly covered. It is a start that has to be looked through, and it says so.
+  What else tells who somebody is (a voice, a name, a tattoo) is not its matter.
+- The covers belong to the project, not to the file on disk: the same file imported into
+  another project, or removed and imported again, is bare there. So is what other
+  editors get, and an older version of this app that opens the project.
+- **Videos only.** A photo needs an adjustment layer with a mask.
+- The library's card keeps the file's own first picture.
+- A single cover cannot be moved or sized, only taken off.
+- A face at the edge of a stretch looked at earlier is not followed across the join; each
+  side holds its covers for 0.4 seconds instead.
+- Colors stay: hair, skin and clothes around the oval can still tell somebody to a person
+  who knows them.
+- **Captions on a tall canvas were not changed**: they already sit as low as the phone
+  apps leave free. On an extreme close-up that can still be on a chin; higher would be
+  the mouth. On a wide canvas they move under the head as before, now to the real chin.

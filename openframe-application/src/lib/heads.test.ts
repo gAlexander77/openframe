@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { led } from "./analysis/faces";
 import { headFocus, headIn, headsOn, share } from "./heads";
 import { clipForAsset, createProject } from "./project/defaults";
 import type { Asset, VideoClip } from "./project/types";
@@ -42,6 +43,17 @@ describe("headsOn", () => {
     expect(headFocus(early).x).toBeLessThan(0.4);
     expect(headFocus(late).x).toBe(0.75);
   });
+});
+
+it("is the largest face where faces were found, whatever is guessed beside it", () => {
+  const p = { ...createProject({ width: 1920, height: 1080 }), assets: [asset] };
+  const c = { ...clipForAsset(asset, 0, p.fps), id: "c", duration: 150 } as VideoClip;
+  const big = { left: 0.6, right: 0.7, top: 0.2, bottom: 0.4 }, small = { left: 0.1, right: 0.14, top: 0.2, bottom: 0.28 };
+  const heads = headsOn(p, [c], { c: { assetId: "a", times: [0, 1, 3], maps: [led(map(4, 10, 3, 15), [small, big]), map(4, 10, 3, 15), map(4, 10, 3, 15)] } });
+  const head = headIn(heads)!;
+  for (const [k, v] of Object.entries(big)) expect(head[k as keyof typeof big]).toBeCloseTo(v);
+  expect(head.faces).toHaveLength(2);
+  expect(headIn(heads, 20)!.faces).toBeUndefined();
 });
 
 it("share turns canvas pixels into fractions", () => {

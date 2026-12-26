@@ -1,7 +1,7 @@
 import { contrast, minTextSize } from "./brandKit";
 import { secondsToFrames } from "./time";
 import { safeArea } from "./ads";
-import { subjectBox, type Rect01 } from "./analysis/subject";
+import { subjectBox, type Rect01, type SaliencyMap } from "./analysis/subject";
 import { captionReading, wordsToCaptions, DEFAULT_LINES, type Word } from "./captions";
 import { seenLetters, seenTexts, type Finding } from "./designCheck";
 import { inSource, onCanvas } from "./follow";
@@ -35,7 +35,13 @@ export function clipCaptions(words: Word[], seconds: number, maxWords = 2, fps =
 
 /** The subject in the portion of the source this clip actually shows,
  * carried to canvas pixels through its crop, scale and position. */
-export function clipSubjects(p: Project, c: VideoClip, look?: ShotLook): Rect01[] {
+export const clipSubjects = (p: Project, c: VideoClip, look?: ShotLook): Rect01[] => shownBoxes(p, c, look, (map, within) => subjectBox(map, within) ?? []);
+
+/** Every face found there, on each of its looks. */
+export const clipFaces = (p: Project, c: VideoClip, look?: ShotLook): Rect01[] =>
+  shownBoxes(p, c, look, (map, within) => (map.faces ?? []).map((f) => ({ left: Math.max(f.left, within.left), right: Math.min(f.right, within.right), top: Math.max(f.top, within.top), bottom: Math.min(f.bottom, within.bottom) })).filter((f) => f.right > f.left && f.bottom > f.top));
+
+function shownBoxes(p: Project, c: VideoClip, look: ShotLook | undefined, find: (map: SaliencyMap, within: Rect01) => Rect01 | Rect01[]): Rect01[] {
   if (!look) return [];
   return look.maps.flatMap((map, i) => {
     const rel = relOf(c, look.times[i], p.fps);
@@ -44,10 +50,10 @@ export function clipSubjects(p: Project, c: VideoClip, look?: ShotLook): Rect01[
     const a = inSource(p, c, layer, 0, 0), b = inSource(p, c, layer, p.width, p.height);
     const crop = c.crop;
     const within = { left: Math.max(0, crop.left, Math.min(a.u, b.u)), right: Math.min(1, 1 - crop.right, Math.max(a.u, b.u)), top: Math.max(0, crop.top, Math.min(a.v, b.v)), bottom: Math.min(1, 1 - crop.bottom, Math.max(a.v, b.v)) };
-    const subject = subjectBox(map, within);
-    if (!subject) return [];
-    const pts = [[subject.left, subject.top], [subject.right, subject.top], [subject.left, subject.bottom], [subject.right, subject.bottom]].map(([u, v]) => onCanvas(p, c, layer, u, v));
-    return [{ left: Math.min(...pts.map(q => q.x)), right: Math.max(...pts.map(q => q.x)), top: Math.min(...pts.map(q => q.y)), bottom: Math.max(...pts.map(q => q.y)) }];
+    return [find(map, within)].flat().map((subject) => {
+      const pts = [[subject.left, subject.top], [subject.right, subject.top], [subject.left, subject.bottom], [subject.right, subject.bottom]].map(([u, v]) => onCanvas(p, c, layer, u, v));
+      return { left: Math.min(...pts.map(q => q.x)), right: Math.max(...pts.map(q => q.x)), top: Math.min(...pts.map(q => q.y)), bottom: Math.max(...pts.map(q => q.y)) };
+    });
   });
 }
 

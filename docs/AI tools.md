@@ -14,7 +14,8 @@ with no model download, no key and no network. Choices and sources are in
 [[AI and automation]] §2.3, §2.5 and §2.6; this note is what we actually
 built, its parameters and defaults, and where each idea came from.
 **Remove background** is the exception: a segmentation model, downloaded
-once and run on this machine (see its section).
+once and run on this machine (see its section). So is **Hide faces**, whose small
+face detector ships with the app.
 
 Code: the algorithms are pure TypeScript in `src/lib/analysis/` (tested on
 synthetic signals), the decoding is `src/engine/analyze.ts`, and the app
@@ -356,6 +357,24 @@ answer has `flicker_percent`, `left_percent` and `flashes`.
 mains light stay. Lengthening the clip by more than 5 seconds needs Deflicker
 again.
 
+## Hide faces
+
+`src/lib/hideFaces.ts`, `src/lib/facesShown.ts`, `scanFaces` in `src/engine/faces.ts`,
+`src/engine/faceCover.ts` ([[ADR-183 Faces are found, not guessed]]). AI tools card,
+`hide_faces`. What the clips of a file show of it, and a second past their ends, is read
+once; ten times a second, and on the first frame of each shot, YuNet looks for faces at 960
+and at 320 pixels. The finds of a shot are linked by how near and how alike in size they
+are, bridged over up to 1.5 seconds without a find, and held 0.4 seconds past both ends.
+Each face becomes an oval by source second, over all it passes in 0.15 seconds before and
+after and larger while it is not found, kept on the media file (`Asset.hideFaces`) with the
+seconds that were looked at. The engine paints the covers on each frame as it comes out of
+the decoder, before anything else is done with it. The answer has `faces`, `covers`,
+`none_found` and `maybe`; `uncover` takes covers off by name, `off` shows every face again.
+
+**Gaps.** It misses faces: turned away, cut by the edge, small, dark, partly covered; for
+those there is an adjustment layer with a blur and a tracked mask. It covers some things
+that are no face. It takes about twice the clip's length. Videos only, not photos.
+
 ## Tracking
 
 `src/lib/analysis/track.ts`, `src/lib/follow.ts`, `src/state/tracking.ts`.
@@ -689,14 +708,16 @@ min_line_lu` 10, the music's current dip kept as the least.
   to) returns the new file and clip and what it `removed`.
   `ai.stabilizeClip(clipId?, { level })` and `ai.deflickerClip(clipId?,
   { off })` stabilize the picture and even out its light.
+  `ai.hideFaces(clipId?, { style, uncover, off })` covers the faces it finds in
+  the clip's file and says where it found none.
   `ai.syncAudio(clipId?, { videoId, muteCamera })` syncs an audio clip to
   a video by waveform and returns the offset, confidence and new place.
   `ai.removeBackground(clipId?)` makes (or reuses) the matte and turns it
   on, returning the frames, speed, model and device, or `cached: true`;
   the `set_background_removal` command turns an existing matte off and on.
-- **MCP:** the same nine as tools for external agents — `remove_silences`,
+- **MCP:** the same ten as tools for external agents — `remove_silences`,
   `split_scenes`, `mark_beats`, `normalize_loudness`, `duck_under_speech`,
-  `reduce_noise`, `stabilize_clip`, `sync_audio`, `remove_background`
+  `reduce_noise`, `stabilize_clip`, `hide_faces`, `sync_audio`, `remove_background`
   (snake_case options; unset ones keep the panel's defaults, except
   `reduce_noise`'s, which are its own) — and
   `analyze_music` (`ai.analyzeMusic(clipId?, { markers })`).

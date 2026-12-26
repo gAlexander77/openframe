@@ -24,7 +24,7 @@ export class VideoCursor {
     private sink: VideoSampleSink,
     private keys: EncodedPacketSink,
     /** Container start time; source time 0 is this timestamp. */
-    private offset: number,
+    readonly offset: number,
     private release: () => void = () => {},
   ) {}
 
@@ -149,10 +149,11 @@ export interface HeldFrame {
   height: number;
   /** Quarter turns the compositor still has to apply. */
   rotation: 0 | 1 | 2 | 3;
+  /** Its timestamp in the container. */
+  ts: number;
 }
 
 interface Held extends HeldFrame {
-  ts: number;
   end: number;
 }
 
@@ -226,7 +227,7 @@ export class ReverseCursor {
     private sink: VideoSampleSink,
     private keys: EncodedPacketSink,
     /** Container start time; source time 0 is this timestamp. */
-    private offset: number,
+    readonly offset: number,
     /** Source display size, for the memory budget. */
     size: { width: number; height: number },
     opts: ReverseOptions = {},

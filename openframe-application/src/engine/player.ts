@@ -34,6 +34,7 @@ import { ReverseCursor, VideoCursor, type HeldFrame, type ReverseOptions } from 
 import { HeldFrames } from "./heldFrames";
 import { loadPlanLuts } from "./luts";
 import { loadSoundLevels, soundPending } from "./soundLevels";
+import { coverAt, hidingOf, type Cover } from "../lib/hideFaces";
 import { borrowImage, mediaForSrc, type MediaFile } from "./media";
 import { rasterizeText } from "./text";
 
@@ -46,11 +47,11 @@ interface CursorEntry {
 /** Resolved pixels for one plan, ready for a synchronous compositor pass.
  * `matte` is the clip's background matte frame (Remove BG, ADR-033): a
  * borrowed sample, or a held frame for a reversed clip. */
-export type Resolved = Map<Id, { sample?: VideoSample; frame?: HeldFrame; matte?: VideoSample | HeldFrame; bitmap?: ImageBitmap; key?: string; next?: { picture: VideoSample | HeldFrame; w: number; flow?: true; matte?: VideoSample | HeldFrame; around?: Around }; around?: Around }>;
+export type Resolved = Map<Id, { sample?: VideoSample; frame?: HeldFrame; cover?: Cover; matte?: VideoSample | HeldFrame; bitmap?: ImageBitmap; key?: string; next?: { picture: VideoSample | HeldFrame; w: number; cover?: Cover; flow?: true; matte?: VideoSample | HeldFrame; around?: Around }; around?: Around }>;
 
 /** For noise reduction: the two frames before one in its file, itself, and
  * the two after it, each with deflicker's gain. */
-type Around = ({ picture: HeldFrame; light: number } | null)[];
+type Around = ({ picture: HeldFrame; light: number; cover?: Cover } | null)[];
 
 /** Bytes one window of a reversed clip's second cursor may hold: half the
  * first's, since it runs a frame or a held picture beside it. */
@@ -187,11 +188,18 @@ export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorP
       if (src.kind === "video") {
         const m = l.matte;
         const reverse = !!src.reverse;
+        const hiding = hidingOf(p, getAsset(p, src.assetId));
+        // By the frame's own time, not the time asked for: a frame can stay on
+        // screen for long, and is held past the file's end.
+        const covered = <F extends VideoSample | HeldFrame>(picture: F, offset: number) => ({ picture, cover: coverAt(hiding, ("image" in picture ? picture.ts : picture.timestamp) - offset) });
         const flow = src.next?.flow;
         const n = !src.next ? null : flow ? await pool.pair(p, src, src.next) : { from: src.time, to: src.next.time, w: src.next.w };
         type Frame = VideoSample | HeldFrame | null;
         const frame = (time: number, lane: number) =>
-          (reverse ? pool.getReverse(p, l.clipId, src.assetId, lane) : pool.get(p, l.clipId, src.assetId, lane)).then((c): Promise<Frame> | null => c?.frameAt(time) ?? null);
+          (reverse ? pool.getReverse(p, l.clipId, src.assetId, lane) : pool.get(p, l.clipId, src.assetId, lane)).then(async (c) => {
+            const picture: Frame = (await c?.frameAt(time)) ?? null;
+            return picture && covered(picture, c!.offset);
+          });
         // Matte frames lie at their picture's time less where the matte starts.
         const matteAt = (time: number, lane: number) =>
           m ? pool.matte(l.clipId, m.src, reverse, lane).then((c): Promise<Frame> | null => c?.frameAt(m.time + time - src.time) ?? null) : null;
@@ -204,24 +212,25 @@ export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorP
           const got = c ? await c.framesAt(ts) : [];
           return rows.map((row) => row.map((t) => {
             const picture = got[ts.indexOf(t)];
-            return picture ? { picture, light: flicker ? lightAt(flicker, t) : 1 } : null;
+            return picture ? { ...covered(picture, c!.offset), light: flicker ? lightAt(flicker, t) : 1 } : null;
           }));
         };
         const near = src.noise ? around(src.noise) : null;
-        const [picture, matte, next, nextMatte, own, after] = await Promise.all([
-          near ? near.then((a) => a[0][2]?.picture ?? null) : frame(from, 0),
+        const [shown, matte, next, nextMatte, own, after] = await Promise.all([
+          near ? near.then((a) => a[0][2]) : frame(from, 0),
           matteAt(from, 0),
-          !n ? null : near ? near.then((a) => a[1][2]?.picture ?? null) : frame(n.to, 1),
+          !n ? null : near ? near.then((a) => a[1][2]) : frame(n.to, 1),
           n && flow ? matteAt(n.to, 1) : null,
           near?.then((a) => a[0]),
           near?.then((a) => a[1]),
         ]);
-        if (picture)
+        if (shown)
           out.set(l.clipId, {
-            ...("image" in picture ? { frame: picture } : { sample: picture }),
+            ...("image" in shown.picture ? { frame: shown.picture } : { sample: shown.picture }),
+            cover: shown.cover,
             matte: matte ?? undefined,
             around: own,
-            ...(next && n ? { next: { picture: next, w: n.w, around: after, ...(flow ? { flow, matte: nextMatte ?? undefined } : {}) } } : {}),
+            ...(next && n ? { next: { ...next, w: n.w, around: after, ...(flow ? { flow, matte: nextMatte ?? undefined } : {}) } } : {}),
           });
       } else if (src.kind === "image") {
         const asset = getAsset(p, src.assetId);
@@ -249,11 +258,11 @@ export function sourceImages(resolved: Resolved, width: number, height: number) 
     const pixels = (f: VideoSample | HeldFrame) => ("image" in f ? f.image : f.toCanvasImageSource());
     const matte = r.matte && pixels(r.matte);
     const strength = l.source.kind === "video" ? l.source.noise?.strength : undefined;
-    const noisy = (around?: Around) => around && strength ? { noisy: { strength, frames: around.map((f) => f && { image: f.picture.image, light: f.light }) } } : {};
+    const noisy = (around?: Around) => around && strength ? { noisy: { strength, frames: around.map((f) => f && { image: f.picture.image, light: f.light, cover: f.cover }) } } : {};
     const n = r.next;
     // The two frames themselves name the pair: a cursor hands out the same
     // one for as long as it shows.
-    const next = { ...noisy(r.around), ...(n && { next: { image: pixels(n.picture), w: n.w, ...noisy(n.around), ...(n.flow ? { flow: [r.frame?.image ?? r.sample!, "image" in n.picture ? n.picture.image : n.picture] as [object, object], matte: n.matte && pixels(n.matte) } : {}) } }) };
+    const next = { ...noisy(r.around), cover: r.cover, ...(n && { next: { image: pixels(n.picture), w: n.w, cover: n.cover, ...noisy(n.around), ...(n.flow ? { flow: [r.frame?.image ?? r.sample!, "image" in n.picture ? n.picture.image : n.picture] as [object, object], matte: n.matte && pixels(n.matte) } : {}) } }) };
     if (r.frame) return { image: r.frame.image, width: r.frame.width, height: r.frame.height, rotation: r.frame.rotation, matte, ...next };
     const s = r.sample!;
     const image = s.toCanvasImageSource();

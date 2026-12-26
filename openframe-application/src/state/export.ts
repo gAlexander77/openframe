@@ -30,6 +30,7 @@ import { layerAt } from "../lib/render/plan";
 import type { SubjectNote } from "../lib/reframe";
 import type { VisualClip } from "../lib/project/types";
 import { lookAtShots } from "./subjects";
+import { facesAnswer, type FacesAnswer } from "../lib/facesShown";
 import { checkProject, type Finding, seenLetters, seenShots, seenTexts } from "../lib/designCheck";
 import { sheetGrid, tileSize } from "../lib/sheetGrid";
 import { platform } from "../platform";
@@ -197,7 +198,7 @@ export async function renderToUrl(options: RenderOptions = {}) {
     signal.throwIfAborted();
     const blob = new Blob([mem.bytes()], { type: plan.mime });
     // The SRT a file export writes beside it, for the drives.
-    return { url: answerUrl(blob), size: blob.size, type: plan.mime, fileName: plan.fileName, plan, ...result, ...(drawn.srt ? { srt: drawn.srt } : {}) };
+    return { url: answerUrl(blob), size: blob.size, type: plan.mime, fileName: plan.fileName, plan, ...result, ...(drawn.srt ? { srt: drawn.srt } : {}), ...(plan.video ? facesAnswer(p) : {}) };
   } finally {
     mem.dispose();
     job = null;
@@ -208,7 +209,7 @@ export async function renderToUrl(options: RenderOptions = {}) {
 /** An export an agent started (MCP export_video), for export_status. */
 export type AgentExport =
   | { state: "running"; path: string; fraction: number; eta: number | null; version?: string }
-  | ({ state: "done"; path: string; captions_file?: string } & ExportResult)
+  | ({ state: "done"; path: string; captions_file?: string; faces?: FacesAnswer } & ExportResult)
   | { state: "done"; path: string; versions: VersionFile[] }
   | { state: "done"; path: string; projects: ProjectExportFile[]; failed?: ProjectExportFailure[] }
   | { state: "queued"; job_id: string; path: string; note: string }
@@ -262,7 +263,7 @@ export async function exportForAgent(options: AgentExportOptions = {}): Promise<
     const side = await writeSidecar(target, drawn.srt);
     const note = [result.note, side.note, renamed].filter(Boolean).join(" ");
     if (note) result.note = note;
-    agentExport = { state: "done", path, ...result, ...(side.file ? { captions_file: side.file } : {}) };
+    agentExport = { state: "done", path, ...result, ...(side.file ? { captions_file: side.file } : {}), ...(plan.video ? facesAnswer(p) : {}) };
     toast(`Exported ${path.split(/[\\/]/).pop()}`);
     return agentExport;
   } catch (e) {
@@ -344,7 +345,7 @@ export async function exportFrameForAgent(o: FrameExportOptions) {
   const path = target.displayName;
   const note = target.replaced ? replacedNote(path) : renamedNote(`${name}.${extension}`, path);
   toast(`Saved ${path.split(/[\\/]/).pop()}`);
-  return { path, width, height, bytes: blob.size, at: +framesToSeconds(frame, p.fps).toFixed(3), ...(note ? { note } : {}) };
+  return { path, width, height, bytes: blob.size, at: +framesToSeconds(frame, p.fps).toFixed(3), ...(note ? { note } : {}), ...facesAnswer(p) };
 }
 
 /**
@@ -430,6 +431,8 @@ export interface VersionFile extends VersionReview {
   options?: OptionNote[];
   /** Footage covering much less of this frame than of the master's. */
   coverage?: CoverageReport[];
+  /** What Hide faces covers in it, and what it did not look at (ADR-183). */
+  faces?: FacesAnswer;
 }
 
 /** A title behind its subject (text_behind_subject) that a version's
@@ -597,7 +600,7 @@ export async function exportVersions(o: VersionsOptions): Promise<AgentExport> {
       if (target.revealLabel === "Download") await target.reveal();
       // The web's dialog names the file as the person chooses: no note there.
       const renamed = !platform.createAgentExportTarget ? undefined : target.replaced ? replacedNote(path) : renamedNote(`${name}.${plan.extension}`, path);
-      made.push({ name: q.name, path, ratio: spec.ratio, width: plan.video?.width ?? 0, height: plan.video?.height ?? 0, seconds: +plan.seconds.toFixed(3), bytes: result.bytes, ...(spec.textless ? { textless: true as const } : {}), ...versionSound(result, renamed), ...(notes.length ? { subjects: reportOf(notes) } : {}), ...(titles.length ? { titles } : {}), ...(overlaps.length ? { caption_overlaps: overlaps } : {}), ...(callouts.length ? { callouts } : {}), ...(options.length ? { options } : {}), ...(coverage.length ? { coverage } : {}), ...review });
+      made.push({ name: q.name, path, ratio: spec.ratio, width: plan.video?.width ?? 0, height: plan.video?.height ?? 0, seconds: +plan.seconds.toFixed(3), bytes: result.bytes, ...(spec.textless ? { textless: true as const } : {}), ...versionSound(result, renamed), ...(notes.length ? { subjects: reportOf(notes) } : {}), ...(titles.length ? { titles } : {}), ...(overlaps.length ? { caption_overlaps: overlaps } : {}), ...(callouts.length ? { callouts } : {}), ...(options.length ? { options } : {}), ...(coverage.length ? { coverage } : {}), ...review, ...facesAnswer(q) });
     }
     agentExport = { state: "done", path: made.at(-1)!.path, versions: made };
     toast(`Exported ${made.length} versions`);
@@ -899,7 +902,7 @@ export async function exportProjects(o: ExportProjectsRequest = {}): Promise<Age
         const { path, result } = await done;
         const { plan, project } = planned as Planned;
         made.push({ project_id: id, name: project.name, path, ratio, width: plan.video?.width ?? 0, height: plan.video?.height ?? 0, seconds: plan.seconds, bytes: result.bytes,
-          ...versionSound(result, renamed), findings: checkProject(project, "social_short").findings });
+          ...versionSound(result, renamed), ...facesAnswer(project), findings: checkProject(project, "social_short").findings });
       } catch (e) {
         failed.push({ project_id: id, name, ratio, error: e instanceof Error ? e.message : String(e) });
       }

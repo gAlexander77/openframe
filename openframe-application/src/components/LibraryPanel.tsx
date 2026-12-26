@@ -3,6 +3,7 @@ import { MakeClipsDialog, StreamLayoutsTab } from "./ClipDialogs";
 import { createProxies, deleteProxies, proxyAction, proxyDetails, proxyStatus, useProxies } from "../state/proxies";
 import { EmptyState } from "./EmptyState";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { coverAt, fillCovers, hidingOf } from "../lib/hideFaces";
 import { thumbs } from "../engine/thumbs";
 import {
   AudioLines,
@@ -398,7 +399,9 @@ function HoverScrub({ asset }: { asset: Asset }) {
     const c = canvas.current;
     c.width = bmp.width;
     c.height = bmp.height;
-    c.getContext("2d")!.drawImage(bmp, 0, 0);
+    const g = c.getContext("2d")!;
+    g.drawImage(bmp, 0, 0);
+    fillCovers(g, 0, 0, c.width, c.height, coverAt(hidingOf(store.get().project, asset), i * strip.step));
     setAt(x);
   };
   return (

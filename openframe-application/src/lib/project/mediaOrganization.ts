@@ -1,3 +1,4 @@
+import { carryHiding } from "../hideFaces";
 import { deleteClips } from "./ops";
 import type { Clip, Project } from "./types";
 
@@ -51,6 +52,6 @@ export function removeMedia(p: Project, ids: string[], withClips = false): Proje
   return {
     ...q,
     ...(q.compounds ? { compounds: q.compounds.map((k) => ({ ...k, tracks: k.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => !uses(c)) })) })) } : {}),
-    assets: q.assets.filter((a) => !gone.has(a.id)),
+    assets: carryHiding(q, q.assets.filter((a) => !gone.has(a.id))),
   };
 }

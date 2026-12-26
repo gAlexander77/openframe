@@ -1325,12 +1325,12 @@ function clearSubjectTitles(q: Project, looks: Looks | undefined, focus: Focus[]
         const y = points?.length ? focusAt(points, "y", rel, secondsToFrames(0.4, q.fps)) ?? 0.5 : undefined;
         const time = sourceTimeAt(shot, f, q.fps);
         const i = look?.times.reduce((best, t, i) => Math.abs(t - time) < Math.abs(look.times[best] - time) ? i : best, 0) ?? 0;
-        // ponytail: focus is a point, not a face box; reserve this envelope
-        // until a person/face detector provides actual subject bounds.
-        const box = x !== undefined && y !== undefined ? { left: x - 0.12, right: x + 0.12, top: y - 0.18, bottom: y + 0.18 } : look?.maps[i] && subjectBox(look.maps[i]);
-        if (!box) continue;
-        const a = onCanvas(q, shot, restLayer(shot, rel), box.left, box.top), b = onCanvas(q, shot, restLayer(shot, rel), box.right, box.bottom);
-        boxes.push({ left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y) });
+        // ponytail: a focus is a point, not a face's box: it reserves this much around it.
+        const map = look?.maps[i], subjects = x !== undefined && y !== undefined ? [{ left: x - 0.12, right: x + 0.12, top: y - 0.18, bottom: y + 0.18 }] : map ? map.faces ?? [subjectBox(map) ?? []].flat() : [];
+        for (const box of subjects) {
+          const a = onCanvas(q, shot, restLayer(shot, rel), box.left, box.top), b = onCanvas(q, shot, restLayer(shot, rel), box.right, box.bottom);
+          boxes.push({ left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y) });
+        }
       }
     }
     const bounds = boxOf(q, c);

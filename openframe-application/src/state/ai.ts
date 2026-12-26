@@ -14,6 +14,10 @@ import { useSyncExternalStore } from "react";
 import { decodeMono, decodePcm, frameGrays, frameScores, pcmBlocks } from "../engine/analyze";
 import { cameraMoves } from "../engine/camera";
 import { deflicker, FLICKER_H, FLICKER_W, lightChange, patchesOf } from "../lib/analysis/flicker";
+import { notifyThumbs } from "../engine/thumbs";
+import { scanFaces } from "../engine/faces";
+import { addLooks, facePaths, hidingOf, LEAST, NEAR, SURE, unseen, type FacePath, type HideStyle } from "../lib/hideFaces";
+import { clipsOf, coversAt, coversShown, secondsShown, type CoverShown } from "../lib/facesShown";
 import { stabilization, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { denoiseWav, VOICE_MODEL_SIZE, voiceWav } from "../engine/denoise";
 import type { Region } from "../lib/align";
@@ -56,7 +60,7 @@ import { clipWindow, covers } from "../lib/matte";
 import { behindProblem, putBehindSubject, type SubjectCut, type BehindPlace, type GradeCopied } from "../lib/ads";
 import { frameOfSource, framesOfRanges } from "../lib/project/cut";
 import * as ops from "../lib/project/ops";
-import type { Asset, AudioClip, Clip, Cutout, DuckRecord, Id, ImageClip, MusicGrid, Project, VideoClip } from "../lib/project/types";
+import type { Asset, AudioClip, Clip, Cutout, DuckRecord, FaceHiding, Id, ImageClip, MusicGrid, Project, VideoClip } from "../lib/project/types";
 import { fitGrid } from "../lib/beatGrid";
 import { uid } from "../lib/project/defaults";
 import { followedTo } from "../lib/follow";
@@ -68,7 +72,7 @@ import { sayRefused } from "./lockNotice";
 import { dismiss, toast, updateToast, type Toast } from "./toast";
 import { projectWork } from "./projectWork";
 
-export type ToolId = "silences" | "fillers" | "scenes" | "beats" | "loudness" | "ducking" | "denoise" | "stabilize" | "deflicker" | "cutout" | "sync" | "reframe";
+export type ToolId = "silences" | "fillers" | "scenes" | "beats" | "loudness" | "ducking" | "denoise" | "stabilize" | "deflicker" | "cutout" | "sync" | "reframe" | "faces";
 
 export interface SilenceSettings {
   /** 0..1; 0.5 is the detector's default threshold. */
@@ -127,6 +131,10 @@ export interface ReframeSettings {
   zoom: number;
 }
 
+export interface FacesSettings {
+  style: HideStyle;
+}
+
 export interface SyncSettings {
   /** The camera's own sound once the recorded sound is synced to it. */
   camera: "keep" | "mute";
@@ -148,6 +156,7 @@ export interface AiSettings {
   fillers: FillerSettings;
   sync: SyncSettings;
   reframe: ReframeSettings;
+  faces: FacesSettings;
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -167,6 +176,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   sync: { camera: "keep" },
   // Shorts, Reels and TikTok: the reason most wide footage gets reframed.
   reframe: { ratio: "9:16", zoom: 1 },
+  faces: { style: "blur" },
 };
 
 export interface AiJob {
@@ -234,6 +244,7 @@ export const NEEDS: Record<ToolId, string> = {
   cutout: "a video clip with a person or subject",
   sync: "an audio clip and the video it was recorded with",
   reframe: "a video clip",
+  faces: "a video clip",
 };
 
 /** Whether `tool` can analyze this clip, and why not. */
@@ -241,7 +252,7 @@ function fit(tool: ToolId, clip: MediaClip, asset: Asset | undefined): string | 
   if (!asset) return "Its media is missing";
   if (clip.freeze) return "A freeze frame has no source to analyze";
   if (tool === "reframe" && (clip.reverse || clip.speedCurve)) return "Its speed is curved or reversed";
-  if (tool === "scenes" || tool === "stabilize" || tool === "deflicker" || tool === "cutout" || tool === "reframe") return clip.type === "video" && asset.hasVideo ? null : `Needs ${NEEDS[tool]}`;
+  if (tool === "scenes" || tool === "stabilize" || tool === "deflicker" || tool === "cutout" || tool === "reframe" || tool === "faces") return clip.type === "video" && asset.hasVideo ? null : `Needs ${NEEDS[tool]}`;
   if (tool === "sync") return clip.type === "audio" && asset.hasAudio ? null : `Needs ${NEEDS[tool]}`;
   // A ducked clip's volume keys scale with its level (setLevel, ADR-110).
   // ponytail: the cleaned sound is a new file of the source window; a
@@ -1519,6 +1530,119 @@ export async function deflickerClip(clipId?: Id, opts: { off?: boolean } = {}): 
   store.edit("Deflicker", (p) => ops.updateClip(p, c.id, (x) => ({ ...x, deflicker: data }) as VideoClip));
   finish("deflicker", `Evened out the light in ${asset.name}: it strayed by ${out.flicker_percent}%, now by ${out.left_percent}%`);
   return { ...out, changed: true };
+}
+
+// ---- hide faces ------------------------------------------------------------------
+
+export interface HideFacesEdit {
+  /** Faces hidden in what the timeline shows of the file, each counted once a
+   * shot: who they are is not looked at, so one person in three shots is three. */
+  faces: number;
+  /** Their covers: from when to when on the timeline, and where each is at `at`
+   * (canvas fractions). `off`: taken off by hand. */
+  covers: CoverShown[];
+  /** Timeline seconds [from, to] of the file's clips with no cover on them: to
+   * be looked at. */
+  none_found: [number, number][];
+  /** What looked a little like a face and was not hidden. */
+  maybe: Pick<CoverShown, "at" | "x" | "y">[];
+}
+
+/** The shortest stretch without a face that is told of, seconds. */
+const OPEN = 0.5;
+
+/** The file whose faces a call is about: its clip can be inside a compound
+ * clip, or on a locked track, as no clip is changed. */
+function facesAsset(clipId?: Id): { asset: Asset; clip: { id: Id } } {
+  const p = store.document(), ids = clipId ? [clipId] : store.get().selection;
+  const clip = ops.allTracks(p).flatMap((t) => t.clips).find((c): c is VideoClip => ids.includes(c.id) && c.type === "video");
+  const asset = clip && p.assets.find((a) => a.id === clip.assetId);
+  if (!clip || !asset) throw new Error(clipId ? `${clipId} is not a video clip` : `Select ${NEEDS.faces} on the timeline`);
+  // The same file imported twice hides its faces once.
+  return { clip, asset: p.assets.find((a) => a.src === asset.src && a.hideFaces) ?? asset };
+}
+
+function setHiding(label: string, { src }: Asset, change: (h: FaceHiding | undefined) => FaceHiding | undefined) {
+  store.editDocument(label, (p) => {
+    const own = p.assets.find((a) => a.src === src && a.hideFaces) ?? p.assets.find((a) => a.src === src);
+    return own ? { ...p, assets: p.assets.map((a) => (a === own ? { ...a, hideFaces: change(a.hideFaces) } : a)) } : p;
+  });
+  notifyThumbs();
+}
+
+/**
+ * Hide every face in a video file (ADR-183) wherever the project shows it: looks
+ * through what its clips show, a little past their ends, and keeps the covers on
+ * the file (lib/hideFaces.ts). What was looked at before is not looked at again.
+ * Says where none was found, since a face it missed is in plain sight.
+ * `uncover`: the covers that are over no face, taken off (the others are put
+ * back). `off` shows every face of the file again. One undo step.
+ */
+export async function hideFaces(clipId?: Id, opts: Partial<FacesSettings> & { off?: boolean; uncover?: Id[] } = {}): Promise<HideFacesEdit> {
+  const scope = projectWork.capture(), { clip, asset } = facesAsset(clipId), style = opts.style ?? asset.hideFaces?.style ?? DEFAULT_AI_SETTINGS.faces.style;
+  if (opts.off) {
+    setHiding("Show faces", asset, () => undefined);
+    return { faces: 0, covers: [], none_found: [], maybe: [] };
+  }
+  if (opts.uncover) {
+    const wrong = opts.uncover.filter((id) => !asset.hideFaces?.faces.some((f) => f.id === id));
+    if (wrong.length) throw new Error(`No cover ${wrong.join(", ")} on ${asset.name}: "covers" in this tool's answer names them`);
+    setHiding("Take covers off", asset, (h) => h && { ...h, style: opts.style ?? h.style, faces: h.faces.map(({ off: _, ...f }) => (opts.uncover!.includes(f.id) ? { ...f, off: true as const } : f)) });
+    return facesShown(asset.src, []);
+  }
+  // A little past the clips' ends, for a trim that is let out again.
+  const p = store.document(), end = asset.duration || Infinity;
+  const wanted = union(clipsOf(p, asset.src).map((c) => secondsShown(p, c)).map(([a, b]) => ({ start: Math.max(0, a - 1), end: b + 1 >= end ? end + 1 : b + 1 })));
+  const todo = wanted.flatMap((r) => unseen(asset.hideFaces, r.start, r.end)), length = todo.reduce((n, [a, b]) => n + b - a, 0);
+  // ponytail: a face is not followed across the join to a stretch looked at
+  // before; each side holds its covers 0.4 s past the last look instead.
+  const found: { from: number; to: number; paths: FacePath[] }[] = [];
+  if (todo.length) {
+    await job("faces", clip, `Looking for faces in ${asset.name}`, async (progress, signal) => {
+      let done = 0;
+      for (const [from, to] of todo) {
+        const { looks, cuts } = await scanFaces(asset, from, to, LEAST, (x) => progress((done + x * (to - from)) / length), signal);
+        // The first frame may have begun before the second asked for.
+        found.push({ from: Math.min(from, looks[0]?.t ?? from), to, paths: facePaths(looks, cuts) });
+        done += to - from;
+      }
+    });
+    scope.throwIfAborted();
+  }
+  setHiding("Hide faces", asset, (h) => found.reduce((x, f) => addLooks(x, f.from, f.to, f.paths.filter((q) => q.best >= SURE)), { looked: [], faces: [], ...h, style } as FaceHiding));
+  const out = facesShown(asset.src, found.flatMap((f) => f.paths.filter((q) => q.best >= NEAR && q.best < SURE)));
+  const fps = store.get().project.fps, open = out.none_found, tc = (s: number) => formatTimecode(secondsToFrames(s, fps), fps);
+  const look = open.length ? { label: "Go to the first", run: () => store.seek(secondsToFrames(open[0][0], fps)) } : undefined;
+  const where = open.slice(0, 2).map(([f, t]) => `${tc(f)} to ${tc(t)}`).join(", ") + (open.length > 2 ? ` and ${plural(open.length - 2, "more stretch", "more stretches")}` : "");
+  finish("faces", !out.faces ? `No face was found in ${asset.name}, and nothing is hidden. Look through it yourself` : `Hid ${plural(out.faces, "face")} in ${asset.name}. ${open.length ? `None was found from ${where}: look there` : "There was one on every frame"}, and check the rest`, look);
+  return out;
+}
+
+/** What the open timeline shows of a file's covers now, and of `near`, finds
+ * that were not hidden. */
+function facesShown(src: string, near: FacePath[]): HideFacesEdit {
+  const p = store.get().project, own = p.assets.filter((a) => a.src === src), none: FaceHiding = { style: "blur", looked: [], faces: [] };
+  const h = own.find((a) => a.hideFaces)?.hideFaces ?? none, all = own.map((a) => coversShown(p, a, h)), covers = all.flatMap((x) => x.covers).sort((a, b) => a.from - b.from);
+  const maybe = near.length ? own.flatMap((a) => coversShown(p, a, addLooks(none, 0, 1, near)).covers) : [];
+  const seconds = (f: number) => +framesToSeconds(f, p.fps).toFixed(2);
+  return {
+    faces: new Set(covers.filter((c) => !c.off).map((c) => c.face)).size,
+    covers,
+    none_found: all.flatMap((x) => x.open).filter(([a, b]) => b - a >= secondsToFrames(OPEN, p.fps)).sort((a, b) => a[0] - b[0]).map(([a, b]) => [seconds(a), seconds(b)]),
+    maybe: maybe.map(({ at, x, y }) => ({ at, x, y })),
+  };
+}
+
+/** The covers at the playhead on the selected clip, for the panel. */
+export function coversHere() {
+  const s = store.get(), f = s.playhead;
+  const clip = s.project.tracks.flatMap((t) => t.clips).find((c): c is VideoClip => c.type === "video" && s.selection.includes(c.id) && f >= c.start && f < ops.clipEnd(c));
+  const asset = clip && ops.getAsset(s.project, clip.assetId), h = hidingOf(s.project, asset);
+  return clip && asset && h ? coversAt(s.project, clip, asset, h, f) : [];
+}
+/** Take one cover off, or put it back. */
+export function toggleCover(id: Id) {
+  setHiding("Change a cover", facesAsset().asset, (h) => h && { ...h, faces: h.faces.map(({ off, ...f }) => ((f.id === id) !== !!off ? { ...f, off: true as const } : f)) });
 }
 
 // ---- sync audio ------------------------------------------------------------------
