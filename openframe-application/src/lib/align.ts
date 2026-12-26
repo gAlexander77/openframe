@@ -13,6 +13,8 @@ import { anchorShift, layerAt, type Layer } from "./render/plan";
 export type Align = "left" | "center" | "right" | "top" | "middle" | "bottom";
 export const ALIGNS: Align[] = ["left", "center", "right", "top", "middle", "bottom"];
 export type Axis = "horizontal" | "vertical";
+export type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export const CORNERS: Corner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 // The picture's own size lives with the render plan, which also needs it.
 export { setTextMeasure, sourceSize } from "./render/size";
@@ -290,6 +292,24 @@ export function alignClips(p: Project, ids: Id[], edge: Align, frame: number, ma
         left: Math.min(a.left, r.left), top: Math.min(a.top, r.top), right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom),
       }));
   return shift(p, items, items.map((i) => alignShift(i.box, edge, to)));
+}
+
+/** Put each picture in a corner of the canvas, as a small picture over a large
+ * one. One larger than half the canvas either way shrinks first, to a third
+ * (on an upright canvas 40%); a smaller one keeps the size it was given. Its
+ * shape, crop, mask and animations stay. The margin is a share of the
+ * canvas's shorter side, the same both ways, as in Layouts. */
+export function cornerClips(p: Project, ids: Id[], corner: Corner, frame: number, margin = 0.04): Project {
+  for (const { clip, rel, box } of boxesAt(p, ids, frame)) {
+    const share = Math.max((2 * box.hw) / p.width, (2 * box.hh) / p.height);
+    if (share > 0.5) for (const path of ["transform.scale", ...(clip.transform.scaleY === undefined ? [] : ["transform.scaleY"])])
+      p = setParam(p, [clip.id], path, tidy((paramAt(clip, path, rel) * (p.height > p.width ? 0.4 : 1 / 3)) / share), rel);
+    const small = boxesAt(p, [clip.id], frame), m = margin * Math.min(p.width, p.height);
+    const to: Rect = { left: m, top: m, right: p.width - m, bottom: p.height - m };
+    const [v, h] = corner.split("-") as ["top" | "bottom", "left" | "right"];
+    p = shift(p, small, small.map((i) => ({ dx: alignShift(i.box, h, to).dx, dy: alignShift(i.box, v, to).dy })));
+  }
+  return p;
 }
 
 export type Frame = "fit" | "fill" | "stretch";

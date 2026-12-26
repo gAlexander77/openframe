@@ -18,7 +18,7 @@ import type { Project } from "../lib/project/types";
 import { toOtio } from "../lib/interchange/otio";
 import { framesToSeconds, secondsToFrames } from "../lib/time";
 import { projectDuration } from "../lib/project/ops";
-import { repairVersionFades, versionCheckFrames, versionReview, type VersionReview, captionCollisions, versionProject, versionSound, type CaptionCollision, type CoverageReport, type OptionNote, type VersionSpec } from "../lib/versions";
+import { repairVersionFades, versionCheckFrames, versionReview, type VersionReview, captionCollisions, versionName, versionProject, versionSound, type CaptionCollision, type CoverageReport, type OptionNote, type VersionRatio, type VersionSpec } from "../lib/versions";
 import { calloutBoxAt, type CalloutReport } from "../lib/versionCallouts";
 import { hiddenNote, titlesInFront, type Hidden } from "../lib/behind";
 import { measureBehind } from "./behind";
@@ -101,8 +101,7 @@ export function cancelExport() {
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 
 /** The dialog's export, planned: what is drawn, and the SRT beside it. */
-function planned(settings: ExportSettings) {
-  const s = exportSubject();
+function planned(settings: ExportSettings, s = exportSubject()) {
   const plan = planExport(s.project, settings, s);
   return { plan, ...captionsFor(s.project, settings, plan), createTarget: () => platform.createExportTarget(plan.fileName.replace(/\.[^.]+$/, ""), plan.extension) };
 }
@@ -110,12 +109,22 @@ function planned(settings: ExportSettings) {
 /**
  * Put an export with the dialog's settings in the queue; false when its save
  * dialog was canceled. Like startExport, call it straight from the click.
+ * `ratios` (desktop): the same in more shapes, each framed on its subjects as
+ * export_versions does it, beside the first file. Answers how many shots each
+ * shape could not fit its subject into.
  */
-export async function queueExport(settings: ExportSettings): Promise<boolean> {
-  const { plan, project, srt, createTarget } = planned(settings);
+export async function queueExport(settings: ExportSettings, ratios: VersionRatio[] = []): Promise<{ ratio: VersionRatio; cut: number }[] | false> {
+  const subject = exportSubject(), { plan, project, srt, createTarget } = planned(settings, subject);
   const target = await createTarget();
-  if (target) enqueue(project.name, project.id, { project, plan, target, srt });
-  return !!target;
+  if (!target) return false;
+  enqueue(project.name, project.id, { project, plan, target, srt });
+  const base = target.displayName.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, ""), out = [];
+  if (ratios.length) for (const made of await versionProjects({ versions: ratios.map((ratio) => ({ ratio })) }, subject.project)) {
+    const name = versionName(base, { ratio: made.spec.ratio }), next = planned({ ...settings, name }, { ...subject, project: made.project });
+    enqueue(name, project.id, { ...next, target: await platform.createAgentExportTarget!(name, next.plan.extension, target.folder) });
+    out.push({ ratio: made.spec.ratio, cut: reportOf(made.notes).length });
+  }
+  return out;
 }
 
 /**

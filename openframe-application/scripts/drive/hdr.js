@@ -70,7 +70,7 @@ async (page) => {
   // Every frame is whole and in its place: 300 flat frames of an upright video,
   // each a step lighter for 60 frames. A frame read half drawn, as encoders once
   // did (ADR-161), or one overwritten by the next, is not flat or not in order.
-  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=1080x1920:r=30:d=10,format=yuv420p10le,geq=lum='300+8*mod(N\\,60)':cb=512:cr=512", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "8", "-tag:v", "hvc1",
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=1080x1920:r=30:d=10,format=yuv420p10le,geq=lum='200+8*mod(N\\,60)':cb=512:cr=512", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "8", "-tag:v", "hvc1",
     "-x265-params", "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc:range=limited", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", `${dir}/steps.mp4`], { timeout: 120000 });
   const steps = await page.evaluate(async () => {
     const api = window.videoEditor;

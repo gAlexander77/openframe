@@ -141,7 +141,8 @@ async function masterWriter(id: number, spec: MasterSpec): Promise<MasterWriter>
 }
 
 /** What an export writes to, once Rust has opened its file (ADR-012). */
-const exportTarget = ({ id, displayName, replaced }: { id: number; displayName: string; replaced?: boolean }): ExportTarget => ({
+const exportTarget = ({ id, displayName, folder, replaced }: { id: number; displayName: string; folder?: string; replaced?: boolean }): ExportTarget => ({
+  folder,
   ...(replaced ? { replaced: true } : {}),
   writable: writeJob(id),
   master: (spec) => masterWriter(id, spec),
@@ -429,7 +430,7 @@ export const desktop: Platform = {
   // Rust shows the save dialog and owns the path; the page only streams
   // bytes into the job and can ask to reveal the finished file (ADR-012).
   async createExportTarget(suggestedName, extension) {
-    const begun = await invoke<{ id: number; displayName: string } | null>("export_begin", { suggestedName, extension });
+    const begun = await invoke<{ id: number; displayName: string; folder: string } | null>("export_begin", { suggestedName, extension });
     return begun && exportTarget(begun);
   },
   async createAgentExportTarget(suggestedName, extension, folder, replace) {

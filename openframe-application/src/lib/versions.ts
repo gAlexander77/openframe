@@ -51,6 +51,12 @@ import { framesToSeconds, secondsToFrames } from "./time";
 
 export type VersionRatio = "16:9" | "9:16" | "1:1" | "4:5" | "original";
 export const VERSION_RATIOS: VersionRatio[] = ["16:9", "9:16", "1:1", "4:5", "original"];
+/** The shapes a project is not in yet. */
+export const otherRatios = (p: Pick<Project, "width" | "height">) =>
+  VERSION_RATIOS.filter((r) => {
+    const [w, h] = r.split(":").map(Number);
+    return h > 0 && Math.abs((p.width / p.height) * (h / w) - 1) > 0.01;
+  });
 export type VersionFit = "fill" | "blur" | "fit";
 export const VERSION_FITS: VersionFit[] = ["fill", "blur", "fit"];
 /** What a version does with the captions (add_captions' clips): burned in

@@ -2,7 +2,7 @@ import { moveMotionPoint } from "../lib/motionPoint";
 import { useMemo, useRef, useState } from "react";
 import { layerBox, otherBoxes, SNAP, snapBox, snapLines, tidy, type Box } from "../lib/align";
 import { paramAt } from "../lib/keyframes";
-import { findClip, setParam } from "../lib/project/ops";
+import { findClip, setParam, setUniformScale } from "../lib/project/ops";
 import type { Project, VisualClip } from "../lib/project/types";
 import { maskIndex } from "../lib/mask";
 import { anchorShift, layerAt, resolveMasks } from "../lib/render/plan";
@@ -18,11 +18,13 @@ import { TextEditor } from "./TextEditor";
 type Drag =
   | { kind: "move"; x0: number; y0: number; px: number; py: number; box: Box; lines: { x: number[]; y: number[] } }
   | { kind: "scale"; s0: number; sy0?: number; d0: number }
+  | { kind: "stretch"; path: "transform.scale" | "transform.scaleY"; s0: number; other: number; d0: number }
   | { kind: "rotate"; r0: number; a0: number };
 
 /**
  * CapCut-style handles over the selected visual clip in the viewer: drag
- * the box to move, a corner to scale uniformly, the knob to rotate. A moved
+ * the box to move, a corner to scale uniformly, a side to stretch one way,
+ * the knob to rotate. A moved
  * box snaps its edges and center to the canvas's and to the other visible
  * pictures'; holding Ctrl (Cmd on a Mac) ignores them, Shift keeps the move
  * on one axis. Values are written
@@ -119,6 +121,11 @@ export function TransformOverlay({ width: W, height: H }: { width: number; heigh
         p = setParam(p, [c.id], "transform.scale", +s.toFixed(4), rel);
         return sy === undefined ? p : setParam(p, [c.id], "transform.scaleY", sy, rel);
       });
+    } else if (d.kind === "stretch") {
+      let s = Math.max(0.01, (d.s0 * along(m, d.path)) / d.d0);
+      // Caught where the picture has its own proportions.
+      if (!free && Math.abs(s - d.other) < 0.02) s = d.other;
+      store.previewGesture((p) => setParam(setUniformScale(p, [c.id], false), [c.id], d.path, +s.toFixed(4), rel));
     } else {
       const a = (Math.atan2(m.y - py, m.x - px) * 180) / Math.PI;
       let r = d.r0 + (a - d.a0);
@@ -132,12 +139,29 @@ export function TransformOverlay({ width: W, height: H }: { width: number; heigh
 
   const end = () => {
     if (!drag.current) return;
-    const label = drag.current.kind === "move" ? "Move" : drag.current.kind === "scale" ? "Scale" : "Rotate";
+    const label = drag.current.kind === "move" ? "Move" : drag.current.kind === "scale" ? "Scale" : drag.current.kind === "stretch" ? "Stretch" : "Rotate";
     drag.current = null;
     setGuides({});
     store.endGesture(label);
   };
 
+  /** How far a pointer is from the anchor along the picture's own width or height. */
+  const along = (m: { x: number; y: number }, path: string) => {
+    const a = (layer.rotation * Math.PI) / 180, x = m.x - px, y = m.y - py;
+    return path === "transform.scale" ? x * Math.cos(a) + y * Math.sin(a) : y * Math.cos(a) - x * Math.sin(a);
+  };
+  const side = (pos: "n" | "s" | "w" | "e") => (
+    <div
+      key={pos}
+      className={`tf-side tf-${pos}`}
+      onPointerDown={(e) => {
+        const path = pos === "w" || pos === "e" ? "transform.scale" : "transform.scaleY";
+        const sx = paramAt(c, "transform.scale", rel), sy = c.transform.scaleY === undefined ? sx : paramAt(c, "transform.scaleY", rel);
+        const d = along(local(e), path);
+        begin(e, { kind: "stretch", path, s0: path === "transform.scale" ? sx : sy, other: path === "transform.scale" ? sy : sx, d0: Math.abs(d) < 1 ? 1 : d });
+      }}
+    />
+  );
   const corner = (pos: string) => (
     <div
       key={pos}
@@ -170,6 +194,8 @@ export function TransformOverlay({ width: W, height: H }: { width: number; heigh
           editOnCanvas(c.id);
         }}
       >
+        {(["w", "e"] as const).filter(() => Math.abs(bh) > 40 || drag.current).map(side)}
+        {(["n", "s"] as const).filter(() => Math.abs(bw) > 40 || drag.current).map(side)}
         {["nw", "ne", "sw", "se"].map(corner)}
         <div
           className="tf-rotate"

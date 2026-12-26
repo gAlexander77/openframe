@@ -12,6 +12,9 @@
 //   - Several pictures: one box around them, drag moves both with
 //     snapping, a corner scales both about the center, one undo step; a
 //     click on a grouped picture selects the group.
+//   - One picture: a side handle stretches it one way, also when it is
+//     turned, and catches at its own proportions; the corner buttons beside
+//     Align make a small picture of it.
 async (page) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.reload();
@@ -79,6 +82,43 @@ async (page) => {
     const b = await page.locator(sel).first().boundingBox();
     return [b.x + b.width / 2, b.y + b.height / 2];
   };
+
+  // ---- one picture: sides and corners ----
+  {
+    const at = (path, value) => api(([id, path, value]) => window.videoEditor.exec("set_param", { clip_ids: [id], path, value }), [ids.pic, path, value]);
+    const t = async () => (await clip(ids.pic)).transform;
+    const undo = () => api(() => window.videoEditor.action("undo"));
+    await api((id) => window.videoEditor.select([id]), ids.pic);
+    const b0 = await rectOf(".tf-box"), [cx, cy] = [(b0.left + b0.right) / 2, (b0.top + b0.bottom) / 2], w0 = b0.right - b0.left, h0 = b0.bottom - b0.top;
+    // The right side to 1.5 times as far from the middle.
+    await drag(await center(".tf-e"), await screen(cx + w0 * 0.75, cy + 40));
+    const wide = await t(), b1 = await rectOf(".tf-box");
+    // Back near its own proportions it catches them.
+    await drag(await center(".tf-e"), await screen(cx + w0 * 0.505, cy));
+    const caught = await t();
+    await undo();
+    await undo();
+    const back = await t();
+    // Turned by 90 degrees, its top points right.
+    await at("transform.rotation", 90);
+    await drag(await center(".tf-n"), await screen(cx + h0, cy), { ctrl: true });
+    const turned = await t();
+    await undo();
+    await undo();
+    details.sides = {
+      ok: near(wide.scale, 0.75, 0.02) && near(wide.scaleY, 0.5, 0.001) && near(b1.right - b1.left, w0 * 1.5, 8) && near(b1.bottom - b1.top, h0, 3)
+        && caught.scale === caught.scaleY && back.scale === 0.5 && back.scaleY === undefined && near(turned.scaleY, 1, 0.03) && turned.scale === 0.5,
+      wide, caught, back, turned,
+    };
+    await page.getByRole("button", { name: "Bottom right corner" }).click();
+    const half = await rectOf(".tf-box");
+    await at("transform.scale", 1);
+    await page.getByRole("button", { name: "Top left corner" }).click();
+    const full = await rectOf(".tf-box");
+    await page.screenshot({ path: "__REPO__/scratch/corners.png" });
+    details.corners = { ok: near(half.right, 1920 - 43, 6) && near(half.bottom, 1080 - 43, 6) && near(half.right - half.left, w0, 6) && near(full.left, 43, 6) && near(full.top, 43, 6) && Math.max((full.right - full.left) / 1920, (full.bottom - full.top) / 1080) < 0.34, half, full };
+    for (let i = 0; i < 3; i++) await undo();
+  }
   const k = async () => (await canvas()).width / 1920;
 
   // ---- crop ----------------------------------------------------------------

@@ -1551,14 +1551,14 @@ Example:
 
 Line pictures and titles up with the canvas, space them evenly, or fit them to the frame. align puts one clip against a canvas edge or its center (margin 0.05 keeps it title-safe), several against each other; distribute spaces three or more evenly; frame fits, fills or stretches each to the canvas.
 
-Align pictures on the canvas, as CapCut's Transform align row does: one clip against the canvas edge or center, several against their combined bounds. left, center and right move horizontally; top, middle and bottom vertically. Animated positions get a keyframe at `at` (default: each clip's first frame).
+Align pictures on the canvas, as CapCut's Transform align row does: one clip against the canvas edge or center, several against their combined bounds. left, center and right move horizontally; top, middle and bottom vertically. A corner (top-left ...) makes a small picture over a large one: a picture larger than half the canvas shrinks to a third (40% on an upright canvas), a smaller one keeps its size, and its shape, mask and animations stay. Animated positions get a keyframe at `at` (default: each clip's first frame).
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `clip_ids` | string[] | yes | Visual clips |
-| `align` | "left" \| "center" \| "right" \| "top" \| "middle" \| "bottom" |  | Where to align |
+| `align` | "left" \| "center" \| "right" \| "top" \| "middle" \| "bottom" \| "top-left" \| "top-right" \| "bottom-left" \| "bottom-right" |  | Where to align |
 | `at` | number |  | Timeline seconds, for animated positions |
-| `margin` | number |  | One clip: stop this far inside the canvas edge, a fraction of its size (0.05 is the title-safe inset), so titles of any width share one left edge (0..0.4) |
+| `margin` | number |  | One clip: stop this far inside the canvas edge, a fraction of its size (0.05 is the title-safe inset), so titles of any width share one left edge. In a corner: a fraction of the shorter side (default 0.04) (0..0.4) |
 | `distribute` | "horizontal" \| "vertical" |  | Even gaps along this direction, for three or more clips |
 | `frame` | "fit" \| "fill" \| "stretch" |  | fit shows the whole picture, fill covers the canvas, stretch ignores proportions |
 

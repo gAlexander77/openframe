@@ -69,7 +69,7 @@ import { applyEffectPreset } from "./effectPresets";
 import { ATTRIBUTE_GROUPS, copyAttributes, pasteAttributes, type AttributeGroup } from "./attributes";
 import { cleanCompressor, COMPRESSOR_PRESETS, compressorPreset, type CompressorPreset } from "./compressor";
 import { applyVoicePreset, VOICE_PRESETS, cleanFx, ECHO_DEFAULT, FILTER_DEFAULTS, REVERB_PRESETS, soundFxSummary, TAPE_STOP_DEFAULT, type FilterKind, FX_RANGES, type FxKey, type ReverbPreset } from "./soundFx";
-import { alignClips, ALIGNS, distributeClips, enlargement, frameClips, frameMoves, frameRegion, pictureAspect, type Align, type Axis, type Frame, type Region } from "./align";
+import { alignClips, ALIGNS, cornerClips, CORNERS, distributeClips, enlargement, frameClips, frameMoves, frameRegion, pictureAspect, type Align, type Axis, type Corner, type Frame, type Region } from "./align";
 import { MASK_PARAMS, MASK_SHAPES, maskPath, maskReach, masksOf, newMask, sizeForAspect, withMask, withoutMask, type MaskShape } from "./mask";
 import { CHROMA_PARAMS, LUMA_DEFAULT, LUMA_PARAMS } from "./lumaKey";
 import { cropClips, cropToRatio, CROP_RATIOS, MIN_CROP, validCrop, type CropRatio } from "./crop";
@@ -2737,20 +2737,22 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "align_clips",
-    description: "Align pictures on the canvas, as CapCut's Transform align row does: one clip against the canvas edge or center, several against their combined bounds. left, center and right move horizontally; top, middle and bottom vertically. Animated positions get a keyframe at `at` (default: each clip's first frame).",
+    description: "Align pictures on the canvas, as CapCut's Transform align row does: one clip against the canvas edge or center, several against their combined bounds. left, center and right move horizontally; top, middle and bottom vertically. A corner (top-left ...) makes a small picture over a large one: a picture larger than half the canvas shrinks to a third (40% on an upright canvas), a smaller one keeps its size, and its shape, mask and animations stay. Animated positions get a keyframe at `at` (default: each clip's first frame).",
     input: S.obj(
       {
         clip_ids: S.ids("Visual clips"),
-        align: S.str("Where to align", { enum: ALIGNS }),
+        align: S.str("Where to align", { enum: [...ALIGNS, ...CORNERS] }),
         at: S.num("Timeline seconds, for animated positions"),
-        margin: S.num("One clip: stop this far inside the canvas edge, a fraction of its size (0.05 is the title-safe inset), so titles of any width share one left edge", { minimum: 0, maximum: 0.4 }),
+        margin: S.num("One clip: stop this far inside the canvas edge, a fraction of its size (0.05 is the title-safe inset), so titles of any width share one left edge. In a corner: a fraction of the shorter side (default 0.04)", { minimum: 0, maximum: 0.4 }),
       },
       ["clip_ids", "align"],
     ),
     run: (p, a) => {
       const ids = a.clip_ids as Id[];
       ids.forEach((id) => clipOrThrow(p, id));
-      return alignClips(p, ids, a.align as Align, a.at === undefined ? -Infinity : f(p, a.at), Number(a.margin ?? 0));
+      const frame = a.at === undefined ? -Infinity : f(p, a.at), margin = a.margin as number | undefined;
+      if (CORNERS.includes(a.align as Corner)) return cornerClips(p, ids, a.align as Corner, frame, margin);
+      return alignClips(p, ids, a.align as Align, frame, margin);
     },
   },
   {

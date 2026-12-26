@@ -50,7 +50,7 @@ import {
 import type { Project } from "../lib/project/types";
 import { captionClips } from "../lib/captions";
 import { canvasSize } from "../lib/canvas";
-import { withCanvas } from "../lib/versions";
+import { otherRatios, withCanvas, type VersionRatio } from "../lib/versions";
 import { formatDuration } from "../lib/time";
 import { platform } from "../platform";
 import { backToSettings, cancelExport, closeExportDialog, queueExport, saveStill, startExport, STILL_NAMES, STILL_TIPS, stillToUrl, type StillFormat, useExportView, type ExportView } from "../state/export";
@@ -281,16 +281,25 @@ function SettingsView() {
   const queue = useExportQueue();
   const waits = queue.filter(isUnfinished).length;
   const settings = { ...s, codec: formatCodecs.includes(s.codec) ? s.codec : formatCodecs[0] };
+  const [also, setAlso] = useState<VersionRatio[]>([]);
+  const [framing, setFraming] = useState(false);
+  const shapes = s.video && platform.createAgentExportTarget ? otherRatios(project) : [];
+  const more = also.filter((r) => shapes.includes(r));
   const addToQueue = async () => {
+    if (more.length) setFraming(true);
     try {
-      await queueExport(settings);
+      const cut = (await queueExport(settings, more) || []).filter((x) => x.cut);
+      if (cut.length) toast(`Some shots don't show all of their subject: ${cut.map((x) => `${x.cut} in ${x.ratio}`).join(", ")}. Look at them before you publish.`, "info", 8000);
+      if (more.length) setAlso([]);
     } catch (e) {
       toast(`Couldn't add it to the queue: ${e instanceof Error ? e.message : e}`, "error");
+    } finally {
+      setFraming(false);
     }
   };
   const go = () => {
     if (blocker) return;
-    void (turns.busy() ? addToQueue() : startExport(settings));
+    void (turns.busy() || more.length ? addToQueue() : startExport(settings));
   };
   const saveFrame = async (format: StillFormat) => {
     try {
@@ -510,6 +519,17 @@ function SettingsView() {
 
           {captionClips(project).length > 0 && <CaptionsRow s={s} set={set} />}
 
+          {shapes.length > 0 && (
+            <Row label="Also in">
+              <div className="export-segmented" role="group" aria-label="Also in other shapes">
+                {shapes.map((r) => (
+                  <button key={r} aria-pressed={more.includes(r)} className={more.includes(r) ? "on" : ""} data-tip={`A ${r} file too, with every shot framed on its subject`} onClick={() => !framing && setAlso(more.includes(r) ? more.filter((x) => x !== r) : [...more, r])}>
+                    {r}
+                  </button>
+                ))}
+              </div>
+            </Row>
+          )}
           <Row label="Chapters"><label><input type="checkbox" aria-label="Chapters from markers" checked={s.chapters === true} disabled={!s.video || s.format !== "mp4"} onChange={(e) => set({ chapters: e.target.checked })} /> Chapters from markers</label></Row>
           <Row label="Range">
             <div className="export-segmented" role="radiogroup" aria-label="Range">
@@ -548,19 +568,19 @@ function SettingsView() {
         </div>
         {(blocker || waits > 0) && (
           <span className={blocker ? "export-blocker" : "export-blocker queued num"} role="status">
-            {blocker ?? `${waits} in the queue`}
+            {blocker ?? (framing ? "Framing the other shapes" : `${waits} in the queue`)}
           </span>
         )}
         <button className="btn" onClick={closeExportDialog}>
           {waits ? "Close" : "Cancel"}
         </button>
         {!waits && (
-          <button className="btn" onClick={() => void addToQueue()} disabled={!!blocker}>
+          <button className="btn" onClick={() => void addToQueue()} disabled={!!blocker || framing}>
             Add to queue
           </button>
         )}
-        <button className="btn primary export-go" data-default onClick={go} disabled={!!blocker}>
-          {waits ? "Add to queue" : "Export"}
+        <button className="btn primary export-go" data-default onClick={go} disabled={!!blocker || framing}>
+          {waits ? "Add to queue" : more.length ? `Export ${more.length + 1} files` : "Export"}
         </button>
       </footer>
     </>

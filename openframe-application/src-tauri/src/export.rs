@@ -374,6 +374,8 @@ fn forget(path: &Path) -> Result<(), String> {
 pub struct Begun {
     id: u32,
     display_name: String,
+    /// The folder it goes into, for more files beside it.
+    folder: String,
     /// An agent asked to replace a file of the name, and one is there.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     replaced: bool,
@@ -405,6 +407,7 @@ pub async fn export_begin(
         .to_string_lossy()
         .into_owned();
     Ok(Some(Begun {
+        folder: folder_of(&dest),
         id: exports.open(dest)?,
         display_name,
         replaced: false,
@@ -453,8 +456,14 @@ pub async fn export_begin_auto(
     Ok(Begun {
         id: exports.open(dest.clone())?,
         display_name: dest.display().to_string(),
+        folder: folder_of(&dest),
         replaced,
     })
+}
+
+fn folder_of(dest: &Path) -> String {
+    let dir = dest.parent().unwrap_or(dest);
+    dir.display().to_string()
 }
 
 /// A folder an agent named for its files (export_video's, export_versions'

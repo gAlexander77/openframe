@@ -8,9 +8,13 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalDistributeCenter,
+  ArrowDownLeft,
+  ArrowDownRight,
+  ArrowUpLeft,
+  ArrowUpRight,
   SquareDashed,
 } from "../../icons";
-import { alignClips, distributeClips, type Align, type Axis } from "../../lib/align";
+import { alignClips, cornerClips, distributeClips, type Align, type Axis, type Corner } from "../../lib/align";
 import { findClip } from "../../lib/project/ops";
 import type { Id } from "../../lib/project/types";
 import { store, useEditor } from "../../state/store";
@@ -26,6 +30,12 @@ const ALIGN: [Align, string, ComponentType][] = [
 const SPREAD: [Axis, string, ComponentType][] = [
   ["horizontal", "Distribute horizontally", AlignHorizontalDistributeCenter],
   ["vertical", "Distribute vertically", AlignVerticalDistributeCenter],
+];
+const CORNER: [Corner, string, ComponentType][] = [
+  ["top-left", "Top left corner", ArrowUpLeft],
+  ["top-right", "Top right corner", ArrowUpRight],
+  ["bottom-left", "Bottom left corner", ArrowDownLeft],
+  ["bottom-right", "Bottom right corner", ArrowDownRight],
 ];
 
 /** The title-safe line (90%, SMPTE ST 2046-1) is 5% of the canvas in from
@@ -43,7 +53,8 @@ export const useMovable = (ids: Id[]) =>
 
 /**
  * CapCut's align row under Transform: one clip aligns to the canvas,
- * several to their combined bounds; distributing needs three. Positions
+ * several to their combined bounds; distributing needs three, so one clip
+ * has the corners there instead. Positions
  * are measured at the playhead, so an animated position gets a keyframe.
  */
 export function AlignBar({ ids }: { ids: Id[] }) {
@@ -80,7 +91,12 @@ export function AlignBar({ ids }: { ids: Id[] }) {
         </button>
       )}
       <span className="align-bar-sep" />
-      {SPREAD.map(([axis, label, Icon]) => (
+      {!several && <span className="align-bar-corners">{CORNER.map(([corner, label, Icon]) => (
+        <button key={corner} className="icon-btn" aria-label={label} data-tip={`${label}, small if it is large`} onClick={() => store.edit(label, (p) => cornerClips(p, ids, corner, store.get().playhead, safe ? TITLE_SAFE : undefined))}>
+          <Icon />
+        </button>
+      ))}</span>}
+      {several && SPREAD.map(([axis, label, Icon]) => (
         <button key={axis} className="icon-btn" aria-label={label} data-tip={movable < 3 ? `${label} (select three or more clips)` : label} disabled={movable < 3} onClick={() => spread(axis, label)}>
           <Icon />
         </button>

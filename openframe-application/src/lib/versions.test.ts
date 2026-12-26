@@ -16,7 +16,14 @@ setTextMeasure((c, w, h) => {
   const lines = c.text.split("\n").length * Math.max(1, Math.ceil(widest / (c.style.maxWidth * w)));
   return { width: Math.min(widest, c.style.maxWidth * w) + 4, height: size * c.style.lineHeight * lines + 4 };
 });
-import { repairVersionFades, versionCheckFrames, cutDown, endCardStart, expandVersions, reshape, textless, versionName, versionProject, versionSound } from "./versions";
+import { repairVersionFades, versionCheckFrames, cutDown, endCardStart, expandVersions, otherRatios, reshape, textless, versionName, versionProject, versionSound } from "./versions";
+
+it("offers the shapes a project is not in", () => {
+  expect(otherRatios({ width: 1920, height: 1080 })).toEqual(["9:16", "1:1", "4:5"]);
+  expect(otherRatios({ width: 1080, height: 1350 })).toEqual(["16:9", "9:16", "1:1"]);
+  // A cinema frame is none of them.
+  expect(otherRatios({ width: 2048, height: 858 })).toHaveLength(4);
+});
 
 /** A 15 s 16:9 master: a wide shot pushing in, a title low on the left,
  * a logo-sized picture, music, and a 3 s end card. */

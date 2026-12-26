@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { hitClipAt, alignClips, distributeClips, frameClips, frameRegion, framingOf, groupBoxes, otherBoxes, scaleClips, snapBox, snapLines, type Box } from "./align";
+import { hitClipAt, alignClips, cornerClips, distributeClips, frameClips, frameRegion, framingOf, groupBoxes, otherBoxes, scaleClips, snapBox, snapLines, type Box } from "./align";
 import { clipForAsset, createColorClip, createProject, createTrack } from "./project/defaults";
 import type { Clip, Project } from "./project/types";
 import { layerAt } from "./render/plan";
@@ -25,6 +25,27 @@ it("aligns one clip against each canvas edge and center", () => {
   c.transform.x = 0.3; c.transform.y = -0.1;
   expect(at(alignClips(p, [c.id], "center", 0), c.id).transform).toMatchObject({ x: 0, y: -0.1 });
   expect(at(alignClips(p, [c.id], "middle", 0), c.id).transform).toMatchObject({ x: 0.3, y: 0 });
+});
+
+it("puts a picture in a corner, shrinking only one that is large", () => {
+  const p = createProject(), c = color(0, 1);
+  p.tracks[0].clips = [c];
+  const box = (q: Project) => groupBoxes(q, [c.id], 0)!.box;
+  const m = 0.04 * 1080;
+  let b = box(cornerClips(p, [c.id], "bottom-right", 0));
+  expect([b.w, b.h, b.cx + b.hw, b.cy + b.hh].map(Math.round)).toEqual([640, 360, 1920 - Math.round(m), 1080 - Math.round(m)]);
+  // Already small: it keeps its size on the way to the next corner.
+  c.transform = { ...c.transform, scale: 0.2, scaleY: 0.3 };
+  b = box(cornerClips(p, [c.id], "top-left", 0, 0));
+  expect([b.w, b.h, b.cx - b.hw, b.cy - b.hh].map(Math.round)).toEqual([384, 324, 0, 0]);
+  // Stretched and large: both directions shrink together.
+  c.transform = { ...c.transform, scale: 0.5, scaleY: 1 };
+  b = box(cornerClips(p, [c.id], "top-right", 0, 0));
+  expect([b.w, b.h, b.cx + b.hw].map(Math.round)).toEqual([320, 360, 1920]);
+  // An animated size is keyed where the playhead is, not flattened.
+  c.keyframes = { "transform.scale": [{ f: 0, v: 1 }, { f: 30, v: 1 }] };
+  const keyed = at(cornerClips(p, [c.id], "top-right", 30, 0), c.id);
+  expect(keyed.keyframes!["transform.scale"].map((k) => +k.v.toFixed(3))).toEqual([1, 0.333]);
 });
 
 it("measures fitted media, rotation and crop as the handles draw them", () => {

@@ -100,6 +100,19 @@ button.tc-now:hover { background: var(--bg-3); }
 .tf-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
 .tf-ne { right: -6px; top: -6px; cursor: nesw-resize; }
 .tf-sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+/* The sides, a bar each: they stretch the picture one way. */
+.tf-side {
+  position: absolute; background: #fff; border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 40%); pointer-events: auto;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+.tf-side:hover { transform: scale(1.3); }
+.tf-w, .tf-e { top: 50%; width: 6px; height: 18px; margin-top: -9px; cursor: ew-resize; }
+.tf-n, .tf-s { left: 50%; width: 18px; height: 6px; margin-left: -9px; cursor: ns-resize; }
+.tf-w { left: -4px; }
+.tf-e { right: -4px; }
+.tf-n { top: -4px; }
+.tf-s { bottom: -4px; }
 .tf-rotate {
   position: absolute; left: 50%; bottom: -30px; width: 14px; height: 14px; margin-left: -7px;
   border-radius: 50%; background: #fff;

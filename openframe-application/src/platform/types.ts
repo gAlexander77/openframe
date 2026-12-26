@@ -46,6 +46,8 @@ export interface ExportTarget {
   master?(spec: MasterSpec): Promise<MasterWriter>;
   /** Where the file landed, for the "show in folder" prompt. */
   displayName: string;
+  /** Desktop: the folder it goes into, for more files beside it. */
+  folder?: string;
   /** Reveal the finished file (desktop) or download it (web fallback). */
   reveal(): Promise<void>;
   /** The button text for reveal() ("Show in folder", "Download"); absent

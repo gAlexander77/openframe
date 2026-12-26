@@ -287,6 +287,13 @@ added it: what you edit afterwards is not in it. Keep the app open until
 they are done: closing it warns you once, and the desktop app lists what is
 left when you open it again.
 
+**To post the same video in several shapes** (desktop app), pick them under
+**Also in** in the Export dialog: 9:16 for phones, 1:1, 4:5 or 16:9. You choose a
+folder once; the others go beside the first file with their shape in the name.
+Every shot is framed on its subject again and titles are fitted to the new shape.
+A message says when part of a subject does not fit, so look at that file before
+you publish it. Your project stays as it is.
+
 **For more editing elsewhere, or for a client**, the desktop app writes
 masters: the **ProRes 422 HQ** and **DNxHR HQX** presets make large files with
 almost nothing lost, and uncompressed sound. They need FFmpeg, as other parts
@@ -1186,6 +1193,17 @@ a shadow (Video > Shadow) or a darker color keeps thin lines readable.
 ## Inline title styling
 
 In the text inspector, expand **Style range**, choose a word, and set its color, font, weight or italics. Clear word style restores that word to the title style. Agents can use `style_text_range` with character offsets or a literal match, including all occurrences, to apply color, font, gradient, weight, italic, underline, or size scale. Ranges use UTF-16 offsets with an exclusive end. Typing shifts and trims ranges; inserted characters inside a range inherit it. Run colors override animated base color. The inline editor preserves styling while typing; its caret and selection use the base font, so use the word picker for precise mixed-font range styling. Preview, alignment, text checks and version exports use the same run-aware raster layout.
+
+## A small picture over a large one
+
+Select the picture that goes on top. The arrows beside the Align buttons, under
+**Transform**, put it in a corner. One that fills the frame shrinks to a third of it
+first; a smaller one keeps its size, so you can try the other corners. Its shape,
+mask and animations stay. For two to four pictures at once, use Layouts below.
+
+On the viewer, drag a corner to scale a picture and a side to stretch it one way.
+Near its own proportions a side catches; hold Ctrl to pass. **Uniform scale** under
+Transform undoes a stretch.
 
 ## Layout presets
 

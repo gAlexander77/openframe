@@ -37,6 +37,10 @@ drop preview, UX-14 linkage). See [[Next agent handoff]]. When this note
 was written, a voiceover recorder was in progress; it shipped in
 `601d895`, so build-order item 3 is done.
 
+**Checked again on 2026-12-25,** row by row against the code: of 95 rows that
+said "no" or "partial", 51 now read "yes", 23 "partial" and 21 "no". The
+survey's own text below the tables is as it was.
+
 **Updated the same evening.** Rows shipped later on 2026-10-16 now read
 "yes" with a dash for priority (about 50 of them, from track solo and
 height to Lift/Extract, EQ, filler-word removal and the LUFS meter; git
@@ -90,14 +94,14 @@ Guides are in `src/components/ViewerGuides.tsx`.
 | Arrow-key nudge of the selected layer (1 px; Shift 10 px) | C P | yes: arrows nudge a selected layer in the viewer (`useNudge`) | — | CapCut's help confirms 1 px nudging. Scope it to viewer focus so frame stepping keeps the arrows elsewhere. Add `nudge*` actions in `keymap.ts`, written through `setParam`. One undo step per burst. |
 | Viewer zoom and pan (Fit, 25% to 400%) | C P R F | yes: zoom menu, Ctrl+wheel at the pointer, wheel and middle-drag pan | — | CapCut documents zoom up to 400%. Session state in the store, never the project. Scale the stage in `Player.tsx`; `TransformOverlay` already maps through W/H. Middle-drag or Space-drag pans. |
 | On-canvas handles for a multi-selection | C P | yes (`GroupOverlay.tsx`, `groupBoxes`/`scaleClips` in `align.ts`) | — | Shipped `23c1d14`: one box, move with snapping, corners scale about its center. |
-| Edge handles that stretch one axis | P R F V | partial: Scale X/Y exists (`d94ef4f`); handles are corners only | P2 | Add side handles that write `transform.scale` or `transform.scaleY` alone. |
+| Edge handles that stretch one axis | P R F V | yes | — | A bar on each side of the box; it catches at the picture's own proportions. |
 | Crop on the canvas | C P R V F | yes (`CropOverlay.tsx`, `state/cropEdit.ts`) | — | Shipped `e09a3f7` ([[ADR-048 Crop is cut from the source and edited on a copy]]); flips fixed in `8cd42ae`. |
 | Mask handles on the canvas | C P R V F | yes (`MaskOverlay.tsx`, `lib/mask.ts`) | — | Shipped `d89987f`: move, size, rigid rotate, feather arrow, corner radius; mask keyframes now play (`eb0f6f7`). |
-| Motion path for animated position | P R F | partial: drawn, with key dots (2026-10-17); not draggable | P2 | Dragging the dots and spatial beziers remain; a bezier needs a new keyframe field (an ADR). |
+| Motion path for animated position | P R F | yes | — | Drag a key's dot on the viewer, or move it with the arrow keys (`move_motion_point`). The path has no curve handles of its own; that needs a new keyframe field (an ADR). |
 | Rulers, draggable guides, grid | P | partial: thirds and safe margins only | P2 | Guides stay session-only, like `viewerGuides`, and become snap targets. |
 | Safe zones for TikTok, Reels and Shorts | (Kapwing, Flixier) | yes: a viewer guide, snapping included (2026-10-17) | — | None of the five editors has it built in. No app publishes organic-post margins; the numbers are the largest of each side in the three apps' ad specs, gathered by third-party checkers (reap.video, visu.network, adkit.so, 2026), so treat them as conservative. |
-| Transparency checkerboard | P R F | no; `Project.background` fills behind every layer | P2 | Only useful once alpha export exists (§12). |
-| Before/after or reference-frame compare | P R F | no (a candidate in [[Navigation and composition]]) | P2 | A second compositor pass of a held frame; mind GPU memory. |
+| Transparency checkerboard | P R F | partial: the export dialog's picture shows checkers when Transparent background is on; the player does not | P2 | Alpha export exists now (§12), so a player toggle is worth having. S. |
+| Before/after or reference-frame compare | P R F | yes (ADR-129) | — | Compare in the player header: before/after of the selected clips, or a captured reference frame, with a divider to drag. Session only. |
 | Ratio menu under the player | C | yes (`40561e4`) | — | — |
 | Loop playback and play In to Out | P R V F | yes: Loop (Ctrl+L) and Play In to Out | — | A `loop` flag in the store; `src/engine/player.ts` seeks back at the out point. Add keymap actions. |
 | Timecode or clip-name overlay on the viewer | P R | no | P2 | DOM overlay; never exported. |
@@ -114,21 +118,21 @@ are written with `setParam` (`src/lib/project/ops.ts`) and drawn by
 |---|---|---|---|---|
 | Uniform scale switch, Scale X / Scale Y | C P R V F | yes (`d94ef4f`, `set_uniform_scale`) | — | Shipped during the survey. |
 | Flip horizontal and vertical in the inspector | C P R F | yes: Flip buttons in Transform | — | Two toggle buttons in `TransformSection`. Add `set_flip`, since `set_param` is numeric. |
-| Rotate dial | C | no; slider and number only | P2 | A small dial control in `controls.tsx`. |
+| Rotate dial | C | yes (ADR-133) | — | Transform > Rotate; Shift catches every 15 degrees, and complete turns are kept. |
 | Anchor point | P R V F | yes: Anchor X/Y; rotation and scale pivot on it | — | Add optional `anchorX/anchorY` to `Transform` (absent = center, so old files stay valid). Pivot the matrix in `compositor.ts` and `plan.ts` around it. Add an anchor handle to the overlay and update `align.ts`. |
 | Crop with ratio presets (Free, 16:9, 9:16, 1:1, 4:3...) | C | yes (`lib/crop.ts`, `set_crop`) | — | Shipped `68d15cf` and `e09a3f7`: Free, Original and seven ratios under the viewer in the crop mode. |
-| Crop softness | R | no | P2 | Feather term in the crop shader. |
+| Crop softness | R | yes (ADR-133) | — | Softness in the Crop section; `set_crop` takes `feather`. |
 | Fit, Fill and Stretch quick actions | P R F OSS | yes (`frame_clips`) | — | Fill = cover scale from `align.ts` `sourceSize`; Stretch uses Scale X/Y. Add a `fit_clips` command (mode fit, fill or stretch). Shotcut places these next to its align buttons. |
-| Position presets (PIP corner at a set size) | R F | partial: align covers edges | P2 | Presets that call align plus a scale. |
+| Position presets (PIP corner at a set size) | R F | yes | — | Four arrows beside Align; `align_clips` takes the corners too. |
 | Opacity, 13 blend modes | all | yes | — | Hue, Saturation, Color and Luminosity modes are missing (P2, compositor). |
-| Border, drop shadow and rounded corners on a picture layer | C R F V | partial: rounded corners through Mask > Rectangle's corner radius, as CapCut users do; no border or shadow | P2 | Effects run in canvas space and cannot see the layer's box; both belong in `LAYER_FS` (border inset) and a padded quad (shadow). |
+| Border, drop shadow and rounded corners on a picture layer | C R F V | yes (ADR-070, ADR-099) | — | Shadow and Border sections in the Video tab, drawn from the finished picture; round corners through the rectangle mask. |
 | Canvas fill: blur or color | C | yes | — | An image or pattern fill is missing (P2). |
 | Stabilize | C P R V F | yes: three levels, translation only, measured locally | — | Desktop first: run FFmpeg `vidstabdetect` where the build has libvidstab, or a phase-correlation pass in a worker. Store a per-frame offset track beside the asset; `plan.ts` applies it as an extra transform with a crop-to-hide. Analysis belongs in `src/lib/analysis/`. |
-| Optical flow / smooth slow-mo | C P R V F | partial: frame blending (ADR-051); no optical flow | P2 | See §9 (frame blending first). |
+| Optical flow / smooth slow-mo | C P R V F | yes (ADR-163, ADR-176) | — | Speed > Slow motion > Optical flow, the same in preview and export. See §9. |
 | Enhance quality (upscale) | C R V | no | P2 | Local ESRGAN-class ONNX at export only; slow. |
-| Video denoise, deflicker | C R | no | P2 | Temporal shader with the previous frame held by the cursor. |
-| Motion blur | P R | no | P2 | Sub-frame accumulation of the transform in the compositor. |
-| Lens correction | C R | no | P2 | Barrel shader. |
+| Video denoise, deflicker | C R | yes (ADR-185) | — | Noise reduction averages five frames along the motion; Deflicker measures the clip once. Both in Video > Basic. |
+| Motion blur | P R | yes (ADR-058) | — | Compositing > Motion blur, with the shutter angle. |
+| Lens correction | C R | yes (ADR-185) | — | One amount and Fill the frame, in Video > Basic. No list of cameras. |
 | Apply to all, and Save as preset, for Transform | C | partial: effect presets and Paste Attributes (transform group) exist | P2 | Reuse `paste_attributes` across all selected clips. |
 | Edit several selected clips' properties at once | P | yes: Scale, Rotate, Opacity and Volume for a multi-selection, "Mixed" when they differ (2026-10-17) | — | Added by the everyday-gaps pass (Premiere 25's Properties panel). Relative drags (offset each) are not offered. |
 
@@ -144,13 +148,13 @@ heights come from `trackHeight()` in `src/lib/timeline.ts`.
 | Track volume and pan in the header | P R V | yes: header menu > Track volume and pan | — | A small dB slider or popover in `TrackHeader`. |
 | Rename a track in the UI | P R V F | yes: header menu > Rename track | — | Double-click the header to rename. |
 | Track height control | P R V F | yes: small, normal, large per track | — | CapCut lacks this too, but long edits need it. Add `height?: number` per track (a view preference, not project data; decide in an ADR) plus a timeline-wide S/M/L toggle. |
-| Track color | R F | no | P2 | Optional `color` on `Track`, tinting clip bodies. |
+| Track color | R F | yes (ADR-089) | — | Swatches in the track header's menu; a clip's own label wins. |
 | Collapse tracks, folder tracks | R | no | P2 | — |
 | Track targeting, source patching, sync lock | P R | no | P2 | Matters once insert/overwrite exist. The magnet covers the CapCut case. |
 | Add or delete a track from a menu | C P R V | partial: header menu > Delete track; tracks are added by drops and `add_track` | P2 | Header context menu. |
-| Cover button and cover designer | C | partial: agents write any frame as a picture with `export_frame` (2026-11-19, ADR-147); no button or designer | P2 | See §12. |
-| Global mute | P | no | P2 | A store flag in the master bus. |
-| Timeline view options: thumbnail mode, waveform size, clip names | P R F | no | P2 | Session preferences read by `ClipView.tsx`. |
+| Cover button and cover designer | C | partial: Save frame in the player, or `export_frame`, writes any frame with its titles; no cover kept with the project and no designer | P2 | See §12. |
+| Global mute | P | yes (ADR-127) | — | Mute playback, in the transport and the mixer. Preview only, never in the export. |
+| Timeline view options: thumbnail mode, waveform size, clip names | P R F | yes (ADR-089) | — | The toolbar's display menu: waveforms, thumbnails, clip names and track height. No separate waveform size. |
 
 ## 4. Timeline: editing
 
@@ -171,17 +175,17 @@ binding in `src/lib/keymap.ts`.
 | Rate stretch tool (drag an edge to change speed) | P R V F | yes (Shift+R) | — | A trim variant that calls `setSpeed` so the source range stays fixed. Add a tool in `TimelineToolbar.tsx`. |
 | Insert, overwrite and replace edits from the source monitor | P R V F | yes: Insert (,) and Overwrite (.) in the source monitor | — | Replace edit and track targeting remain (P2). |
 | Lift and extract the In/Out range | P R V F | yes (; and ', `lift_range`) | — | A pure `extractRange(p, in, out, ripple)` over unlocked tracks, with a test. Add commands and keys. |
-| Three- and four-point editing, fit to fill | P R F | partial: source In/Out only | P2 | After insert/overwrite. |
+| Three- and four-point editing, fit to fill | P R F | yes (ADR-132) | — | Insert and Overwrite honor the timeline's In and Out; four marks ask for Fit to fill or Trim source to fit. |
 | Link/unlink A/V; Alt-trim one side for J/L cuts | P R V F | yes: Extract audio links the pair as a group, Alt-click takes one side, red ±N out-of-sync counts (2026-10-17) | — | The group was the link already (select, move, delete together; Alt narrows; trims are per clip), so no `linkId` field was needed. Relinking two clips is Group. |
 | Close a gap; select a gap and delete it | P R V F | yes: right-click a gap > Close gap, or Close all gaps | — | Click a gap to select it; Delete calls the ripple path (`compactTrack` exists). |
 | Nudge clips by 1 or 10 frames from the keyboard | P R V F | yes (Alt+arrows) | — | `moveClip` by ±1/±10 with snapping off. Add keymap actions (Premiere uses Alt+←/→). |
 | Clip color labels | P R V | yes (`labelColor`, `set_clip_label`) | — | — |
 | Type a clip's duration | C P R F | yes: the Speed tab's Duration sets the speed (CapCut's way) | — | Premiere's trim-to-length variant is not offered. |
-| Default transition key; add to the selected cuts | P R F | partial: "Apply to all cuts" | P2 | Add a keymap action. |
-| Multicam | C P R V F | no | P2 | Sync by audio reuses `src/lib/analysis/sync.ts` (Sync audio by waveform); an angle grid needs one cursor per angle. |
-| Audio scrubbing while dragging the playhead | P R V F | no (not found in `src/engine/player.ts`) | P2 | Short grain playback in `src/engine/audio.ts`. |
-| Extend edit (E), edit-point selection | P R F | no | P2 | — |
-| Timeline index / find clips | P R F | partial: a marker list only | P2 | A clip list beside Markers. |
+| Default transition key; add to the selected cuts | P R F | yes (ADR-127) | — | Default video transition and default audio crossfade, each with a key, at every selected cut. Type and lengths are in Preferences. |
+| Multicam | C P R V F | partial: Sync audio lines up two cameras and the Angle switch card (or `switch_angles`) cuts between them (ADR-148); no view of all angles at once, hard cuts only | P2 | The missing part is an angle grid to click while playing: one small cursor per angle. M. |
+| Audio scrubbing while dragging the playhead | P R V F | yes (ADR-079) | — | Snippets of the mix while the playhead is dragged on the ruler; a switch in Preferences. |
+| Extend edit (E), edit-point selection | P R F | yes (ADR-132) | — | Click a clip's edge to select it, then Extend edit or nudge. `extend_edit`, `trim_edits`. |
+| Timeline index / find clips | P R F | yes (ADR-127) | — | Library > More > Timeline index searches names, titles, captions and kinds; `find_clips` also looks inside compound clips. |
 | Undo history list | P V | yes: right-click Undo or Redo | — | — |
 
 ## 5. Audio
@@ -197,21 +201,21 @@ in both.
 | Normalize loudness, auto ducking, beat markers | C P R V F | yes | — | — |
 | Record a voiceover | C P R V F | yes: microphone button in the timeline toolbar | — | CapCut's mic button sits in the timeline toolbar. Use `getUserMedia` plus `MediaRecorder` (WAV/Opus), then save through `src/platform/` as an asset at the playhead on a new audio track. Offer "mute project while recording" and a level meter (reuse `Meter.tsx`). Check WebView2 mic permission handling on desktop. |
 | Crossfade at a cut or under a video transition | P R V F | yes: sound crossfades under transitions | — | Equal power by default and linear for the same source (see the pitfall in [[Professional NLE features]]). Compute it in `clipGainAt` so preview and export agree. |
-| Fade curve types | P R V F | no; linear only | P2 | A curve field on the fades. |
+| Fade curve types | P R V F | yes (ADR-128) | — | Five shapes for fades and crossfades. |
 | Pan keyframes | P R V F | yes | — | — |
 | EQ (parametric or graphic) | P R V F | yes: three bands (low shelf, mid bell, high shelf) | — | `BiquadFilterNode` chain per clip in `scheduleAudio`. Store bands on `Sound`. VEGAS 23's modernEQ is the model. |
 | Compressor, limiter | P R V F | yes: Compressor in the Audio tab (2026-10-17, ADR-053); a peak limiter in export loudness | - | — |
 | Noise reduction | C P R V F | yes: a spectral gate for steady noise (no ML model) | — | Local DeepFilterNet or RNNoise via ONNX or WASM in a worker (the app already ships transformers.js). Render a cleaned copy per asset and play that, so playback costs nothing. |
 | Enhance voice | C P | yes: the Compressor's Enhance voice preset (2026-10-17); noise reduction stays its own tool | - | — |
-| Voice isolation / stems | C R F | no | P2 | A Demucs-class ONNX model; heavy. |
-| Voice changer filters and characters | C | no | P2 | Web Audio graphs (echo, lo-fi, megaphone) as presets. |
+| Voice isolation / stems | C R F | partial: learned voice cleaning removes changing noise around a voice (ADR-184); a song is not split into vocals and music | P2 | Stems need a Demucs-class ONNX model; heavy. |
+| Voice changer filters and characters | C | yes (ADR-128) | — | Audio tab > Voice changer, eight presets made of ordinary settings. |
 | Sound effects (whoosh, pop, ding) | C R | yes: Audio tab > Sound effects, eight synthesized on the device (2026-10-17) | — | Stock libraries stay out of scope; these are generated, so no license applies. A larger CC0 set is the upgrade. |
-| Pitch shift independent of speed | C P V | no; pitch only follows speed (Change pitch) | P2 | The engine's time-stretch (ADR-028) can expose a semitone offset. |
+| Pitch shift independent of speed | C P V | yes (ADR-128) | — | Audio tab > Pitch, 12 semitones each way; no keyframes. |
 | Fill channel (left or right to both) | C | yes (`set_channel_fill`) | — | — |
 | Sync external audio to camera audio | C P R F | yes: clip menu > Sync audio by waveform (or the AI tools card, `sync_audio`), onset envelopes cross-correlated, exact to the sample; `sync_to_clip` by a known offset | — | — |
 | Loudness meter (LUFS M/S/I) | P R V F | yes (`Meter.tsx`, `public/loudness-tap.js`) | — | Integrated resets on each play; no Reset button, loudness range or true peak yet (P2). |
-| Track mixer with per-track meters | P R V F | no | P2 | After solo and track volume. Add buses and inserts later. |
-| Stretch music to fit (Premiere Remix) | P | no | P2 | Beat analysis already exists; L. |
+| Track mixer with per-track meters | P R V F | yes (ADR-089, ADR-134) | — | Fader, pan, mute, solo, peak and RMS per track, a master, and effects on each track. No buses of one's own. |
+| Stretch music to fit (Premiere Remix) | P | partial: Cut bars takes whole bars out of a song on the beat, `cut_music` also repeats them and `fit_music` ends a song with the picture; nothing rearranges a song to a length by itself | P2 | Choose the bars to cut or repeat from the song's sections until the length fits, then call `cut_music`. M. Generated music already fits a length (ADR-086). |
 
 ## 6. Text and captions
 
@@ -223,10 +227,10 @@ Text styling is the Text tab in `Inspector.tsx`. Rasterizing is in
 |---|---|---|---|---|
 | Installed system fonts in the picker | C P R V F | yes where the webview offers `queryLocalFonts` | — | Desktop: list fonts in Rust (e.g. DirectWrite via `font-kit`) or with WebView2's Local Font Access (`queryLocalFonts`). Web: `queryLocalFonts` where it exists, the fixed list otherwise. Add a preview and search. |
 | Import a font file (.ttf/.otf) | C R | yes | — | `FontFace` from the file; keep a reference in the project like `luts[]` (ADR-021 pattern), so headless render and export find it. |
-| Text case (Aa / AA / aa), vertical text | C | partial: case (`style.case`); no vertical text | P2 | Style fields read by `rasterizeText`. |
-| Glow, gradient fill | C | no; word art fakes glow with shadow | P2 | Raster passes in `engine/text.ts`. |
-| Curved or path text | C R | no | P2 | Per-glyph placement in `engine/text.ts`. |
-| Bubble and callout frames behind text | C | partial: bubble stickers exist | P2 | — |
+| Text case (Aa / AA / aa), vertical text | C | yes (ADR-166) | — | Case, and Direction for vertical titles, in the Text tab. |
+| Glow, gradient fill | C | yes | — | Glow and Gradient sections in the Text tab. |
+| Curved or path text | C R | yes (ADR-166) | — | Text tab > Bend, up to a full circle. Text along a drawn path is not offered. |
+| Bubble and callout frames behind text | C | partial: a box or pill that fits the words, speech bubble stickers and social cards (ADR-154); no bubble that fits its title | P2 | A tail on the title's background box would do. S. |
 | Text templates, word art, in/out/loop animations | C P R F | yes | — | — |
 | Local text to speech | C R V | yes: Kokoro in a worker | — | Kokoro-82M or Piper ONNX in a worker (transformers.js), writing a WAV asset aligned to the text clip. Add `add_speech` and "update speech when text changes". Voices download once, like the Whisper models. |
 | Auto captions (local Whisper), SRT/VTT, list editing | C P R F | yes | — | — |
@@ -235,10 +239,10 @@ Text styling is the Text tab in `Inspector.tsx`. Rasterizing is in
 | Transcript-based editing | C P R V | yes: Captions tab > Edit by transcript, `get_transcript` | — | A transcript panel; deleting words maps to `cut_ranges`. L. |
 | Translate captions / bilingual captions | C P | no | P1 | Whisper `task: "translate"` gives English cheaply (S). Other targets need a local MT model (NLLB/Marian ONNX, L). Bilingual = a second caption track. |
 | Caption find and replace | C P R | yes (`replace_caption_text`) | — | Pure function in `lib/captions.ts`. |
-| Keyword highlight, AI emojis | C | partial: `highlight_words` styles chosen words in every caption (2026-11-19, ADR-147); the words are chosen by the caller, no emojis | P2 | — |
+| Keyword highlight, AI emojis | C | partial: Highlight words in the Captions tab, and edit styles pick numbers and strong words by themselves (ADR-158); no emojis | P2 | Emojis could come from the sticker tags, matched against the key words. S. |
 | Saved text styles (save a title's look, reuse it) | C P | yes: Text tab > Saved styles (2026-10-17) | — | Added by the everyday-gaps pass; kept per viewer like effect presets, not in the project. |
 | Caption templates (one-click caption looks) | C R | yes: Captions tab > Looks, six, `set_caption_look` (2026-10-17) | — | Static looks plus the karaoke highlight; per-word motion (pop-in, bounce) is the upgrade. |
-| Captions in the export dialog (sidecar or embedded track) | C P R F | partial: SRT/VTT from the Captions tab; captions burn in because they are text clips | P2 | A Captions section in `ExportDialog.tsx`; an embedded track needs muxer support. |
+| Captions in the export dialog (sidecar or embedded track) | C P R F | yes (ADR-080) | — | Burn in, an SRT file beside the video, both, or neither. No track inside the video file. |
 | Lyrics recognition | C | no | P2 | The same Whisper path on music. |
 
 ## 7. Effects, transitions, stickers, animation
@@ -249,11 +253,11 @@ Catalogs are in `src/lib/catalog.ts`; shaders in `src/engine/shaders.ts`.
 |---|---|---|---|---|
 | 24 effects, 20 transitions, 17 looks, in/out/loop animations, adjustment layers | C P R V F | yes | — | Magnify (Premiere 26.3's lens) added 2026-10-17; count recounted from `catalog.ts`. |
 | Effect stack reorder, presets, copy/paste | P R V F | yes | — | — |
-| Picture border, shadow and rounded corners | C R F V | partial (rounded corners via the rectangle mask) | P2 | See §2. |
-| Animated GIF, WebP or APNG import | C | no; `createImageBitmap` keeps the first frame (`src/engine/media.ts`) | P2 | WebCodecs `ImageDecoder` decodes animated frames; treat the file like a short video. |
+| Picture border, shadow and rounded corners | C R F V | yes (ADR-070, ADR-099) | — | See §2. |
+| Animated GIF, WebP or APNG import | C | yes (ADR-089) | — | Real frame times and transparency; the loop repeats when the clip is longer. Needs the webview's ImageDecoder. |
 | Lottie or HTML motion graphics | R | no | P2 | — |
-| More transition families (3D cube, page curl, shape dissolve) | C P R | partial | P2 | Catalog entries. |
-| Body and face effects | C | no | P2 | Needs a local pose or face model. |
+| More transition families (3D cube, page curl, shape dissolve) | C P R | partial: 31 transitions, with a 3D flip, clock wipe, circle and paper tear; no cube, page curl or shapes such as heart and star | P2 | Catalog entries, a shader each. S. |
+| Body and face effects | C | partial: faces are found on the device and can be hidden (ADR-183); no effects that follow a face or a body | P2 | Body effects need a pose model. |
 
 ## 8. Color
 
@@ -261,13 +265,13 @@ Catalogs are in `src/lib/catalog.ts`; shaders in `src/engine/shaders.ts`.
 |---|---|---|---|---|
 | Basic, HSL, curves, wheels, LUT, scopes | C P R V F | yes | — | — |
 | Auto adjust / auto balance | C P R F | yes: Adjust > Auto adjust | — | Read the scopes' downscaled frame (ADR-022), then set `adjust.exposure`, `temperature` and `tint` from percentiles and gray-world. A pure function in `src/lib/grade.ts` with a test. |
-| Match color to a reference clip | C P R F | no | P2 | Final Cut 12.3 added Match Color. Histogram match on the same readback. |
+| Match color to a reference clip | C P R F | yes (ADR-129) | — | Adjust > Match color, one or several clips, with a strength (`match_color`). |
 | Eyedropper for color fields (chroma key, text, background) | C P | yes: a pipette on every color field, via the EyeDropper API (2026-10-17) | — | It samples the screen, so a keyed chroma color is picked before keying. Firefox and Safari lack the API and show no pipette. |
 | Skin-tone protection | C | no | P2 | — |
-| Mask that limits the grade | C P R | no | P2 | Reuse the mask shader on the adjust pass. |
-| Hue vs. saturation curves, HSL qualifier | P R | partial: 8-band HSL | P2 | — |
-| Export a grade as .cube | R V | no | P2 | — |
-| HDR (PQ/HLG) | C P R V F | no (WebGPU on the [[Roadmap]]) | P2 | — |
+| Mask that limits the grade | C P R | yes (ADR-133) | — | Mask an adjustment layer: its grade and effects stay inside the mask. A mask on the clip itself still cuts the picture. |
+| Hue vs. saturation curves, HSL qualifier | P R | partial: hue vs. saturation, hue and luma curves (ADR-185) and eight-band HSL; no HSL qualifier | P2 | A qualifier is a key on hue, saturation and luma that limits the grade, with a view of the selection. M. |
+| Export a grade as .cube | R V | yes (ADR-172) | — | Adjust > LUT > Export color as .cube (`export_lut`); it names what a LUT cannot hold. |
+| HDR (PQ/HLG) | C P R V F | partial: HLG and PQ footage is converted to standard range with the right colors (ADR-182); no HDR viewer or export | P2 | HDR out needs a wide, 10-bit path from the compositor to the encoder. L. |
 
 ## 9. Speed
 
@@ -275,9 +279,9 @@ Catalogs are in `src/lib/catalog.ts`; shaders in `src/engine/shaders.ts`.
 |---|---|---|---|---|
 | Standard, curve, reverse, pitch | C P R V F | yes | — | — |
 | Frame blending for slow motion | C P R V F | yes (ADR-051) | — | Mix the two neighboring source frames by phase in the compositor; the cursor already holds one frame. M. |
-| Optical flow interpolation | C P R V F | no | P2 | A local RIFE-class model at export only. L. |
+| Optical flow interpolation | C P R V F | yes (ADR-163, ADR-176) | — | Measured on the GPU, no model, in preview and export; it blends where the motion cannot be followed. |
 | Rate stretch tool | P R V F | yes (see §4) | — | See §4. |
-| Editable duration field | C | partial (read-only) | P2 | See §4. |
+| Editable duration field | C | yes | — | See §4. |
 
 ## 10. Masks and keying
 
@@ -285,13 +289,13 @@ Catalogs are in `src/lib/catalog.ts`; shaders in `src/engine/shaders.ts`.
 |---|---|---|---|---|
 | Linear, mirror, circle and rectangle masks with feather and invert | C P R V F | yes | — | — |
 | Heart and star shapes; rounded rectangle corners | C | yes (`set_mask`) | — | Shipped `8d8417e` ([[ADR-049 Masks turn rigidly and grow shapes without new fields]]). |
-| Bezier pen mask | P R V F | no | P2 | Polygon SDF texture; L with on-canvas editing. |
-| Several masks per clip | P R | no; `mask?` holds one | P2 | — |
-| Mask tracking | P R V | no | P2 | After the tracker (§11). |
+| Bezier pen mask | P R V F | yes (ADR-133) | — | Video > Mask > Pen. The points themselves take no keyframes; the whole path does. |
+| Several masks per clip | P R | yes (ADR-167) | — | Add, Subtract or Intersect, each with its own keyframes. |
+| Mask tracking | P R V | yes (ADR-174, ADR-179) | — | Mask tab > Track mask: position, size and rotation, up to the next cut. |
 | AI subject cutout (Remove BG) | C P R V F | yes: the person or main subject, per frame (ADR-032, ADR-033) | — | — |
 | Click-to-select object mask | P R V F OSS | no | P2 | Kdenlive 25.04 runs SAM2 locally, which shows a local model path; its masks could reuse the Remove BG matte pipeline. |
 | Chroma key with spill | C P R V F | yes | — | — |
-| Luma key | P R V F | no | P2 | One shader branch beside the chroma key. S. |
+| Luma key | P R V F | yes (ADR-167) | — | Under Chroma key; removes the dark or the bright part. |
 | Matte or alpha view | P R | no | P2 | — |
 
 ## 11. AI and analysis (all local)
@@ -306,9 +310,9 @@ The AI tools tab is `src/components/AiToolsTab.tsx`, with state in
 | Motion tracking: pin text or a sticker to a subject | C R V F | yes: Animation > Tracking, `track_motion` (2026-10-17, ADR-054) | — | Template matching on 320 px gray frames, main thread like the other analyses; the path becomes smoothed `transform.x/y` keyframes. |
 | Stabilize | C P R V F | yes: three levels, translation only, measured locally | — | See §2. |
 | Remove background | C P R V F | yes (shipped 2026-10-16) | — | See §10. |
-| Transcript or visual search over media | C P R F | no; name search only | P2 | Transcript search reuses Whisper (M). Visual search needs local CLIP-class embeddings at import (L). Final Cut 12.0 and Premiere's Media Intelligence both run this on the device. |
-| Long video to shorts / highlight finder | C | partial: Copilot plus remove silences | P2 | A Copilot recipe over captions, scenes and reframe. |
-| Prompt-driven first cut (CapCut EditPilot) | C | partial: Copilot with a local model | P2 | — |
+| Transcript or visual search over media | C P R F | partial: the Shot log (desktop, ADR-145) searches actions and on-screen text, one video at a time, and agents search every analyzed video; spoken words are not searched | P2 | Search all shot logs and the transcripts from one field in Media. M. |
+| Long video to shorts / highlight finder | C | yes (ADR-140, ADR-158) | — | Find highlights, Make clips from markers, and Make a short in the Styles tab. |
+| Prompt-driven first cut (CapCut EditPilot) | C | partial: agents over MCP make a whole edit with `make_short` or `build_video` (ADR-158); the in-app assistant has only single edits | P2 | Give the assistant `make_short` and `apply_edit_style`. S. |
 | Script-matched take selection (IntelliScript) | R | no | P2 | — |
 | Face retouch | C R | no | P2 | — |
 | Auto multicam switching | R | no | P2 | After multicam. |
@@ -323,32 +327,32 @@ are in `src/lib/export.ts`; encoding is in `src/engine/export.ts`.
 | MP4/MOV/WebM/MKV; H.264, HEVC, VP9, AV1; 480p to 4K; bitrate; fps; range; audio-only; stills | C P R V F | yes | — | — |
 | Named export presets (YouTube, Shorts/Reels/TikTok, archive) | P R V F | yes | — | Presets are data in `src/lib/export.ts`; user presets go beside effect presets. VEGAS 23 groups them by delivery use. |
 | GIF export | C P OSS | yes | — | Desktop: FFmpeg `palettegen`/`paletteuse` on the rendered frames. Web: a small encoder in a worker. Cap at 640p as CapCut does. |
-| MP3 and FLAC audio-only | C | partial: AAC (M4A) and WAV only (`AUDIO_FORMATS`) | P2 | Check mediabunny's encoders first; FFmpeg on desktop. |
-| Export queue / batch | P R F OSS | no | P2 | One jobs list (Shotcut's Jobs panel is the model) that also shows proxies and analysis. |
-| MP4 chapters from markers | P F | partial: marker text export gives YouTube timestamps | P2 | Chapter atoms in the muxer, if mediabunny supports them; otherwise desktop FFmpeg. |
-| ProRes or DNxHR via FFmpeg | P R V F | no | P2 | Desktop only, through `src-tauri/src/ffmpeg.rs`. |
-| Alpha export (ProRes 4444, VP9 alpha, PNG sequence) | P R V F | no | P2 | — |
-| Cover / thumbnail designer | C | partial: `export_frame` (2026-11-19) writes a frame with its titles as PNG or JPEG; no designer | P2 | A still export with text layers. |
+| MP3 and FLAC audio-only | C | partial: AAC, MP3 and WAV (ADR-080); no FLAC | P2 | FLAC through FFmpeg on the desktop. S. |
+| Export queue / batch | P R F OSS | yes (ADR-168, ADR-177) | — | Add to queue, and Home's Export selected; the queue survives a restart on the desktop. Proxies and analysis are not in the same list. |
+| MP4 chapters from markers | P F | yes (ADR-132) | — | Chapters from markers in the export dialog, from markers set as chapters. MP4 only. |
+| ProRes or DNxHR via FFmpeg | P R V F | yes (ADR-168) | — | ProRes 422 HQ, ProRes 4444 and DNxHR HQX in MOV; desktop only, needs FFmpeg. |
+| Alpha export (ProRes 4444, VP9 alpha, PNG sequence) | P R V F | yes (ADR-168) | — | ProRes 4444 (desktop) or VP9 in WebM. No PNG sequence. |
+| Cover / thumbnail designer | C | partial: Save frame, or `export_frame`, writes a frame with its titles as PNG or JPEG; no designer | P2 | A still export with text layers. |
 | Save the current frame from the player | C P | yes: camera button, Mod+Shift+E (2026-10-17) | — | Added by the everyday-gaps pass; it was only in the export dialog. "Import into project" is not offered. |
-| Loudness-normalized export, true-peak limiter | P R V | partial: normalization to a target (sample peak held at -1 dBFS); no true-peak limiter | P2 | — |
+| Loudness-normalized export, true-peak limiter | P R V | yes (ADR-061) | — | The limiter holds the true peak at -1 dBTP (-2 for ATSC), and the export says what the mix reached. |
 | Smart render (stream copy of untouched GOPs) | P V | no | P2 | — |
-| Several aspect versions in one go | C | no | P2 | After auto reframe. |
+| Several aspect versions in one go | C | yes (ADR-187) | — | Also in, in the export dialog (desktop), and `export_versions` for agents. |
 
 ## 13. Project and media management
 
 | Feature | Apps | Have | Pri | Implementation note |
 |---|---|---|---|---|
 | Autosave, Save a copy, relink, folders and favorites, source monitor, usage counts | C P R V F | yes | — | — |
-| Proxies on demand for heavy decodable media (4K HEVC, long GOP) | C P R V F | partial: desktop proxies only for codecs the webview cannot decode (`Asset.proxy`); web proxies on the [[Roadmap]] | P1 | A "Make proxy" action and a project toggle, using the existing FFmpeg path and the planned mediabunny `Conversion`. |
-| Preferences: default still length, step size, cache location, hardware acceleration | C P R V F | partial: default lengths of pictures, titles and effects, and transitions (Edit > Preferences) | P2 | Step size, cache location and hardware acceleration remain; the step actions are named for 10 frames. |
+| Proxies on demand for heavy decodable media (4K HEVC, long GOP) | C P R V F | yes (ADR-131) | — | Create proxy on media cards, a batch in Manage media, and a Proxy playback switch in the player. Desktop only, needs FFmpeg. |
+| Preferences: default still length, step size, cache location, hardware acceleration | C P R V F | partial: default lengths, the default transition, audio scrubbing and Save battery (ADR-180); no step size or cache location | P2 | The step actions are named for 10 frames. |
 | Remove media from the project; remove unused | P R | yes: media card menu > Remove from project, Manage media > Remove unused, `remove_media` (2026-10-17) | — | Added by the 2026-10-17 everyday-gaps pass; the survey had missed it. |
-| Project trash / restore a deleted project | C | no; delete asks twice | P2 | Move to a trash folder in the platform layer. |
+| Project trash / restore a deleted project | C | yes (ADR-078) | — | Recently deleted on Home, for 30 days, with Undo on the message. |
 | Rename and duplicate a project from the home screen | C | yes: card buttons (2026-10-17) | — | Added by the everyday-gaps pass; both go through the platform's existing load and save, so desktop and web behave alike. |
 | Hover-scrub on media cards | C P V F | yes (`HoverScrub` in `LibraryPanel.tsx`) | — | The thumbnail sprite already exists. |
-| Collect or archive a project with its media | P R F V | no | P2 | Copy sources beside the JSON and rewrite paths. |
+| Collect or archive a project with its media | P R F V | yes (ADR-090) | — | File > Collect files, fonts and LUTs included. Desktop only; whole files, not trimmed to what is used. |
 | Tags, metadata columns, smart bins | P R F | partial: list view and folders | P2 | — |
 | Image sequence import | P R | no | P2 | — |
-| Timeline snapshots / version compare | R | partial: Save a copy | P2 | — |
+| Timeline snapshots / version compare | R | partial: File > Earlier versions keeps one about every 5 minutes and restores it in place (ADR-172); no side-by-side compare | P2 | The list says how each differs in clips and seconds. Save a copy keeps a named one. |
 
 ## 14. Recording
 
@@ -365,8 +369,8 @@ are in `src/lib/export.ts`; encoding is in `src/engine/export.ts`.
 |---|---|---|---|---|
 | CapCut keymap, searchable shortcuts panel, chords in tooltips | C P R V F | yes | — | — |
 | Rebind keys with conflict warnings and Reset to default | C P R V F | yes: the shortcuts panel edits the keymap | — | Store overrides outside the project; `buildIndex` already resolves conflicts. Edit them in `ShortcutsDialog.tsx`. |
-| Premiere and Final Cut keymap presets | C | no | P2 | Data files once rebinding exists. |
-| Keys for actions with no binding yet: group, insert, overwrite, nudge, lift, extract, loop, solo | P R F | partial: all bound but solo | P1 | Add them with each feature. |
+| Premiere and Final Cut keymap presets | C | yes (ADR-172) | — | CapCut, Premiere Pro, Final Cut Pro, DaVinci Resolve and VEGAS Pro, in the shortcuts panel. |
+| Keys for actions with no binding yet: group, insert, overwrite, nudge, lift, extract, loop, solo | P R F | yes | — | All bound; mute and solo track came last. |
 
 ## 16. Accessibility
 
@@ -392,8 +396,8 @@ are in `src/lib/export.ts`; encoding is in `src/engine/export.ts`.
 | Feature | Apps | Have | Pri | Implementation note |
 |---|---|---|---|---|
 | OTIO export, SRT/VTT import and export | P R | yes | — | — |
-| OTIO import | R OSS | no | P2 | Reverse of `src/lib/interchange/otio.ts`. Kdenlive's OTIO also drops effects, as ours does. |
-| FCP7 XML, FCPXML, EDL export | P R V F | no | P2 | — |
+| OTIO import | R OSS | yes (ADR-137) | — | File > Import timeline makes a new project and lists what was left out. Effects are not carried. |
+| FCP7 XML, FCPXML, EDL export | P R V F | partial: FCPXML in and out, and EDL out (ADR-137); no FCP7 XML | P2 | FCP7 XML is the older format Premiere writes; OTIO covers most of the same hand-off. |
 | ASS/SSA subtitles | OSS | no | P2 | — |
 
 ## Out of scope (cloud)

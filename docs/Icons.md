@@ -10,6 +10,7 @@ not icons. Keep their SVG geometry with the feature that owns it.
 | Select / blade / stretch tool | MousePointer2 / Scissors / StretchHorizontal |
 | Ripple / roll / slip / slide tool | FoldHorizontal / ArrowLeftRight / ChevronsLeftRight / MoveHorizontal |
 | Reset / rotate clockwise | RotateCcw / RotateCw |
+| Put a picture in a corner | ArrowUpLeft / ArrowUpRight / ArrowDownLeft / ArrowDownRight |
 | Undo / redo / history | Undo2 / Redo2 / History |
 | AI assistant, an AI agent's notices | Bot |
 | Automatic tools, captions, adjustment | WandSparkles |

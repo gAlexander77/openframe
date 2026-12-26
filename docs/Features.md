@@ -557,10 +557,16 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   focused arrows step one degree, or ten with Shift. The adjacent number
   accepts typing, the diamond keeps rotation keyframes, and double-click
   resets. A drag is one undo step.
-- On-canvas handles: move, scale, rotate. A moved picture snaps its edges
+- On-canvas handles: move, scale (corners), stretch one way (sides), rotate. A
+  side separates Scale Y from Scale and catches where they are equal. A moved
+  picture snaps its edges
   and center to the canvas's and to other visible pictures', and to the
   safe margins and thirds while those viewer guides show, with a guide at
   the line; Ctrl moves freely, Shift keeps one axis.
+- **Corners**, beside Align: one picture goes to a corner of the canvas as a
+  small picture over a large one, 4% of the shorter side from both edges. One
+  larger than half the canvas shrinks to a third (40% on an upright canvas).
+  `align_clips` takes `top-left` to `bottom-right`.
 - **Viewer selection** uses the picture's on-canvas box, top track first,
   skipping hidden and locked tracks. Empty canvas or stage space deselects;
   rotation and crop use the same geometry as the transform handles.
@@ -1716,6 +1722,10 @@ A quiet recording need not leave the music nearly silent.
   can be exported again once the reason is gone, and those not made when the app
   closes are in the list next time, to export or remove
   ([[ADR-177 Queued exports outlive the app, and wait to be asked]]).
+- **Several shapes at once** (desktop, **Also in** in the dialog): 16:9, 9:16,
+  1:1 and 4:5 beside the project's own, each reframed on its subjects as
+  `export_versions` does it, in the folder picked for the first file
+  ([[ADR-187 The export dialog makes the other shapes too]]).
 - **Video-range color in every format**: BT.709 at video levels, and tagged
   so, as other editors deliver
   ([[ADR-169 The GPU draws ahead, and hands the encoder video-range pictures]]).
