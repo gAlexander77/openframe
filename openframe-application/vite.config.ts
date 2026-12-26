@@ -44,7 +44,7 @@ export default defineConfig({
   // reloads the page to re-optimize, losing whatever the user was doing —
   // TermHQ hit the same trap with Monaco.
   optimizeDeps: {
-    include: ["@mediabunny/mp3-encoder", "@mediabunny/aac-encoder", "mediabunny", "@huggingface/transformers", "lucide-react"],
+    include: ["@mediabunny/mp3-encoder", "@mediabunny/aac-encoder", "mediabunny", "@huggingface/transformers", "onnxruntime-web/webgpu", "lucide-react"],
   },
 
   // Tauri expects a fixed port and must see Rust errors, so no screen clear.

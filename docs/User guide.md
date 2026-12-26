@@ -1240,6 +1240,21 @@ volume, pan, fades and tape stop stay. Undo restores the previous settings.
 **Normalize loudness** measures the processed sound, including the voice
 changer, so a filtered or distorted voice can be balanced with other lines.
 
+## Take the noise out from behind a voice
+
+Select the clip and open **AI tools > Reduce noise**, then press **Reduce**.
+Traffic, crowds, wind, music and hiss go down and the voice stays. The clip
+plays a cleaned copy; your original stays in the library, and undo brings it
+back. A video keeps its picture, and its cleaned sound becomes an audio clip
+that moves with it. Volume, EQ and the clip's other sound settings stay.
+The first use downloads a small model (9 MB); after that it works offline.
+
+The card's settings hold two choices. **Take out** is **Background**, or
+**Voice** to keep the scene and lose the talking, or **Hiss, hum** for music and
+other sound without speech: Background would take the music itself away.
+**Strength** starts at Medium, which leaves a little of the place in; Strong
+takes everything it can. Another person talking close by may stay in part.
+
 ## Crossfade audio clips
 
 Where one audio clip ends and another starts on the same track, right-click

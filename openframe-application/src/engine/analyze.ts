@@ -19,6 +19,7 @@ import { TruePeakMeter } from "../lib/analysis/truePeak";
 import { contentScore, DEFAULT_WEIGHTS, LUMA_WEIGHTS, rgbaToHsv, smallFromI420 } from "../lib/analysis/scenes";
 import type { Asset, Compressor } from "../lib/project/types";
 import { compressorNodes } from "./audio";
+import { stereoFold } from "../lib/audio";
 import { platform } from "../platform";
 
 export type Progress = (fraction: number) => void;
@@ -188,12 +189,24 @@ export async function decodeMono(asset: Asset, from: number, to: number, rate: n
   }
 }
 
+/** A stretch of an asset's sound: samples from number `first` of `total`. */
+export interface PcmBlock {
+  rate: number;
+  first: number;
+  total: number;
+  channels: Float32Array[];
+}
+
 /**
- * Source seconds [from, to) of an asset's audio at its own rate and channel
- * count, for tools that write sound back (noise reduction). Samples land by
- * timestamp, so a gap in the stream stays silent rather than shifting.
+ * Source seconds [from, to) of an asset's audio at its own rate, in one or
+ * two channels, `seconds` at a time from one pass of the decoder, for tools
+ * that write sound back (noise reduction). Samples land by timestamp, so a
+ * gap in the stream stays silent rather than shifting. Surround sound is
+ * folded to two channels, as it plays.
+ * shortcut: a fold louder than full scale clips in a 16-bit file; write
+ * floats when that is heard.
  */
-export async function decodePcm(asset: Asset, from: number, to: number, onProgress?: Progress, signal?: AbortSignal): Promise<{ rate: number; channels: Float32Array[] }> {
+export async function* pcmBlocks(asset: Asset, from: number, to: number, seconds: number, onProgress?: Progress, signal?: AbortSignal): AsyncGenerator<PcmBlock> {
   const input = await openInput(asset);
   try {
     const track = await input.getPrimaryAudioTrack();
@@ -201,30 +214,59 @@ export async function decodePcm(asset: Asset, from: number, to: number, onProgre
     const t0 = await soundOrigin(input, proxySource(asset, "analysis", false));
     const rate = track.sampleRate;
     const n = Math.max(0, Math.round((to - from) * rate));
-    const channels = Array.from({ length: Math.min(2, track.numberOfChannels) }, () => new Float32Array(n));
+    const size = Math.max(1, Math.min(n, Math.round(seconds * rate)));
+    const empty = () => Array.from({ length: Math.min(2, track.numberOfChannels) }, () => new Float32Array(Math.min(size, n - first)));
+    let first = 0;
+    let channels = empty();
     const report = throttle(onProgress);
     let plane = new Float32Array(0);
+    let sides = channels.map(() => plane);
     for await (const sample of new AudioSampleSink(track).samples(Math.max(0, t0 + from - DECODE_PREROLL), t0 + to)) {
       try {
         signal?.throwIfAborted();
         const frames = sample.numberOfFrames;
-        if (plane.length < frames) plane = new Float32Array(frames);
-        const base = Math.round((sample.timestamp - t0 - from) * rate);
-        channels.forEach((out, ch) => {
-          sample.copyTo(plane, { planeIndex: Math.min(ch, sample.numberOfChannels - 1), format: "f32-planar" });
-          for (let j = 0; j < frames; j++) if (base + j >= 0 && base + j < n) out[base + j] = plane[j];
+        if (plane.length < frames) [plane, sides] = [new Float32Array(frames), sides.map(() => new Float32Array(frames))];
+        const fold = stereoFold(sample.numberOfChannels);
+        sides.forEach((side, i) => {
+          side.fill(0, 0, frames);
+          fold[i].forEach((part, ch) => {
+            if (!part) return;
+            sample.copyTo(plane, { planeIndex: ch, format: "f32-planar" });
+            for (let j = 0; j < frames; j++) side[j] += part * plane[j];
+          });
         });
+        const base = Math.round((sample.timestamp - t0 - from) * rate);
+        // A sample that starts past this block's end finishes it, and one
+        // across the end is in both.
+        for (;;) {
+          channels.forEach((out, i) => {
+            for (let j = Math.max(0, first - base); j < frames && base + j - first < out.length; j++) out[base + j - first] = sides[i][j];
+          });
+          if (base + frames < first + size || first + size >= n) break;
+          yield { rate, first, total: n, channels };
+          first += size;
+          channels = empty();
+        }
         report((sample.timestamp - t0 - from) / (to - from));
       } finally {
         sample.close();
       }
     }
-    return { rate, channels };
+    while (first < n) {
+      yield { rate, first, total: n, channels };
+      first += size;
+      if (first < n) channels = empty();
+    }
   } finally {
     input.dispose();
   }
 }
 
+/** The same, whole. */
+export async function decodePcm(asset: Asset, from: number, to: number, onProgress?: Progress, signal?: AbortSignal): Promise<PcmBlock> {
+  for await (const all of pcmBlocks(asset, from, to, to - from, onProgress, signal)) return all;
+  return { rate: 0, first: 0, total: 0, channels: [] };
+}
 /**
  * Integrated loudness (LUFS), sample and true peak of an asset's source seconds
  * [from, to), streamed through a BS.1770 meter at the source's own rate

@@ -1372,8 +1372,11 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   pan, tilt or push-in stays, and the picture is steadied inside the clip,
   whose own edges, crop and masks stand still; [[ADR-170 Stabilization
   steadies shift, roll and zoom inside the clip's frame]]) and
-  **Reduce noise** (a spectral gate for steady hiss and hum; the clip plays
-  a cleaned copy, a video's sound extracted first) in the
+  **Reduce noise** (traffic, crowds, clatter, wind, music and hiss out from
+  behind a voice, or the voice out of them, by a network on this computer, 9 MB
+  on first use; or only hiss and hum, for music and other sounds; Light, Medium
+  or Strong; the clip plays a cleaned copy, a video's sound extracted first;
+  [[ADR-184 Reduce noise keeps the voice, whatever is behind it]]) in the
   library's AI tools tab, one undo step each ([[AI tools]]).
 - **Auto reframe** (CapCut's and Premiere's; AI tools card,
   `auto_reframe`): the selected clips, or the whole main track, into 9:16,

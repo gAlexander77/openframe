@@ -25,7 +25,7 @@ const RUN: Record<ToolId, () => Promise<unknown>> = {
   beats: () => markBeats(),
   loudness: () => normalizeLoudness(),
   ducking: () => duckUnderSpeech(),
-  denoise: () => reduceNoise(),
+  denoise: () => reduceNoise(undefined, aiStore.get().settings.denoise),
   stabilize: () => stabilizeClip(),
   deflicker: () => deflickerClip(),
   cutout: () => removeBackground(),
@@ -51,7 +51,7 @@ export function AiToolsTab() {
         <ToolCard tool="ducking" icon={Volume1} title="Auto ducking" blurb="Lower the selected music while people talk." action="Duck" settings={<DuckSettings />} />
         <ToolCard tool="stabilize" icon={Focus} title="Stabilize" blurb="Smooth out a shaky handheld shot." action="Stabilize" settings={<StabilizeSettings />} />
         <ToolCard tool="deflicker" icon={Activity} title="Deflicker" blurb="Even out light that pumps, from lamps or in a time lapse." action="Even out" />
-        <ToolCard tool="denoise" icon={Funnel} title="Reduce noise" blurb="Take steady hiss, hum and room noise out of speech." action="Reduce" settings={<DenoiseSettings />} />
+        <ToolCard tool="denoise" icon={Funnel} title="Reduce noise" blurb="Take traffic, crowds, wind, music and hiss out from behind a voice, or the voice out of them." action="Reduce" settings={<DenoiseSettings />} />
         <ToolCard tool="sync" icon={Merge} title="Sync audio" blurb="Line up a separately recorded sound with the camera's, by waveform." action="Sync" settings={<SyncSettings />} />
         <AngleCard />
         <ToolCard tool="cutout" icon={Eraser} title="Remove background" blurb="Keep the person or main subject, drop the background." action="Remove" />
@@ -436,16 +436,28 @@ function StabilizeSettings() {
 function DenoiseSettings() {
   const [s, set] = useSettings("denoise");
   return (
-    <Segmented
-      label="Strength"
-      value={s.strength}
-      options={[
-        [0.5, "Light"],
-        [0.75, "Medium"],
-        [1, "Strong"],
-      ]}
-      onChange={(v) => set({ strength: v })}
-    />
+    <>
+      <Segmented
+        label="Take out"
+        value={s.remove}
+        options={[
+          ["background", "Background"],
+          ["voice", "Voice"],
+          ["steady", "Hiss, hum"],
+        ]}
+        onChange={(v) => set({ remove: v })}
+      />
+      <Segmented
+        label="Strength"
+        value={s.strength}
+        options={[
+          [0.5, "Light"],
+          [0.75, "Medium"],
+          [1, "Strong"],
+        ]}
+        onChange={(v) => set({ strength: v })}
+      />
+    </>
   );
 }
 

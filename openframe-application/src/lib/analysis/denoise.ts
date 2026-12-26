@@ -5,8 +5,8 @@
 // gain smoothed across neighbors and over time so it does not warble.
 // One gain mask from the channels' mix applies to every channel, so stereo
 // stays stereo.
-// ponytail: stationary noise only (hum, hiss, fans, room tone); changing
-// noise (traffic, chatter) wants a learned model such as DeepFilterNet.
+// Steady noise only (hum, hiss, fans, room tone), but behind any sound:
+// noise that changes behind a voice is voice.ts's (ADR-184).
 
 import { fft } from "./beats";
 

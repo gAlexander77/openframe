@@ -112,6 +112,24 @@ export function throughCompound<T extends Clip & { speed: number }>(c: T, k: Com
   return out;
 }
 
+/** How much of each of `n` source channels goes to the left and to the right.
+ * More than two fold as Web Audio folds 5.1 when a clip plays: the center,
+ * where a film's dialogue is, and the surrounds 3 dB down, no subwoofer. The
+ * order is the decoders': left, right, center, subwoofer (from six), the rest. */
+export function stereoFold(n: number): [number[], number[]] {
+  const part = (side: 0 | 1) => Array.from({ length: n }, (_, ch) => {
+    if (n === 1) return 1;
+    // Four are two pairs, which Web Audio averages.
+    if (n === 4) return ch % 2 === side ? 0.5 : 0;
+    if (ch < 2) return ch === side ? 1 : 0;
+    if (ch === 3 && n >= 6) return 0;
+    const middle = ch === 2 || (ch === 4 && n === 7);
+    // Surrounds end in a pair, so counting from the last tells the side.
+    return middle || (n - ch) % 2 === (side ? 1 : 0) ? Math.SQRT1_2 : 0;
+  });
+  return [part(0), part(1)];
+}
+
 /** The equalizer's bands (CapCut's and Premiere's simple EQ): a low and a
  * high shelf with a broad presence bell between, as Web Audio biquads, the
  * same in preview and export. */

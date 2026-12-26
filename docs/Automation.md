@@ -268,7 +268,10 @@ take up to 8 `columns`), `export_video`,
 `export_versions` (every shape and cut-down of an ad, one file each) and
 `job_status`, and the local AI tools:
 `remove_silences`, `split_scenes`, `mark_beats`, `normalize_loudness`,
-`duck_under_speech`, `clean_up_clip` (noise, shake, flicker, exposure), `sync_audio`
+`duck_under_speech`, `clean_up_clip` (noise, shake, flicker, exposure; for
+noise, `remove: "voice"` keeps the background instead and `remove: "steady"` is
+for music and other sounds that are not speech, and a `note` says when hardly any
+voice was found), `sync_audio`
 (line a separately recorded sound up with its video by waveform, or place
 it by a known `offset`),
 `pin_to_footage` (hold a layer to a point of a clip's picture, or `follow` a subject in it),

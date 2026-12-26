@@ -11,12 +11,11 @@ import { memoryOwners, MiB, trackCache } from "../engine/memory";
 
 import { addedMarkerCount } from "../lib/markers";
 import { useSyncExternalStore } from "react";
-import { decodeMono, decodePcm, frameGrays, frameScores } from "../engine/analyze";
+import { decodeMono, decodePcm, frameGrays, frameScores, pcmBlocks } from "../engine/analyze";
 import { cameraMoves } from "../engine/camera";
 import { deflicker, FLICKER_H, FLICKER_W, lightChange, patchesOf } from "../lib/analysis/flicker";
 import { stabilization, type StabilizeLevel } from "../lib/analysis/stabilize";
-import { denoiseWav } from "../engine/denoise";
-import { replaceClip } from "../lib/project/replace";
+import { denoiseWav, VOICE_MODEL_SIZE, voiceWav } from "../engine/denoise";
 import type { Region } from "../lib/align";
 import { canvasSize } from "../lib/canvas";
 import { withCanvas } from "../lib/versions";
@@ -112,6 +111,9 @@ export interface DuckSettings {
 export interface DenoiseSettings {
   /** 0..1, how much of the noise goes. */
   strength: number;
+  /** What goes: everything but the voice, or the voice (a network,
+   * ADR-184), or only hiss and hum, which keeps music and other sounds. */
+  remove: "background" | "voice" | "steady";
 }
 
 export interface StabilizeSettings {
@@ -156,7 +158,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   loudness: { target: -14 },
   // Ducking guides put music 10-15 dB under dialogue.
   ducking: { depth: 12 },
-  denoise: { strength: 0.75 },
+  denoise: { strength: 0.75, remove: "background" },
   stabilize: { level: "recommended" },
   // Tiny drops every "um"; base keeps them at a third of small's download.
   fillers: { model: "onnx-community/whisper-base.en_timestamped" },
@@ -245,6 +247,7 @@ function fit(tool: ToolId, clip: MediaClip, asset: Asset | undefined): string | 
   // ponytail: the cleaned sound is a new file of the source window; a
   // retimed clip would need the retimer's window instead.
   if (tool === "denoise" && (clip.speedCurve || clip.reverse)) return "Its speed is curved or reversed";
+  if (tool === "denoise" && clip.type === "video" && clip.muted) return "Its sound is muted, or extracted: select the audio clip";
   return asset.hasAudio ? null : `Needs ${NEEDS[tool]}`;
 }
 
@@ -1335,27 +1338,51 @@ export interface DenoiseEdit {
   assetId: Id;
   /** The clip that now plays it (a video's sound is extracted first). */
   clipId: Id;
+  /** What was taken out, and how much of it. */
+  removed: DenoiseSettings["remove"];
+  strength: number;
+  /** Said when hardly any voice was found to keep. */
+  note?: string;
 }
 
+/** Less of a sound's energy than this in its voice, and nobody speaks: music
+ * and ambience measure 0.0005 and less, speech as loud as the noise 0.2. */
+const NO_VOICE = 0.003;
+
 /**
- * CapCut's Reduce noise: clean the clip's sound with a spectral gate
- * (src/lib/analysis/denoise.ts) and play the cleaned copy instead, as one
- * undoable edit. A video's own sound is extracted to an audio clip first,
- * as CapCut does, so the picture keeps its original file. The cleaned
- * copy is a new WAV of exactly the clip's source window.
+ * CapCut's Reduce noise and Isolate voice: clean the clip's sound, down to
+ * the voice (src/lib/analysis/voice.ts) or of its steady noise only
+ * (denoise.ts there), and play the cleaned copy instead, as one undoable
+ * edit. A video's own sound is extracted to an audio clip first, as CapCut
+ * does, so the picture keeps its original file. The cleaned copy is a new
+ * WAV of exactly the clip's source window, so the clip keeps everything else.
+ * What `opts` leaves out is the default, not what the card is set to: an
+ * agent cannot see the card.
  */
 export async function reduceNoise(clipId?: Id, opts: Partial<DenoiseSettings> = {}): Promise<DenoiseEdit> {
   const scope = projectWork.capture();
   const { clip, asset } = resolve("denoise", clipId);
-  const strength = opts.strength ?? state.settings.denoise.strength;
-  const file = await job("denoise", clip, `Reducing noise in ${asset.name}`, async (progress, signal) => {
+  const { strength = DEFAULT_AI_SETTINGS.denoise.strength, remove = DEFAULT_AI_SETTINGS.denoise.remove } = opts;
+  let note: string | undefined;
+  const label = `${remove === "voice" ? "Removing the voice" : "Reducing noise"} in ${asset.name}`;
+  const file = await job("denoise", clip, label, async (progress, signal) => {
     const [from, to] = windowOf(clip);
-    const { rate, channels } = await decodePcm(asset, from, to, (x) => progress(x * 0.7), signal);
-    if (!channels[0]?.length) throw new Error("The clip has no sound to clean");
-    progress(0.75);
-    const wav = await denoiseWav(channels, rate, strength, signal);
+    let parts: BlobPart[];
+    if (remove === "steady") {
+      // The gate learns the noise from the whole clip, so it needs it whole.
+      const { rate, channels } = await decodePcm(asset, from, to, (x) => progress(x * 0.7), signal);
+      if (!channels[0]?.length) throw new Error("The clip has no sound to clean");
+      progress(0.75);
+      parts = [await denoiseWav(channels, rate, strength, signal)];
+    } else {
+      const done = await voiceWav((active) => pcmBlocks(asset, from, to, 10, (x) => progress(x * 0.95, label), active), remove, strength, (x) => progress(x, `Downloading the voice model (${VOICE_MODEL_SIZE})`), signal);
+      parts = done.parts;
+      if (remove === "background" && done.share < NO_VOICE) note = `Hardly any voice was found in ${asset.name}, so little of its sound is left. For music and other sounds, undo and set Take out to Hiss, hum.`;
+      if (!parts.length) throw new Error("The clip has no sound to clean");
+    }
     progress(0.95);
-    return new File([wav], `${asset.name.replace(/\.[^.]+$/, "")} (noise reduced).wav`, { type: "audio/wav" });
+    const did = ` (${remove === "voice" ? "voice removed" : "noise reduced"})`, name = asset.name.replace(/\.[^.]+$/, "");
+    return new File(parts, `${name.endsWith(did) ? name : name + did}.wav`, { type: "audio/wav" });
   });
   scope.throwIfAborted();
   const [cleaned] = await adoptAndImport([file], scope);
@@ -1366,12 +1393,14 @@ export async function reduceNoise(clipId?: Id, opts: Partial<DenoiseSettings> = 
     if (c.type === "video") {
       const before = new Set(p.tracks.flatMap((t) => t.clips.map((x) => x.id)));
       p = ops.detachAudio(p, c.id);
-      target = p.tracks.flatMap((t) => t.clips).find((x) => !before.has(x.id))?.id ?? c.id;
+      const sound = p.tracks.flatMap((t) => t.clips).find((x) => !before.has(x.id));
+      if (!sound) throw new Error("The clip was muted while it was being cleaned");
+      target = sound.id;
     }
-    return replaceClip(p, target, cleaned);
+    return ops.updateClip(p, target, (x) => ({ ...x, assetId: cleaned.id, in: 0 }) as Clip);
   });
-  finish("denoise", `Reduced noise in ${asset.name}`);
-  return { assetId: cleaned.id, clipId: target };
+  finish("denoise", note ?? `${remove === "voice" ? "Removed the voice" : "Reduced noise"} in ${asset.name}`);
+  return { assetId: cleaned.id, clipId: target, removed: remove, strength, ...(note ? { note } : {}) };
 }
 
 export interface StabilizeEdit {

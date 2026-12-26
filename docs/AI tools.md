@@ -471,30 +471,74 @@ The match runs on the main thread: 0.4 s per ten minutes of recorder
 
 ## Reduce noise
 
-`src/lib/analysis/denoise.ts`. CapCut's Reduce noise and Audacity's Noise
-Reduction, as a spectral gate: 2048-point frames at a quarter hop learn
+CapCut's Reduce noise and Isolate voice, Premiere's Enhance Speech, Resolve's
+Voice Isolation. **Take out** chooses what goes and **Strength** how much of it
+(Light 0.5, **Medium** 0.75, Strong 1):
+
+- **Background** (the default): everything but the voice, also what changes:
+  traffic, crowds, clatter, wind, rain, music.
+- **Voice**: the opposite, the background without the voice, for dubbing over a
+  scene.
+- **Hiss, hum**: only what never changes. Music and other sounds stay, and
+  nothing is downloaded.
+
+The first two run DeepFilterNet3 (`src/lib/analysis/voice.ts` around the network
+in `engine/denoise.worker.ts`), 9 MB from Hugging Face on first use, then
+offline. Why that model, how it was measured against the others and what it does
+to clean speech, music and captions: [[ADR-184 Reduce noise keeps the voice,
+whatever is behind it]]. In short, at Strong, over speech in twelve kinds of
+noise:
+
+| Voice over noise | Before | Hiss, hum | Background |
+|---|---|---|---|
+| 0 dB (as loud) | -1.6 dB, PESQ 1.08 | 2.2 dB, 1.20 | **10.7 dB, 1.85** |
+| 5 dB | 3.4 dB, 1.15 | 7.5 dB, 1.43 | **14.0 dB, 2.27** |
+| 15 dB | 13.4 dB, 1.67 | 16.9 dB, 2.27 | **20.1 dB, 3.17** |
+
+(The first number is SI-SDR, how far the voice stands above everything that is
+not the voice; PESQ rates how it sounds, 1 to 4.6.)
+
+- **Medium leaves a quarter** of what it takes out, 12 dB down. It sounds more
+  natural than silence between the words, and captions read it best: with
+  the voice as loud as the noise Whisper gets 12.7 % of the words wrong, against
+  16.8 % before and 18.4 % at Strong.
+- **Nobody speaking.** Music and ambience come out nearly silent. The app then
+  says that hardly any voice was found, and to use Hiss, hum.
+- **Long clips** go through in blocks of 20 seconds, each hearing the four
+  seconds before it, so nothing is ever whole in memory. Hiss, hum still reads
+  the whole clip first.
+
+**Hiss, hum** (`src/lib/analysis/denoise.ts`) is a spectral gate, as Audacity's
+Noise Reduction: 2048-point frames at a quarter hop learn
 the noise's spectrum from the quietest tenth of the frames wholly inside
 the audio (edge frames are part zero padding and would always look
 quietest, which halved the measured noise and the reduction in the first
 version). Each frame then keeps a frequency in proportion to how far it
-stands above that noise (Light, **Medium**, Strong set how far above, and
+stands above that noise (the strength sets how far above, and
 what a noise-only frequency keeps: 1 − 0.9 × strength), smoothed over
 three bins and over time (open at once, close slowly) so it does not
-warble. One mask from the channels' mix applies to every channel, so
-stereo stays stereo.
-
-The clip then plays a new WAV of exactly its source window ("name (noise
-reduced).wav"); a video's own sound is extracted to an audio clip first,
-as CapCut does, so the picture keeps its file. One undo step ("Reduce
-noise"). Measured in the unit test: hiss in the pauses drops by more
+warble. Measured in the unit test: hiss in the pauses drops by more
 than 9 dB while a tone keeps over 85 % of its level.
 
-**Gaps.** Stationary noise only (hum, hiss, fans, room tone); changing
-noise wants a learned model (DeepFilterNet, MIT/Apache). Clips with a
+Hiss, hum learns one answer from the channels' mix and applies it to both
+sides; the network cleans the sum and the difference of the sides, each on its
+own, so a voice in the middle is found under any noise around it. Surround
+sound is folded to stereo as it plays: the center, where a film's dialogue is,
+and the surrounds 3 dB down in the sides, without the subwoofer.
+
+Either way the clip then plays a new WAV of exactly its source window
+("name (noise reduced).wav" or "(voice removed)"), sample for sample, and
+keeps everything else it had: volume, fades, EQ, filters, pitch and keyframes.
+A video's own sound is extracted to an audio clip first, as CapCut does, so the
+picture keeps its file; the two stay linked and move together. A video whose
+sound is muted is refused, since its sound is elsewhere. One undo step
+("Reduce noise").
+
+**Gaps.** Someone else talking nearby is a voice too, and stays in part. Echo is
+not taken out. Clips with a
 speed curve or reversed sound are refused. **Filler words** ("um", "uh")
 are not offered: Whisper, our caption model, leaves most of them out of
 its transcripts, so a remover built on it would miss them.
-
 ## Remove background
 
 CapCut's Video > Remove BG > Auto removal: the person (or the main subject)
@@ -640,9 +684,11 @@ min_line_lu` 10, the music's current dip kept as the least.
   `ai.normalizeLoudness(clipIds?, { target })` takes a list and returns
   each clip's measured LUFS, gain and whether the peak held it back;
   `ai.duckUnderSpeech(clipId?, { depth })` returns the dips and keys made.
-  `ai.reduceNoise(clipId?, { strength })`, `ai.stabilizeClip(clipId?,
-  { level })` and `ai.deflickerClip(clipId?, { off })` clean the sound,
-  stabilize the picture and even out its light.
+  `ai.reduceNoise(clipId?, { strength, remove })` (`remove`: background,
+  voice or steady; unset, always 0.75 and background, whatever the card is set
+  to) returns the new file and clip and what it `removed`.
+  `ai.stabilizeClip(clipId?, { level })` and `ai.deflickerClip(clipId?,
+  { off })` stabilize the picture and even out its light.
   `ai.syncAudio(clipId?, { videoId, muteCamera })` syncs an audio clip to
   a video by waveform and returns the offset, confidence and new place.
   `ai.removeBackground(clipId?)` makes (or reuses) the matte and turns it
@@ -651,7 +697,8 @@ min_line_lu` 10, the music's current dip kept as the least.
 - **MCP:** the same nine as tools for external agents — `remove_silences`,
   `split_scenes`, `mark_beats`, `normalize_loudness`, `duck_under_speech`,
   `reduce_noise`, `stabilize_clip`, `sync_audio`, `remove_background`
-  (snake_case options; unset ones keep the panel's defaults) — and
+  (snake_case options; unset ones keep the panel's defaults, except
+  `reduce_noise`'s, which are its own) — and
   `analyze_music` (`ai.analyzeMusic(clipId?, { markers })`).
 - **Epic edit:** an agent makes a beat-synced montage with
   `analyze_music` (markers bars and drop), `fit_music` (`drop_at`, before

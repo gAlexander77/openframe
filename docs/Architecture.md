@@ -96,6 +96,7 @@ masters FFmpeg writes. Those leave through a socket in a worker
 | `lib/brandKit.ts`, `lib/ads.ts`, `lib/versions.ts` | Ads: the brand kit and text roles, the readable text floor; ad elements laid out in the safe area; an ad's other shapes, cut-downs and textless master, groups fitted as one (ADR-063) |
 | `engine/analyze.ts` | Decoding for analysis: mono PCM, per-frame scene scores |
 | `src-tauri/src/scenes.rs` | The same scene scores on the desktop, from frames FFmpeg decodes on whatever GPU it can use; `analyze.ts` asks it first (ADR-160) |
+| `engine/denoise.ts`, `engine/denoise.worker.ts`, `lib/analysis/voice.ts`, `lib/analysis/denoise.ts` | Reduce noise: the voice alone, by a network over blocks of the clip, or all but steady noise, by a gate; both in a worker (ADR-160, ADR-184) |
 | `engine/cutout.ts`, `engine/matte.worker.ts`, `lib/matte.ts` | Remove BG: the clip's frames through a segmentation model in a worker, steadied over time, stored as a grayscale matte video the compositor samples (ADR-032, ADR-033) |
 | `lib/stickers.ts`, `engine/stickers.ts` | Sticker catalog and placement; the Canvas2D artwork and emoji rendering |
 | `lib/templates.ts` | Word art and title templates as data, turned into text and box clips |

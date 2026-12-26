@@ -1123,9 +1123,9 @@ APP_TOOLS.push(
   },
   {
     name: "reduce_noise",
-    description: "Take steady background noise (hiss, hum, fans, room tone) out of a clip's sound on this computer; the clip then plays a cleaned copy (a video's sound is extracted to an audio clip first).",
-    inputSchema: obj({ clip_id: clipId, strength: { type: "number", minimum: 0, maximum: 1, description: "0.5 gentle, 0.75 default, 1 strong" } }, ["clip_id"]),
-    call: async (h, a) => appJson(await h.ai("reduceNoise", String(a.clip_id), given({ strength: a.strength }))),
+    description: "Take the noise behind a voice (traffic, crowds, wind, music, room tone, hiss) out of a clip's sound on this computer; the clip then plays a cleaned copy (a video's sound is extracted to an audio clip first). remove voice does the opposite: the background stays, the voice goes. For sound that is not speech, remove steady takes out only hiss and hum and keeps the rest. The first use downloads a 9 MB model; remove steady needs none.",
+    inputSchema: obj({ clip_id: clipId, strength: { type: "number", minimum: 0, maximum: 1, description: "0.5 gentle, 0.75 default, 1 strong" }, remove: { type: "string", enum: ["background", "voice", "steady"], description: "background (default): everything but the voice; voice: the voice, keeping the background; steady: only hiss and hum, for music and other sounds" } }, ["clip_id"]),
+    call: async (h, a) => appJson(await h.ai("reduceNoise", String(a.clip_id), given({ strength: a.strength, remove: a.remove }))),
   },
   {
     name: "sync_audio",

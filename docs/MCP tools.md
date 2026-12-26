@@ -1652,13 +1652,14 @@ Example:
 
 ### clean_up_clip
 
-Repair one clip by measuring it: steady background noise, camera shake, light that flickers, or exposure and white balance. fix noise (sound) takes strength, shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), flicker (mains light, a time lapse) evens brightness that pumps and leaves fades, cuts and flashes, exposure reads the frame at the playhead and sets the clip's basic sliders. Grain in the picture is set_picture noise_reduction.
+Repair one clip by measuring it: the noise behind a voice, camera shake, light that flickers, or exposure and white balance. fix noise (sound) takes strength, and remove (steady for music and other sounds that are not speech; voice keeps the background instead), shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), flicker (mains light, a time lapse) evens brightness that pumps and leaves fades, cuts and flashes, exposure reads the frame at the playhead and sets the clip's basic sliders. Grain in the picture is set_picture noise_reduction.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `clip_id` | string | yes | The clip |
 | `fix` | "noise" \| "shake" \| "flicker" \| "exposure" | yes | What to repair |
 | `strength` | number |  | noise: 0.5 gentle, 0.75 default, 1 strong (0..1) |
+| `remove` | "background" \| "voice" \| "steady" |  | noise: background (default) leaves only the voice; voice leaves only the background; steady takes out only hiss and hum |
 | `level` | "least-crop" \| "recommended" \| "most-stable" \| "off" |  | shake: how strongly to smooth (default recommended) |
 | `off` | boolean |  | flicker: true removes the correction |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |

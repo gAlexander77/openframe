@@ -69,6 +69,7 @@ bundled. Licenses read from each model card on 2026-10-16.
 |---|---|---|---|
 | `onnx-community/ormbg-ONNX` (`model_fp16.onnx`, 88 MB), from `schirrmacher/ormbg` | Remove BG where WebGPU has fp16 | Apache-2.0 | https://huggingface.co/schirrmacher/ormbg |
 | `onnx-community/mediapipe_selfie_segmentation` (`model.onnx`, 0.5 MB), Google's MediaPipe Selfie Segmentation | Remove BG elsewhere | Apache-2.0 (Google's model card) | https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Selfie%20Segmentation.pdf |
+| `soniqo/DeepFilterNet3-ONNX` (`deepfilter.onnx`, 8.6 MB, revision `63d8ba44`, checked by SHA-256), the weights of Rikorose's DeepFilterNet3 (v0.5.6) as one network | Reduce noise, Background and Voice | MIT (the conversion); MIT or Apache-2.0 (DeepFilterNet) | https://github.com/Rikorose/DeepFilterNet |
 
 ormbg's training data has its own terms; see
 [[ADR-032 Remove BG runs ormbg on WebGPU, MediaPipe on WASM]]. Whisper's
