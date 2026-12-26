@@ -9,6 +9,7 @@ import { followJob, type JobContext, type JobStatus } from "../lib/jobs";
 import { jobs } from "./jobs";
 import { projectWork } from "./projectWork";
 import { store } from "./store";
+import type { Asset } from "../lib/project/types";
 import { cachedAssetWords, hearAsset } from "./transcript";
 import { dismiss, toast, updateToast } from "./toast";
 
@@ -220,6 +221,12 @@ export function analyzeFootage(assetId: string, { interval = 8, refresh = false,
   })().catch(() => {});
   return jobs.status(job);
 }
+/** Every log of these files is read, also those the cache has no room for. */
+export async function searchShotLogs(assets: Asset[], query: string, limit: number) {
+  const scope = projectWork.capture(), found: { asset: string; log: ShotLog }[] = [];
+  for (const asset of assets) { const log = await loadShotLog(asset.id); scope.throwIfAborted(); if (log) found.push({ asset: asset.id, log }); }
+  return { logs: found.length, moments: findMoments(found, query, limit) };
+}
 export const describerStatus = (): Promise<DescriberStatus | undefined> => platform.describer?.status() ?? Promise.resolve(undefined);
 
 export async function shotLogTool(name: string, a: Record<string, unknown>): Promise<unknown> {
@@ -231,12 +238,10 @@ export async function shotLogTool(name: string, a: Record<string, unknown>): Pro
     return shotLogJobAnswer(analyzeFootage(asset.id, a), Number(a.wait ?? 45));
   }
   if (name === "find_shots") {
-    const scope = projectWork.capture();
     const assets = a.asset_id ? [shotLogTarget({ asset_id: String(a.asset_id) }).asset] : store.get().project.assets.filter(a => a.hasVideo);
-    const found: { asset: string; log: ShotLog }[] = [];
-    for (const asset of assets) { const log = await loadShotLog(asset.id); scope.throwIfAborted(); if (log) found.push({ asset: asset.id, log }); }
-    if (!platform.shotlog && !found.length) throw new Error(SHOTLOG_DESKTOP_NOTE);
-    return findMoments(found, String(a.query), Number(a.limit ?? 10)).map(({ asset, ...m }) => ({ asset_id: asset, ...m }));
+    const { logs: read, moments } = await searchShotLogs(assets, String(a.query), Number(a.limit ?? 10));
+    if (!platform.shotlog && !read) throw new Error(SHOTLOG_DESKTOP_NOTE);
+    return moments.map(({ asset, ...m }) => ({ asset_id: asset, ...m }));
   }
   if (!platform.shotlog && (name === "describe_moment" || !logs.size)) throw new Error(SHOTLOG_DESKTOP_NOTE);
   const { asset, clip, range } = shotLogTarget(a), scope = projectWork.capture();
@@ -278,7 +283,7 @@ export async function shotLogTool(name: string, a: Record<string, unknown>): Pro
     }
     // Brief by default past 10 minutes: a 45-minute log reads about 190,000 characters in full.
     const detail = a.detail === "full" || a.detail === "brief" ? a.detail : to - from > 600 ? "brief" : "full";
-    const page = pageBlocks(screenplayBlocks(log, { from, to, detail, words: a.speech === false ? undefined : cachedAssetWords(asset.id, from, to) }), SHOT_LOG_PAGE_CHARS);
+    const page = pageBlocks(screenplayBlocks(log, { from, to, detail, words: a.speech === false ? undefined : cachedAssetWords(asset, from, to) }), SHOT_LOG_PAGE_CHARS);
     const more = page.next === undefined ? "" : `\nContinued: call get_shot_log with from=${+page.next.toFixed(3)} for the rest.`;
     return `${note} (${detail}${detail === "brief" ? "; detail full for every field of a shorter window" : ""})\n${page.text}${more}`;
   }
@@ -288,5 +293,5 @@ export async function shotLogTool(name: string, a: Record<string, unknown>): Pro
     return { start, end };
   });
   if (!ranges.length) throw new Error("Give at least one source range");
-  return { asset_id: asset.id, ...(playback ? { note: playback } : {}), ranges: ranges.map((r, i) => ({ ...r, ...editPoints(log, r, { window: a.window as number | undefined, words: cachedAssetWords(asset.id, Math.max(0, r.start - Number(a.window ?? 2)), Math.min(log.duration, r.end + Number(a.window ?? 2))) }), ...(i < ranges.length - 1 ? { join_to_next: joinAdvice(log, r, log, ranges[i + 1]) } : {}) })) };
+  return { asset_id: asset.id, ...(playback ? { note: playback } : {}), ranges: ranges.map((r, i) => ({ ...r, ...editPoints(log, r, { window: a.window as number | undefined, words: cachedAssetWords(asset, Math.max(0, r.start - Number(a.window ?? 2)), Math.min(log.duration, r.end + Number(a.window ?? 2))) }), ...(i < ranges.length - 1 ? { join_to_next: joinAdvice(log, r, log, ranges[i + 1]) } : {}) })) };
 }

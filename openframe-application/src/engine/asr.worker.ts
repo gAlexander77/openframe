@@ -4,8 +4,9 @@
 // model downloads once from Hugging Face and is cached by the browser; the
 // audio never leaves the machine.
 
-import { env, pipeline, Tensor } from "@huggingface/transformers";
+import { env, LogitsProcessor, LogitsProcessorList, pipeline, Tensor } from "@huggingface/transformers";
 import { nobodySpeaks, writtenIn, type HeardLanguage } from "../lib/speechLanguage";
+import { whisperRules } from "../lib/whisperRules";
 
 env.allowLocalModels = false;
 
@@ -16,7 +17,7 @@ type Msg =
 type Asr = ((audio: Float32Array, opts: Record<string, unknown>) => Promise<{ chunks?: { text: string; timestamp: [number, number | null] }[] }>) & {
   processor: (audio: Float32Array) => Promise<{ input_features: Tensor }>;
   model: ((inputs: Record<string, Tensor>) => Promise<{ logits: Tensor }>) & {
-    generation_config: { is_multilingual?: boolean; decoder_start_token_id: number; no_timestamps_token_id: number; lang_to_id: Record<string, number> };
+    generation_config: { is_multilingual?: boolean; eos_token_id: number; decoder_start_token_id: number; no_timestamps_token_id: number; lang_to_id: Record<string, number> };
   };
 };
 
@@ -62,6 +63,25 @@ async function spoken(audio: Float32Array): Promise<HeardLanguage> {
   return { language: best.language, sure: 1 / said.reduce((sum, x) => sum + Math.exp(x.v - best.v), 0), silent: Math.exp(Number(logits.data[no_timestamps_token_id - 1]) - best.v) / all };
 }
 
+/** Keeps Whisper from going around in circles (lib/whisperRules.ts). */
+class Rules extends LogitsProcessor {
+  /** Where its own tokens begin; the library sets it for each stretch. */
+  begin_index = 0;
+  private passes = 0;
+  constructor(private seconds: number) { super(); }
+  _call(ids: bigint[][], logits: Tensor) {
+    const { eos_token_id: eos, no_timestamps_token_id } = asr!.model.generation_config, times = no_timestamps_token_id + 1;
+    const seq = ids[0].slice(this.begin_index).map(Number), data = (logits as unknown as Tensor[])[0].data as Float32Array;
+    if (!seq.length) { this.passes++; return logits; }
+    const { earliest, end } = whisperRules(seq, times);
+    data.fill(-Infinity, times, times + earliest);
+    // It goes on from the last time it wrote. Less than a second further each
+    // time, there is nothing there it can hear: this ends the sound.
+    if (end || this.passes > this.seconds + 4) { data.fill(-Infinity); data[Number(eos)] = 0; }
+    return logits;
+  }
+}
+
 self.onmessage = async (e: MessageEvent<Msg>) => {
   const m = e.data;
   try {
@@ -74,7 +94,10 @@ self.onmessage = async (e: MessageEvent<Msg>) => {
     const heard = asr.model.generation_config.is_multilingual ? await spoken(m.audio) : null;
     if (heard && nobodySpeaks(heard, m.audio.length / 16000)) return post({ id: m.id, type: "words", words: [] });
     const language = m.language ?? (heard ? writtenIn(heard, m.last) : undefined);
+    const rules = new LogitsProcessorList();
+    rules.push(new Rules(m.audio.length / 16000));
     const out = await asr(m.audio, {
+      logits_processor: rules,
       return_timestamps: "word",
       chunk_length_s: 30,
       ...(language ? { language, task: m.translate ? "translate" : "transcribe" } : {}),

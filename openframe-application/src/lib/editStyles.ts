@@ -6,7 +6,7 @@
 
 import type { Range } from "./analysis/silence";
 import { fillerRanges } from "./fillers";
-import { WEAK, type Word } from "./captions";
+import { WEAK, writeOut, type Word } from "./captions";
 import type { StyleId } from "./music/styles";
 import type { TextStyle } from "./project/types";
 import { saidTo as saidUntil } from "./transcript";
@@ -199,7 +199,7 @@ export function keyMoments(words: Word[], o: { every: number; phrases?: string[]
     const at = words[x.a].start;
     const until = Math.max(at + 0.9, saidUntil(words[phraseEnd(words, x.b, 3.2)]));
     const next = taken[i + 1] ? words[taken[i + 1].a].start : Infinity;
-    return { text: words.slice(x.a, x.b + 1).map((w) => w.text.trim()).join(" "), at, end: Math.min(until, at + 3.2, next, Math.max(last, at + 0.9)) };
+    return { text: writeOut(words.slice(x.a, x.b + 1)).text, at, end: Math.min(until, at + 3.2, next, Math.max(last, at + 0.9)) };
   });
 }
 

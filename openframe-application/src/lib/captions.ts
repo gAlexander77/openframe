@@ -12,6 +12,61 @@ export interface Word {
   end: number;
 }
 
+/** Scripts written without spaces between words. */
+export const UNSPACED = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Bopomofo}\\p{scx=Thai}\\p{scx=Lao}\\p{scx=Khmer}\\p{scx=Myanmar}\\uff01-\\uff60";
+const unspaced = new RegExp(`[${UNSPACED}]`, "u"), startsUnspaced = new RegExp(`^\\s*[${UNSPACED}]`, "u"), endsUnspaced = new RegExp(`[${UNSPACED}]\\s*$`, "u");
+
+/** Whether a space goes between two recognized words. Chinese, Japanese and
+ * Thai come in pieces that have none ("公", "园"), which were written "公 园". */
+export function spaceBetween(a: string, b: string): boolean {
+  if (/^\s*[,.!?;:…]/.test(b)) return false;
+  const before = endsUnspaced.test(a), after = startsUnspaced.test(b);
+  return before && after ? false : before || after ? /^\s/.test(b) : true;
+}
+
+/** Recognized words as they are written, and when each starts: for a
+ * highlight, which goes from space to space, so not for text without any. */
+export function writeOut(ws: Pick<Word, "text" | "start">[]): { text: string; starts?: number[] } {
+  let text = "", glued = false;
+  const starts: number[] = [];
+  for (const w of ws) {
+    const t = w.text.trim();
+    if (!t) continue;
+    const space = !!text && spaceBetween(text, w.text);
+    text += (space ? " " : "") + t;
+    if (/^[,.!?;:…]/.test(t)) continue;
+    if (!space && starts.length) glued = true;
+    starts.push(w.start);
+  }
+  return { text, ...(starts.length && !glued ? { starts } : {}) };
+}
+
+/** Punctuation that belongs to what was said before it. */
+const leading = new RegExp(`^\\s*([,.!?;:…、。，．！？；：」』）]+)(?=[${UNSPACED}])`, "u");
+/** Words in the pieces a reader knows. A Latin word among Chinese or Japanese
+ * ones is recognized in pieces too, those after the first without a space ("i",
+ * "Phone"); and a phrase may bring the comma of the one before it, which would
+ * begin a caption with it. */
+export function wholeWords(words: Word[]): Word[] {
+  if (!words.some((w) => unspaced.test(w.text))) return words;
+  const out: Word[] = [];
+  for (let w of words) {
+    let last = out.at(-1);
+    const mark = last && leading.exec(w.text);
+    if (last && mark) {
+      out[out.length - 1] = last = { ...last, text: last.text + mark[1] };
+      w = { ...w, text: w.text.slice(mark[0].length) };
+    }
+    if (last && w.start - last.end < 0.3 && /^[\p{L}\p{N}]/u.test(w.text) && /[\p{L}\p{N}]$/u.test(last.text) && !startsUnspaced.test(w.text) && !endsUnspaced.test(last.text)) out[out.length - 1] = { ...last, text: last.text + w.text, end: w.end };
+    else out.push(w);
+  }
+  return out;
+}
+
+/** A text's length to a reader: a Chinese or Japanese letter is as wide as
+ * two Latin ones, and takes as long to read. */
+export const readingLength = (text: string) => text.replace(/\s+/g, " ").trim().length + (text.match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/gu)?.length ?? 0);
+
 /** What Whisper writes where nobody speaks (music, wind, room tone): the
  * sign-offs and credits of the subtitles it learned from, in each language
  * as measured (ADR-188). */
@@ -54,7 +109,7 @@ export function dropPhantoms<W extends Word>(words: W[], gap = 3): W[] {
     let j = i + 1;
     while (j < said.length && said[j].start - said[j - 1].end < gap) j++;
     const run = said.slice(i, j);
-    const text = run.map((w) => w.text).join(" ").toLowerCase().replace(/[^\p{L}\p{N}、 ]+/gu, "");
+    const text = writeOut(run).text.toLowerCase().replace(/[^\p{L}\p{N}、 ]+/gu, "");
     // A lone "..." says nothing, and neither does the year of a credit.
     if (/[\p{L}\p{N}]/u.test(text) && !PHANTOMS.has(text.replace(/\b20\d\d\b/g, "").replace(/\s+/g, " ").trim())) out.push(...run);
     i = j;
@@ -126,7 +181,8 @@ export interface LineOptions {
 
 export const DEFAULT_LINES: LineOptions = { maxChars: 32, maxDuration: 3.5, pauseBreak: 0.6, minDuration: 0.7 };
 
-const SENTENCE_END = /[.!?…]["')\]]?$/;
+export const SENTENCE_END = /[.!?…。！？؟।]["')\]」』”]?$/;
+const PAUSE_END = /[,;:，、；：،؛]$/;
 
 /** Words a caption line should not end on. */
 export const WEAK = new Set(["a", "an", "the", "of", "to", "and", "or", "but", "by", "in", "on", "at", "for", "with", "from", "as", "is", "my", "your", "our", "their", "this", "that", "i", "we", "you", "it", "they", "he", "she"]);
@@ -144,19 +200,17 @@ export function wordsToCaptions(words: Word[], o: LineOptions = DEFAULT_LINES): 
   let cur: Word[] = [];
   const flush = () => {
     if (!cur.length) return;
-    const text = cur.map((w) => w.text.trim()).join(" ").replace(/\s+([,.!?;:…])/g, "$1").trim();
-    // A word that is only punctuation joins the one before, as in the text.
-    const words = cur.filter((w) => w.text.trim() && !/^[,.!?;:…]/.test(w.text.trim())).map((w) => w.start);
-    if (text) out.push({ start: cur[0].start, end: cur[cur.length - 1].end, text, ...(words.length ? { words } : {}) });
+    const { text, starts } = writeOut(cur);
+    if (text) out.push({ start: cur[0].start, end: cur[cur.length - 1].end, text, ...(starts ? { words: starts } : {}) });
     cur = [];
   };
-  const chars = (ws: Word[]) => ws.reduce((n, x) => n + x.text.trim().length + 1, 0);
+  const chars = (ws: Word[]) => readingLength(writeOut(ws).text);
   for (const w of words) {
     const t = w.text.trim();
     if (!t) continue;
     if (cur.length) {
       const prev = cur[cur.length - 1];
-      const len = chars(cur) + t.length;
+      const len = chars([...cur, w]);
       if (cur.length >= (o.maxWords ?? Infinity) || w.start - prev.end >= o.pauseBreak || w.end - cur[0].start > o.maxDuration) flush();
       else if (len > o.maxChars) {
         // Never strand a little word at the end of a line ("spoken by a /
@@ -170,7 +224,7 @@ export function wordsToCaptions(words: Word[], o: LineOptions = DEFAULT_LINES): 
     cur.push(w);
     // A sentence end always closes the line; a comma does once the line is
     // past 40% of its length, which is where readers expect a break.
-    if (SENTENCE_END.test(t) || (/,$/.test(t) && chars(cur) >= o.maxChars * 0.4)) flush();
+    if (SENTENCE_END.test(t) || (/[,，、،]$/.test(t) && chars(cur) + 1 >= o.maxChars * 0.4)) flush();
   }
   flush();
   for (let i = 0; i < out.length; i++) {
@@ -185,7 +239,7 @@ export function wordsToCaptions(words: Word[], o: LineOptions = DEFAULT_LINES): 
 /** The reading-time rule shared by auto captions and the project checker. */
 export function captionReading(c: Caption): { cps: number; met: boolean } {
   const duration = c.end - c.start;
-  const cps = c.text.replace(/\s+/g, " ").trim().length / Math.max(duration, 1e-3);
+  const cps = readingLength(c.text) / Math.max(duration, 1e-3);
   // A hair of slack: 60 characters over 12.4333 - 9.4333 s came to
   // 20.000000000000004, a miss auto_captions reported and the check, which
   // measures in frames, did not (ADR-149).
@@ -200,7 +254,7 @@ export function captionReading(c: Caption): { cps: number; met: boolean } {
 export function growToRead<C extends Caption>(caps: C[], limit = Infinity): C[] {
   return caps.map((c, i) => {
     if (captionReading(c).met) return c;
-    const need = Math.max(5 / 6, c.text.replace(/\s+/g, " ").trim().length / 19);
+    const need = Math.max(5 / 6, readingLength(c.text) / 19);
     return { ...c, end: Math.max(c.end, Math.min(c.start + need, caps[i + 1]?.start ?? Infinity, limit)) };
   });
 }
@@ -214,51 +268,50 @@ export function readableCaptions(input: Word[], o: LineOptions = DEFAULT_LINES, 
   const ws = monotonicWords(input).filter(w => w.start < limit);
   const n = ws.length, cost = Array(n + 1).fill(Infinity), next = Array(n).fill(0), cues: Caption[] = [];
   cost[n] = 0;
-  const tidy = (s: string) => s.replace(/\s+([,.!?;:])/g, "$1");
   const bare = (i: number) => ws[i].text.trim().toLowerCase().replace(/[^a-z']/g, "");
   const wrap = (a: number, b: number) => {
-    const all = ws.slice(a, b).map((w) => w.text.trim());
-    const whole = tidy(all.join(" "));
-    if (whole.length <= o.maxChars) return whole;
+    const all = ws.slice(a, b), { text: whole, starts } = writeOut(all);
+    if (readingLength(whole) <= o.maxChars) return { text: whole, starts };
     // Two lines of about one length, broken where a phrase begins: never a
     // word left alone on the second line ("in the / surface"), and not a
     // little word left hanging at the end of the first.
     let best = "", cost = Infinity;
     for (let k = 1; k < all.length; k++) {
-      const l1 = tidy(all.slice(0, k).join(" ")), l2 = tidy(all.slice(k).join(" "));
-      if (l1.length > o.maxChars || l2.length > o.maxChars) continue;
-      const c = Math.abs(l1.length - l2.length) + (WEAK.has(bare(a + k - 1)) ? 8 : 0) - (/[,;:.!?]$/.test(all[k - 1]) ? 6 : STARTERS.has(bare(a + k)) ? 4 : 0);
+      const l1 = writeOut(all.slice(0, k)).text, l2 = writeOut(all.slice(k)).text, n1 = readingLength(l1), n2 = readingLength(l2);
+      if (n1 > o.maxChars || n2 > o.maxChars) continue;
+      const end = all[k - 1].text.trim();
+      const c = Math.abs(n1 - n2) + (WEAK.has(bare(a + k - 1)) ? 8 : 0) - (PAUSE_END.test(end) || SENTENCE_END.test(end) ? 6 : STARTERS.has(bare(a + k)) ? 4 : 0);
       if (c < cost) { cost = c; best = `${l1}\n${l2}`; }
     }
     // No two lines hold it: three or more, which the caller rules out.
-    if (best) return best;
-    const lines = [""];
-    for (const t of all) {
-      const last = lines.length - 1;
-      if (lines[last] && lines[last].length + t.length + 1 > o.maxChars) lines.push(t);
-      else lines[last] += (lines[last] ? " " : "") + t;
+    if (best) return { text: best, starts };
+    const lines: Word[][] = [[]];
+    for (const w of all) {
+      const line = lines[lines.length - 1];
+      if (line.length && readingLength(writeOut([...line, w]).text) > o.maxChars) lines.push([w]);
+      else line.push(w);
     }
-    return tidy(lines.join("\n"));
+    return { text: lines.map((l) => writeOut(l).text).join("\n"), starts };
   };
   // Sentence ends inside words i..j-2: a cue that runs on into the next sentence.
   const ends: number[] = [0];
   ws.forEach((w, i) => ends.push(ends[i] + (SENTENCE_END.test(w.text.trim()) ? 1 : 0)));
   const cue = (i: number, j: number): Caption => {
-    const text = wrap(i, j), start = ws[i].start;
-    const need = Math.max(5 / 6, text.replace(/\s+/g, " ").trim().length / 19);
-    return { start, end: Math.min(limit, ws[j]?.start ?? Infinity, Math.max(ws[j - 1].end, start + need)), text, words: ws.slice(i, j).filter(w => !/^[,.!?;:]/.test(w.text.trim())).map(w => w.start) };
+    const { text, starts } = wrap(i, j), start = ws[i].start;
+    const need = Math.max(5 / 6, readingLength(text) / 19);
+    return { start, end: Math.min(limit, ws[j]?.start ?? Infinity, Math.max(ws[j - 1].end, start + need)), text, ...(starts ? { words: starts } : {}) };
   };
   for (let i = n - 1; i >= 0; i--) {
     for (let j = i + 1; j <= n && j <= i + 40; j++) {
       const c = cue(i, j), lines = c.text.split("\n");
       if (j > i + 1 && (lines.length > 2 || ws[j - 1].end - ws[i].start > Math.max(o.maxDuration, 5))) break;
       const duration = c.end - c.start;
-      const cps = c.text.replace(/\s+/g, " ").trim().length / Math.max(0.001, duration);
+      const cps = readingLength(c.text) / Math.max(0.001, duration);
       // Ends cost least at a sentence end, then at a comma, then where the
       // next word begins a phrase ("... temperature / over the whole
       // globe"); a sentence that ends inside the cue costs more than the
       // cue it would take to end there.
-      const penalty = 1 + (SENTENCE_END.test(ws[j - 1].text.trim()) ? 0 : /[,;:]$/.test(ws[j - 1].text.trim()) ? 0.3 : j < n && STARTERS.has(bare(j)) ? 0.8 : 1.6)
+      const penalty = 1 + (SENTENCE_END.test(ws[j - 1].text.trim()) ? 0 : PAUSE_END.test(ws[j - 1].text.trim()) ? 0.3 : j < n && STARTERS.has(bare(j)) ? 0.8 : 1.6)
         + (ends[j - 1] - ends[i]) * 2.5
         + (WEAK.has(ws[j - 1].text.toLowerCase()) ? 3 : 0)
         + (j - i === 1 ? 4 : 0) + Math.max(0, 5 / 6 - duration) * 1000 + Math.max(0, cps - 20) * 100;

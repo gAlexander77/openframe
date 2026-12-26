@@ -62,9 +62,14 @@ None.
 
 ## Later
 
-- Learned noise reduction (DeepFilterNet); true-peak (oversampled)
-  limiting for broadcast deliverables; a recognizer that keeps "uh" for
-  filler removal.
+- True-peak (oversampled) limiting for broadcast deliverables; a recognizer
+  that keeps "uh" for filler removal; a song split into voice and music.
+- Speech recognition in Rust instead of the webview, if a measurement says an
+  hour of footage is heard much faster there: searching speech (ADR-189) makes
+  whole recordings worth hearing.
+- Captions translated to other languages than English (it takes a translation
+  model), and both languages on screen at once (ADR-188).
+- Footage found by meaning, not by the same word (ADR-189).
 - Opt-in generative providers (Seedance, Veo, Runway...) behind one
   plugin contract; never required.
 - Multicam, FCP7 XML interchange.

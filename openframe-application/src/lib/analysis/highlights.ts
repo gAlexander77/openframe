@@ -1,5 +1,5 @@
 import type { ShotLog } from "../shotlog";
-import type { Word } from "../captions";
+import { writeOut, type Word } from "../captions";
 import { chatCue, type ChatMessage } from "../chatReplay";
 import { fft } from "./beats";
 import { LoudnessMeter } from "./loudness";
@@ -221,7 +221,7 @@ export function refineHighlight(h: Highlight, words: Word[], duration: number, o
   words.forEach((w, i) => { if (!i || w.start - words[i - 1].end > 0.3 || /[.!?]$/.test(words[i - 1].text)) pauses.push(w.start); if (/[.!?]$/.test(w.text)) pauses.push(w.end); });
   const local = highlightWindow(h.peak - bounds[0], h.start + (options.lead_in ?? 4) - bounds[0], h.end - (options.lead_out ?? 3) - bounds[0], bounds[1] - bounds[0], pauses.map(t => t - bounds[0]), options);
   const window = { start: local.start + bounds[0], end: local.end + bounds[0] };
-  const snippet = words.filter(w => w.start >= window.start && w.end <= window.end).map(w => w.text.trim()).join(" ");
+  const snippet = writeOut(words.filter(w => w.start >= window.start && w.end <= window.end)).text;
   const hits = [...new Set((options.keywords ?? []).map(k => k.trim()).filter(k => k && snippet.toLowerCase().includes(k.toLowerCase())))];
   const title = highlightTitle(snippet, hits);
   return { ...h, ...window, score: clamp(h.score + Math.min(1, hits.length) * (options.weights?.keywords ?? HIGHLIGHT_WEIGHTS.keywords)), reasons: [...h.reasons, ...hits.map(k => `said '${k}'`)], snippet, title };

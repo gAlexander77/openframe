@@ -38,7 +38,7 @@ was written, a voiceover recorder was in progress; it shipped in
 `601d895`, so build-order item 3 is done.
 
 **Checked again on 2026-12-25,** row by row against the code: of 95 rows that
-said "no" or "partial", 51 now read "yes", 24 "partial" and 20 "no". The
+said "no" or "partial", 52 now read "yes", 23 "partial" and 20 "no". The
 survey's own text below the tables is as it was.
 
 **Updated the same evening.** Rows shipped later on 2026-10-16 now read
@@ -205,7 +205,7 @@ in both.
 | Pan keyframes | P R V F | yes | — | — |
 | EQ (parametric or graphic) | P R V F | yes: three bands (low shelf, mid bell, high shelf) | — | `BiquadFilterNode` chain per clip in `scheduleAudio`. Store bands on `Sound`. VEGAS 23's modernEQ is the model. |
 | Compressor, limiter | P R V F | yes: Compressor in the Audio tab (2026-10-17, ADR-053); a peak limiter in export loudness | - | — |
-| Noise reduction | C P R V F | yes: a spectral gate for steady noise (no ML model) | — | Local DeepFilterNet or RNNoise via ONNX or WASM in a worker (the app already ships transformers.js). Render a cleaned copy per asset and play that, so playback costs nothing. |
+| Noise reduction | C P R V F | yes: a learned model for any noise behind a voice (ADR-184), a spectral gate for steady noise | — | Renders a cleaned copy per asset and plays that, so playback costs nothing. |
 | Enhance voice | C P | yes: the Compressor's Enhance voice preset (2026-10-17); noise reduction stays its own tool | - | — |
 | Voice isolation / stems | C R F | partial: learned voice cleaning removes changing noise around a voice (ADR-184); a song is not split into vocals and music | P2 | Stems need a Demucs-class ONNX model; heavy. |
 | Voice changer filters and characters | C | yes (ADR-128) | — | Audio tab > Voice changer, eight presets made of ordinary settings. |
@@ -310,7 +310,7 @@ The AI tools tab is `src/components/AiToolsTab.tsx`, with state in
 | Motion tracking: pin text or a sticker to a subject | C R V F | yes: Animation > Tracking, `track_motion` (2026-10-17, ADR-054) | — | Template matching on 320 px gray frames, main thread like the other analyses; the path becomes smoothed `transform.x/y` keyframes. |
 | Stabilize | C P R V F | yes: three levels, translation only, measured locally | — | See §2. |
 | Remove background | C P R V F | yes (shipped 2026-10-16) | — | See §10. |
-| Transcript or visual search over media | C P R F | partial: the Shot log (desktop, ADR-145) searches actions and on-screen text, one video at a time, and agents search every analyzed video; spoken words are not searched | P2 | Search all shot logs and the transcripts from one field in Media. M. |
+| Transcript or visual search over media | C P R F | yes, since 2026-12-25: the Media search finds what is said in every file heard and what every shot log shows (ADR-189) | — | It finds words, not meanings. |
 | Long video to shorts / highlight finder | C | yes (ADR-140, ADR-158) | — | Find highlights, Make clips from markers, and Make a short in the Styles tab. |
 | Prompt-driven first cut (CapCut EditPilot) | C | partial: agents over MCP make a whole edit with `make_short` or `build_video` (ADR-158); the in-app assistant has only single edits | P2 | Give the assistant `make_short` and `apply_edit_style`. S. |
 | Script-matched take selection (IntelliScript) | R | no | P2 | — |

@@ -1,4 +1,4 @@
-import type { Word } from "./captions";
+import { writeOut, type Word } from "./captions";
 
 export interface Measures {
   duration: number; width: number; height: number; frame_rate: number;
@@ -158,7 +158,7 @@ function fullLines(log: ShotLog, from: number, to: number, words?: Word[]) {
     const pauses = log.silences.filter(([s, e]) => e > Math.max(from, m.start) && s < Math.min(to, m.end));
     const block = [`${shotTime(Math.max(from, m.start))}-${shotTime(Math.min(to, m.end))}  ${d ? `${d.shot_size.toUpperCase()}, ${d.camera}. ${d.action} (${d.mood}) ${d.description}` : `not described yet. Motion ${m.measured.motion.toFixed(2)}, luma ${m.measured.luma.toFixed(2)}, pan ${m.measured.pan ?? "none"}`}`];
     block.push(`                 ${d?.on_screen_text.length ? `On screen: ${d.on_screen_text.map(s => JSON.stringify(s)).join(", ")}. ` : ""}Sound: ${log.has_audio === false ? "no audio" : `${sound} (${Math.round(m.measured.loudness_db)} dB), ${pauses.length ? `silence ${pauses.map(([s, e]) => `${shotTime(s)}-${shotTime(e)}`).join(", ")}` : "no silence"}`}.`);
-    const speech = (log.has_audio === false ? undefined : words)?.filter(w => w.end > Math.max(from, m.start) && w.start < Math.min(to, m.end)).map(w => w.text).join(" ");
+    const speech = log.has_audio !== false && words && writeOut(words.filter(w => w.end > Math.max(from, m.start) && w.start < Math.min(to, m.end))).text;
     if (speech) block.push(`                 Speech: ${JSON.stringify(speech)}`);
     lines.push({ at: Math.max(from, m.start), text: block.join("\n") });
   }
@@ -188,7 +188,7 @@ export function findMoments(logs: { asset: string; log: ShotLog }[], query: stri
       const related = !direct && wanted.some(q => synonyms.some(group => group.includes(q) && group.includes(w)));
       if (direct || related) { score += weight * (direct ? 1 : 0.5); matched.add(w); }
     }
-    return score ? [{ asset, start: m.start, end: m.end, score, matched_words: [...matched] }] : [];
+    return score ? [{ asset, start: m.start, end: m.end, action: d.action, score, matched_words: [...matched] }] : [];
   })).sort((a, b) => b.score - a.score || a.asset.localeCompare(b.asset) || a.start - b.start).slice(0, limit);
 }
 export function editPoints(log: ShotLog, range: Range, { window = 2, words: suppliedWords = [] }: { window?: number; words?: Word[] } = {}) {

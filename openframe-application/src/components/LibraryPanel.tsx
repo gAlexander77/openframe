@@ -74,6 +74,7 @@ import { MarkersTab } from "./MarkersTab";
 import { CheckTab } from "./CheckTab";
 import { MediaManager } from "./MediaManager";
 import { MusicCard } from "./MusicCard";
+import { InFootage } from "./InFootage";
 import { MenuList, useDismiss, type MenuItem } from "./Menu";
 import { SourceMonitor } from "./SourceMonitor";
 import { RenameField } from "./RenameField";
@@ -270,7 +271,9 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
   const clearFilters = () => change({ query: "", kind: "all", usage: "all", folder: null, favorites: false });
   useThumbs();
   const usage = useMemo(() => mediaUsage(tracks, compounds), [tracks, compounds]);
-  const list = filterMedia(assets, usage, kind === "audio" ? { ...options, kind: "audio" } : options);
+  const shown = kind === "audio" ? { ...options, kind: "audio" as const } : options;
+  const list = filterMedia(assets, usage, shown);
+  const none = list.length === 0 && <EmptyState icon={<Search size={24} />} title="No media matches" hint="Clear the search or filters to see more media." />;
   const total = assets.filter((a) => !a.sticker && (kind === "all" || a.kind === "audio")).length;
   const filtered = !!options.query || options.usage !== "all" || options.folder !== null || options.favorites || (kind === "all" && options.kind !== "all");
 
@@ -289,7 +292,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
         {kind === "all" && <RecordButton />}
         {total > 0 && <label className="lib-search">
           <Search size={14} />
-          <input className="field" aria-label={kind === "audio" ? "Search audio" : "Search media"} placeholder={kind === "audio" ? "Search audio" : "Search media"} value={options.query} onChange={(e) => change({ query: e.target.value })} />
+          <input className="field" aria-label={kind === "audio" ? "Search audio" : "Search media"} placeholder="Search names, speech and shots" value={options.query} onChange={(e) => change({ query: e.target.value })} />
         </label>}
       </div>}
       {/* The folder is one more filter beside the others, and Favorites a
@@ -329,7 +332,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
           <span>{kind === "audio" ? "No audio imported yet. Click to browse." : "Drag videos, audio, photos or a folder here, or click to browse"}</span>
         </button>
       ) : list.length === 0 ? (
-        <EmptyState icon={<Search size={24} />} title="No media matches" hint="Clear the search or filters to see more media." />
+        !options.query.trim() && none
       ) : (
         <div className={`${options.view === "list" ? "media-list" : "card-grid"}${selectedMedia.length ? " picking" : ""}`}>
           {list.map((a) => (
@@ -355,6 +358,7 @@ function MediaTab({ kind }: { kind: "all" | "audio" }) {
           ))}
         </div>
       )}
+      {!!options.query.trim() && <InFootage query={options.query} files={filterMedia(assets, usage, { ...shown, query: "" })} none={none} />}
       {menu && (
         <div className="ctx-anchor" ref={menuRef} style={{ left: menu.x, top: menu.y }}>
           <MenuList items={menu.items} onDone={() => setMenu(null)} style={{ top: 0 }} />

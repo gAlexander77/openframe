@@ -67,7 +67,7 @@ export async function measureForCheck(p: Project, opts: { progress?: (p: Measure
   const lost = await findMissing(p.assets.filter((a) => uses.has(a.id)));
   if (lost.length) out.mediaMissing = lost;
   out.sourceCuts = sourceCuts(p);
-  const split = splitWords(p, voices(p), heardWords);
+  const split = splitWords(p, voices(p), (id) => heardWords(p.assets.find((a) => a.id === id)));
   if (split.length) out.splitWords = split;
   const { targets, skipped } = contrastTargets(p);
   const frames = [...new Set(targets.flatMap((t) => [...t.samples, ...(t.fades ?? [])].map((s) => s.frame)))].sort((a, b) => a - b);

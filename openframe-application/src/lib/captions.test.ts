@@ -1,5 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { captionClips, captionReading, captionsInRange, dropPhantoms, growToRead, readableCaptions, casedText, currentCaptions, DEFAULT_LINES, parseSubtitles, quietCuts, replaceText, rms10ms, toSrt, toVtt, withoutCaptions, wordsToCaptions, type Word } from "./captions";
+import { captionClips, captionReading, captionsInRange, dropPhantoms, growToRead, readableCaptions, casedText, currentCaptions, DEFAULT_LINES, parseSubtitles, quietCuts, replaceText, rms10ms, toSrt, toVtt, readingLength, spaceBetween, wholeWords, withoutCaptions, wordsToCaptions, writeOut, type Word } from "./captions";
+
+describe("words written out", () => {
+  const pieces = (text: string[], each = 0.2): Word[] => text.map((t, i) => ({ text: t, start: i * each, end: (i + 1) * each }));
+  const text = (ws: Word[]) => writeOut(ws).text;
+
+  it("puts no spaces into Chinese, Japanese and Thai, and keeps those of a name among them", () => {
+    expect(text(pieces(["公", "园", "里", "有", "人", "。"]))).toBe("公园里有人。");
+    expect(text(pieces(["สวัส", "ดี", "ครับ"]))).toBe("สวัสดีครับ");
+    expect(text(wholeWords(pieces(["我", "用", " i", "Phone", " in", " New", " York", "拍", "照"])))).toBe("我用 iPhone in New York拍照");
+    // Korean, Hindi and Arabic have spaces.
+    expect(text(pieces([" 오늘은", " 날씨가", " 좋다."]))).toBe("오늘은 날씨가 좋다.");
+    expect(spaceBetween("Well", ",")).toBe(false);
+  });
+
+  it("a comma stays with the phrase before it", () => {
+    const said = wholeWords([{ text: "比分为21比20", start: 3, end: 5 }, { text: ",结束了连胜。", start: 6, end: 8 }, { text: "、海外の", start: 8, end: 9 }, { text: " 5", start: 9, end: 9.2 }, { text: ",000", start: 9.2, end: 9.5 }]);
+    expect(said.map((w) => w.text)).toEqual(["比分为21比20,", "结束了连胜。、", "海外の", " 5", ",000"]);
+    expect(said.map((w) => w.start)).toEqual([3, 6, 8, 9, 9.2]);
+    expect(text(said.slice(3))).toBe("5,000");
+  });
+
+  it("leaves English pieces to the rules it had", () => {
+    const en = pieces([" Well", ",", " we", " go", "."]);
+    expect(wholeWords(en)).toBe(en);
+    expect(writeOut(en)).toEqual({ text: "Well, we go.", starts: [0, 0.4, 0.6000000000000001] });
+  });
+
+  it("gives a highlight no word times where nothing parts the words", () => {
+    expect(writeOut(pieces(["公", "园"])).starts).toBeUndefined();
+    expect(wordsToCaptions(pieces(["公", "园"]))[0]).not.toHaveProperty("words");
+  });
+
+  it("breaks Chinese captions at its own full stop, and counts a letter as wide as two", () => {
+    expect(readingLength("公园 a")).toBe(6);
+    const said = pieces([..."今天天气很好。我们去公园里走一走，然后回家吃饭看书，晚上还要写信给朋友。"], 0.25);
+    const cues = readableCaptions(said);
+    expect(cues.map((c) => c.text.replace("\n", "")).join("")).toBe(said.map((w) => w.text).join(""));
+    expect(cues[0].text).toBe("今天天气很好。");
+    for (const c of cues) for (const line of c.text.split("\n")) expect(readingLength(line)).toBeLessThanOrEqual(DEFAULT_LINES.maxChars);
+    expect(wordsToCaptions(said)[0].text).toBe("今天天气很好。");
+  });
+});
 import { checkProject } from "./designCheck";
 import { runCommand } from "./commands";
 import { createProject, createTextClip } from "./project/defaults";

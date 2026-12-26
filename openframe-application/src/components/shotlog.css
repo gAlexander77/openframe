@@ -7,6 +7,8 @@
 .shotlog-progress span { width: 100%; overflow-wrap: anywhere; }
 .shotlog-progress progress { flex: 1; min-width: 0; accent-color: var(--accent); }
 .shotlog-moments { display: grid; gap: 8px; }
+.shotlog-moments > .btn { justify-self: start; }
+.shotlog-moments > .lib-hint { margin: 0; }
 .shotlog-moment { display: flex; flex-direction: column; align-items: stretch; gap: 5px; width: 100%; min-width: 0; padding: 10px; text-align: left; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text-2); font-size: var(--fs-xs); white-space: normal; overflow-wrap: anywhere; }
 .shotlog-moment:hover { border-color: var(--accent); }
 .shotlog-moment strong { color: var(--text-1); font-weight: 500; }

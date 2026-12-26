@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
 import { ScrollText } from "../icons";
+import { spaceBetween } from "../lib/captions";
 import * as ops from "../lib/project/ops";
 import type { Id } from "../lib/project/types";
 import { store, useEditor } from "../state/store";
-import { cancelTranscript, clipWords, deleteWords, skippedClips, speechClips, transcribeTrack, transcribing, useTranscriptVersion, wordFrame } from "../state/transcript";
+import { cancelTranscript, clipWords, deleteWords, recallHeard, skippedClips, speechClips, transcribeTrack, transcribing, useTranscriptVersion, wordFrame } from "../state/transcript";
 
 /** Whether the selection covers part of a word's own text: touching its
  * edge (a drag that stops at the next word) does not count. */
@@ -29,6 +30,9 @@ export function TranscriptCard() {
   const texts = clips.map((c) => [c, clipWords(project, c)] as const);
   const unheard = texts.filter(([, w]) => !w).length;
   const running = transcribing();
+
+  // Heard in another session: read on from there.
+  useEffect(() => void recallHeard([...new Set(clips.map((c) => ops.getAsset(project, c.assetId)!))]), [project.assets, track.id, unheard]);
 
   // The word under the playhead lights up, without re-rendering the text.
   useEffect(() => {
@@ -114,7 +118,8 @@ export function TranscriptCard() {
                       <span key={i}>
                         <span data-i={i} onClick={() => getSelection()?.isCollapsed && store.seek(wordFrame(project, c, w))}>
                           {w.text.trim()}
-                        </span>{" "}
+                        </span>
+                        {words[i + 1] && spaceBetween(w.text, words[i + 1].text) && " "}
                       </span>
                     ))}
                   </p>

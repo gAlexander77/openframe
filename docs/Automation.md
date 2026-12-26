@@ -123,13 +123,13 @@ schema), and the server says `tools.listChanged: true`:
   notification on, so reconnect: in Claude Code, `/mcp`, choose `openframe`
   and **Reconnect** (or restart Claude Code); in Codex, start a new session.
 
-**Three tool lists.** A client is offered 98 tools and `call_tool`, which
+**Three tool lists.** A client is offered 99 tools and `call_tool`, which
 runs any other by name: about 52,000 tokens. Two more lists are there for a
 client that asks:
 
 | List | What it holds | HTTP | stdio |
 |---|---|---|---|
-| usual | 98 tools and `call_tool` | `/mcp` | `--mcp-stdio` |
+| usual | 99 tools and `call_tool` | `/mcp` | `--mcp-stdio` |
 | short | 55 of them and `call_tool`, about 28,000 tokens: for a small model, or a client that caps the number of tools | `/mcp?tools=core` | `--mcp-stdio --core-tools` |
 | full | all 224, older names too, about 86,000 tokens: for a client that loads schemas on demand | `/mcp?tools=full` | `--mcp-stdio --full-tools` |
 
@@ -765,6 +765,14 @@ single things afterwards with the other tools.
     "style": "boldPunch", "hook": "Nobody tells you this",
     "highlight_words": ["ten percent", "never"],
     "cues": [{ "phrase": "the old factory", "asset_id": "a_2", "in": 12 }] } }
+```
+
+**To find where something is said** in any of the footage, search what has been
+heard. It never starts listening: `not_heard` names the files to hear first.
+
+```json
+{ "name": "get_transcript", "arguments": { "query": "ten percent" } }
+{ "name": "add_media_clip", "arguments": { "asset_id": "a_1", "start": 0, "in": 62.5, "duration": 4.2 } }
 ```
 
 `get_transcript` takes `asset_id` for a file that is not on the timeline yet,

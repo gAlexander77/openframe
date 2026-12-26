@@ -2,15 +2,16 @@ import { memoryOwners } from "../engine/memory";
 import { retainedBytes } from "../lib/memory";
 // Edit by transcript (Premiere's Text-Based Editing, CapCut's transcript
 // editing): what each clip on a track says, heard on this machine by
-// Whisper, and deleting words as cuts. Words are kept per asset in source
+// Whisper, and deleting words as cuts. Words are kept per file in source
 // seconds, so the pieces of a clip cut by an edit read on without hearing
-// it again. Session state: never in the project.
+// it again. Never in the project: kept on this computer (heardFiles.ts, ADR-189).
 
 import { useSyncExternalStore } from "react";
 import { decodeMono } from "../engine/analyze";
 import { transcribePcm, type Hear, type TranscribeProgress } from "../engine/transcribe";
 import { dropPhantoms, type Word } from "../lib/captions";
 import { runCommand } from "../lib/commands";
+import { findSaid } from "../lib/footageSearch";
 import { hearingOf, isEnglish, TRANSLATOR } from "../lib/speechLanguage";
 import { frameOfSource } from "../lib/project/cut";
 import * as ops from "../lib/project/ops";
@@ -18,8 +19,9 @@ import type { Asset, Clip, Id, Project, Track } from "../lib/project/types";
 import { merge, missing, speechWindow, wordRanges, wordsIn, type Heard } from "../lib/transcript";
 import { assetWords } from "../lib/scriptWords";
 import { edit } from "./actions";
+import { keepHearing, recallHearing } from "./heardFiles";
 import { projectWork } from "./projectWork";
-import { assetsOf, trackRole } from "../lib/audioRoles";
+import { assetRole, assetsOf, trackRole } from "../lib/audioRoles";
 import { store } from "./store";
 import { dismiss, toast, updateToast } from "./toast";
 
@@ -42,12 +44,32 @@ export function setSpeechLanguage(language: string) {
     /* storage blocked: the choice lasts until the app closes */
   }
   // Heard as another language, the words are wrong: they are heard again.
-  heard.clear(); models.clear(); languages.clear(); spoken.clear(); changed();
+  forget();
 }
-/** Whether a file is heard as English, by what it was heard in or the choice. */
-export const heardAsEnglish = (assetId: Id) => hearingOf(models.has(assetId) ? { model: models.get(assetId) } : { language: chosen }).model.includes(".en_");
 
-const heard = new Map<Id, Heard>();
+type How = ReturnType<typeof hearingOf>;
+interface Hears extends Heard { how: How; spoken?: string }
+/** What was heard, by file and by how: heard in another language or by another
+ * model it is another transcript, and neither takes the other's place. A file
+ * put in place of another (Relink) is another file. */
+const heard = new Map<string, Hears>();
+/** How a file is heard where somebody said so (an agent that knows its language). */
+const told = new Map<string, How>();
+const recalls = new Map<string, Promise<void>>();
+const fileKey = (a: Asset) => JSON.stringify([a.src, a.size ?? null]);
+const keyOf = (a: Asset, how: How) => fileKey(a) + JSON.stringify([how.model, how.language]);
+/** How a file is heard when nobody says: a voice made here is English. */
+const usual = (a: Asset): How => hearingOf({ language: a.speech ? "english" : chosen });
+const forget = () => { heard.clear(); told.clear(); recalls.clear(); changed(); };
+const transcripts = (a: Asset) => [told.get(fileKey(a)), usual(a)].flatMap((how) => (how && heard.get(keyOf(a, how))) ?? []);
+const seconds = (h: Heard) => h.spans.reduce((n, s) => n + s.end - s.start, 0);
+/** The transcript that holds [from, to), or the one that holds the most. */
+const holding = (a: Asset | undefined, from: number, to: number) => (a && a.hasAudio ? transcripts(a).find((h) => !missing(h, from, to)) : undefined);
+const fullest = (a: Asset | undefined) => (a ? transcripts(a).sort((x, y) => seconds(y) - seconds(x))[0] : undefined);
+
+/** Whether a file is heard as English, by what it was heard in or the choice. */
+export const heardAsEnglish = (a: Asset) => (told.get(fileKey(a)) ?? usual(a)).model.includes(".en_");
+
 let version = 0;
 let busy: AbortController | null = null;
 const listeners = new Set<() => void>();
@@ -94,36 +116,45 @@ function windowOf(c: SpeechClip, p: Project): [number, number] {
 
 /** The words a clip plays, or null when it has not been heard yet. */
 export function clipWords(p: Project, c: SpeechClip): Word[] | null {
-  const h = heard.get(c.assetId);
-  const [from, to] = windowOf(c, p);
-  return h && !missing(h, from, to) ? wordsIn(h.words, from, to) : null;
+  const [from, to] = windowOf(c, p), h = holding(ops.getAsset(p, c.assetId), from, to);
+  return h ? wordsIn(h.words, from, to) : null;
 }
 
 /** The timeline frame a word of `c` starts at. */
 export const wordFrame = (p: Project, c: SpeechClip, w: Word) => Math.max(c.start, frameOfSource(c, w.start, p.fps));
 
-/** Model and language belong to the cached source windows. */
-const models = new Map<Id, string>();
-const languages = new Map<Id, string | null>();
-/** The language each file turned out to be in. */
-const spoken = new Map<Id, string>();
 let hearing: Promise<void> = Promise.resolve();
-memoryOwners.register("transcript_words", () => ({ bytes: retainedBytes([heard, models, languages]), count: heard.size, estimated: true }), () => {
-  heard.clear(); models.clear(); languages.clear(); spoken.clear(); busy?.abort(); hearing = Promise.resolve(); changed();
+memoryOwners.register("transcript_words", () => ({ bytes: retainedBytes([heard]), count: heard.size, estimated: true }), () => {
+  forget(); busy?.abort(); hearing = Promise.resolve();
 });
 /** What these files were heard to say, to give back after the project
  * changes (which forgets it): make_short opens a new project with a
  * recording an agent has just read, and hearing it again takes minutes. */
-export function keepHeard(ids: Id[]): () => void {
-  const kept = ids.flatMap((id) => (heard.has(id) ? [[id, heard.get(id)!, models.get(id), languages.get(id)] as const] : []));
+export function keepHeard(files: Asset[]): () => void {
+  const keys = files.map(fileKey), of = <T>(m: Map<string, T>) => [...m].filter(([key]) => keys.some((k) => key.startsWith(k)));
+  const words = of(heard), how = of(told);
   return () => {
-    for (const [id, words, model, language] of kept) {
-      heard.set(id, words);
-      if (model) models.set(id, model);
-      languages.set(id, language ?? null);
-    }
+    words.forEach(([k, v]) => heard.set(k, v));
+    how.forEach(([k, v]) => told.set(k, v));
     changed();
   };
+}
+
+/** What was heard in these files in another session or project, looked up once. */
+export async function recallHeard(files: Asset[], how?: How): Promise<void> {
+  await Promise.all(files.map((a) => {
+    const as = how ?? usual(a), key = keyOf(a, as);
+    if (heard.has(key)) return;
+    const before = recalls.get(key);
+    if (before) return before;
+    const looking: Promise<void> = recallHearing(a, as).then((kept) => {
+      // The project was closed or the language changed meanwhile, or it was heard.
+      if (!kept || recalls.get(key) !== looking || heard.has(key)) return;
+      heard.set(key, { ...kept, how: as }); changed();
+    });
+    recalls.set(key, looking);
+    return looking;
+  }));
 }
 
 export interface Hearing { audio_seconds: number; elapsed_seconds: number; model: string; language?: string; cached: boolean }
@@ -131,91 +162,124 @@ export interface Hearing { audio_seconds: number; elapsed_seconds: number; model
 /** Highlight refinement and clip tools share the same window cache and ASR
  * queue. Words always remain in source seconds. */
 export async function hearWindow(p: Project, assetId: Id, from: number, to: number, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): Promise<Word[]> {
-  await hearAsset(p, assetId, { from, to }, signal, onProgress);
-  return wordsIn(heard.get(assetId)?.words ?? [], from, to);
+  return wordsIn((await hear(p, assetId, { from, to }, signal, onProgress)).words, from, to);
 }
-export async function hearAsset(p: Project, assetId: Id, opts: { model?: string; language?: string | null; from?: number; to?: number } = {}, signal = projectWork.capture(), onProgress: (s: TranscribeProgress) => void = () => {}): Promise<Hearing> {
+type HearOpts = { model?: string; language?: string | null; from?: number; to?: number };
+export async function hearAsset(p: Project, assetId: Id, opts: HearOpts = {}, signal = projectWork.capture(), onProgress: (s: TranscribeProgress) => void = () => {}): Promise<Hearing> {
+  return (await hear(p, assetId, opts, signal, onProgress)).hearing;
+}
+/** `words`: all that is known of the file heard this way, in source seconds. */
+async function hear(p: Project, assetId: Id, opts: HearOpts, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): Promise<{ hearing: Hearing; words: Word[] }> {
   const started = performance.now();
   const asset = ops.getAsset(p, assetId);
   if (!asset?.hasAudio) throw new Error("The media has no speech audio");
   const from = Math.max(0, opts.from ?? 0), to = Math.min(asset.duration, opts.to ?? asset.duration);
-  // As it was heard before, unless the caller says how; a voice made here is English.
-  const { model, language } = opts.model !== undefined || opts.language !== undefined ? hearingOf(opts)
-    : models.has(assetId) ? { model: models.get(assetId)!, language: languages.get(assetId) ?? null }
-    : hearingOf({ language: asset.speech ? "english" : chosen });
-  const task = hearing.catch(() => {}).then(async () => {
+  const named = opts.model !== undefined || opts.language !== undefined ? hearingOf(opts) : undefined;
+  const answer = (h: Hears, audio_seconds: number) => {
+    if (named) told.set(fileKey(asset), named);
+    return { words: h.words, hearing: { audio_seconds, elapsed_seconds: (performance.now() - started) / 1000, ...h.how, language: h.spoken, cached: !audio_seconds } };
+  };
+  const run = async (): Promise<{ hearing: Hearing; words: Word[] }> => {
     signal.throwIfAborted();
-    const compatible = models.get(assetId) === model && (languages.get(assetId) ?? null) === language;
-    if (compatible && !missing(heard.get(assetId), from, to)) return { audio_seconds: 0, elapsed_seconds: (performance.now() - started) / 1000, model, language: spoken.get(assetId), cached: true };
-    const hear: Hear = { model, language };
-    const words = await listen(asset, from, to, hear, signal, onProgress);
-    // Footage is heard without what the recognizer writes over its music; a
-    // voiced line with a script is speech by construction ("Thanks for
-    // watching!" is a line someone may have written).
-    heard.set(assetId, merge(compatible ? heard.get(assetId) : undefined, from, to, assetWords(p, assetId, from, to, asset.speech ? words : dropPhantoms(words))));
-    const said = language ?? hear.last ?? (model.includes(".en_") ? "en" : undefined);
-    models.set(assetId, model); languages.set(assetId, language); if (said) spoken.set(assetId, said); changed();
-    return { audio_seconds: to - from, elapsed_seconds: (performance.now() - started) / 1000, model, language: said, cached: false };
-  });
+    // As it was heard before, unless the caller says how.
+    const how = named ?? told.get(fileKey(asset)) ?? usual(asset), key = keyOf(asset, how), set = chosen;
+    await recallHeard([asset], how);
+    signal.throwIfAborted();
+    const known = heard.get(key), have = named ? known : holding(asset, from, to), gap = missing(have ?? known, from, to);
+    if (!gap) return answer((have ?? known)!, 0);
+    const ears: Hear = { ...how }, words: Word[] = [];
+    let now = known;
+    for await (const part of listen(asset, from, gap.start, to, ears, signal, onProgress)) {
+      // Another language chosen meanwhile: what nobody named is heard in that one.
+      if (!named && set !== chosen) return run();
+      words.push(...part.words);
+      // Footage is heard without what the recognizer writes over its music; a
+      // voiced line with a script is speech by construction ("Thanks for
+      // watching!" is a line someone may have written).
+      now = { ...merge(known, gap.start, part.to, assetWords(p, assetId, gap.start, part.to, asset.speech ? words : dropPhantoms(words))), how, spoken: how.language ?? ears.last ?? (how.model.includes(".en_") ? "en" : undefined) };
+      // Kept by the minute: canceled near the end of an hour, the hour stays.
+      heard.set(key, now); changed();
+      void keepHearing(asset, how, now);
+    }
+    return answer(now!, to - gap.start);
+  };
+  const task = hearing.catch(() => {}).then(run);
   hearing = task.then(() => {}, () => {});
   // Cancel promptly while queued; the queued task checks again before ASR.
-  return new Promise<Hearing>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
     task.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
 
-/** Recognize the seconds [from, to) of a file; words in source seconds. */
-async function listen(asset: Asset, from: number, to: number, opts: Hear, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): Promise<Word[]> {
-  const words: Word[] = [];
+/** Recognize the seconds [begin, to) of a file, a minute at a time; words in
+ * source seconds. From `from` on, the sound before `begin` is context. */
+async function* listen(asset: Asset, from: number, begin: number, to: number, opts: Hear, signal: AbortSignal, onProgress: (s: TranscribeProgress) => void): AsyncGenerator<{ to: number; words: Word[] }> {
   // Keep at most 62 s of PCM, even for get_transcript on a multi-hour VOD.
   // The overlap supplies word context; each word belongs to one window.
-  for (let at = from; at < to; at += 60) {
+  for (let at = begin; at < to; at += 60) {
     signal.throwIfAborted();
     const lo = Math.max(from, at - 1), hi = Math.min(to, at + 61);
-    const pcm = await decodeMono(asset, lo, hi, 16000, progress => onProgress({ stage: "mixing", progress }), signal);
-    const result = await transcribePcm(pcm, lo, opts, onProgress, signal);
-    words.push(...result.filter(w => w.start >= at && w.start < Math.min(to, at + 60)));
+    // Of the whole window asked for: by the minute, an hour's bar filled 60 times.
+    const so = (part: number) => Math.min(1, (at - begin + part * 60) / (to - begin));
+    const pcm = await decodeMono(asset, lo, hi, 16000, () => onProgress({ stage: "mixing", progress: so(0) }), signal);
+    const result = await transcribePcm(pcm, lo, opts, (s) => onProgress(s.stage === "downloading" ? s : { ...s, progress: so(s.progress) }), signal);
+    signal.throwIfAborted();
+    const end = Math.min(to, at + 60);
+    yield { to: end, words: result.filter(w => w.start >= at && w.start < end) };
   }
-  signal.throwIfAborted();
-  return words;
 }
 
 /** A clip's speech in English, whatever is spoken. It is not what was said, so
  * it is not kept with it: cuts by the words go on using the words. */
 export async function translateClip(p: Project, c: SpeechClip, opts: { model?: string; language?: string | null; start?: number; end?: number }, signal = projectWork.capture(), onProgress: (s: TranscribeProgress) => void = () => {}) {
   const started = performance.now(), [from, to] = speechWindow(p, c, opts.start, opts.end), asset = ops.getAsset(p, c.assetId)!;
-  const hear: Hear = { ...hearingOf({ model: opts.model ?? TRANSLATOR, language: opts.language ?? (isEnglish(chosen) ? null : chosen) }), translate: true };
-  const words = dropPhantoms(await listen(asset, from, to, hear, signal, onProgress));
-  return { audio_seconds: to - from, elapsed_seconds: (performance.now() - started) / 1000, model: hear.model, language: hear.language ?? hear.last, words: wordsIn(words, c.in, ops.sourceTimeAt(c, c.start + c.duration, p.fps)) };
+  const ears: Hear = { ...hearingOf({ model: opts.model ?? TRANSLATOR, language: opts.language ?? (isEnglish(chosen) ? null : chosen) }), translate: true };
+  const words: Word[] = [];
+  for await (const part of listen(asset, from, from, to, ears, signal, onProgress)) words.push(...part.words);
+  return { audio_seconds: to - from, elapsed_seconds: (performance.now() - started) / 1000, model: ears.model, language: ears.language ?? ears.last, words: wordsIn(dropPhantoms(words), c.in, ops.sourceTimeAt(c, c.start + c.duration, p.fps)) };
 }
 
 export async function hearClip(p: Project, c: SpeechClip, opts: { model?: string; language?: string | null; start?: number; end?: number } = {}, signal = projectWork.capture(), onProgress: (s: TranscribeProgress) => void = () => {}) {
   const [from, to] = speechWindow(p, c, opts.start, opts.end);
-  const hearing = await hearAsset(p, c.assetId, { model: opts.model, language: opts.language, from, to }, signal, onProgress);
-  return { ...hearing, words: wordsIn(heard.get(c.assetId)?.words ?? [], c.in, ops.sourceTimeAt(c, c.start + c.duration, p.fps)) };
+  const { hearing, words } = await hear(p, c.assetId, { model: opts.model, language: opts.language, from, to }, signal, onProgress);
+  return { ...hearing, words: wordsIn(words, c.in, ops.sourceTimeAt(c, c.start + c.duration, p.fps)) };
 }
 
 /** Hear every clip of `track` not heard yet. */
-export async function transcribeTrack(trackId: Id) {
+export function transcribeTrack(trackId: Id) {
+  const p = store.get().project, track = ops.findTrack(p, trackId);
+  return hearAll((track ? speechClips(p, track) : []).filter((c) => !clipWords(p, c)).map((c) => {
+    const a = ops.getAsset(p, c.assetId)!;
+    return { name: a.name, listen: (signal, onProgress) => hearClip(p, c, usual(a), signal, onProgress) };
+  }));
+}
+
+/** Hear these files whole, so what is said in them can be searched: in the
+ * language chosen, whatever an agent heard a part of them in. */
+export const hearFiles = (files: Asset[]) => hearAll(files.map((a) => ({ name: a.name, listen: (signal, onProgress) => hearAsset(store.get().project, a.id, usual(a), signal, onProgress) })));
+
+/** One after the other; a file that cannot be heard does not keep the rest from it. */
+async function hearAll(todo: { name: string; listen: (signal: AbortSignal, onProgress: (s: TranscribeProgress) => void) => Promise<unknown> }[]) {
   if (busy) return;
   busy = new AbortController();
   const signal = AbortSignal.any([busy.signal, projectWork.capture()]);
   changed();
   const id = toast("Listening…", "progress", undefined, { label: "Cancel", run: cancelTranscript });
+  const failed: string[] = [];
   try {
-    const p = store.get().project;
-    const track = ops.findTrack(p, trackId);
-    const todo = track ? speechClips(p, track).filter((c) => !clipWords(p, c)) : [];
-    for (const [k, c] of todo.entries()) {
-      const asset = ops.getAsset(p, c.assetId)!;
-      await hearClip(p, c, {}, signal, (s) => {
-        updateToast(id, { text: s.stage === "downloading" ? "Downloading the speech model\u2026" : `Listening to ${asset.name}\u2026`, progress: (k + s.progress) / todo.length });
-      });
+    for (const [k, { name, listen }] of todo.entries()) {
+      try {
+        await listen(signal, (s) => {
+          updateToast(id, { text: s.stage === "downloading" ? "Downloading the speech model\u2026" : `Listening to ${name}\u2026`, progress: (k + s.progress) / todo.length });
+        });
+      } catch (e) {
+        if (signal.aborted) return;
+        failed.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
-  } catch (e) {
-    if (!signal.aborted) toast(e instanceof Error ? e.message : String(e), "error");
+    if (failed.length) toast(failed.length > 1 ? `${failed[0]} (and ${failed.length - 1} more not heard)` : failed[0], "error");
   } finally {
     dismiss(id);
     busy = null;
@@ -234,8 +298,8 @@ export async function clipTranscript(clipId: Id, opts: { model?: string; languag
     // A file read before any of it is on the timeline (make_short).
     if (opts.assetId) {
       const { assetId, from = 0, to = Infinity, ...rest } = opts;
-      const hearing = await hearAsset(store.get().project, assetId, { ...rest, from, to }, signal, s => updateToast(notice, { progress: s.progress, text: `${s.stage} speech\u2026` }));
-      return { assetId, ...hearing, words: wordsIn(heard.get(assetId)?.words ?? [], from, to) };
+      const { hearing, words } = await hear(store.get().project, assetId, { ...rest, from, to }, signal, s => updateToast(notice, { progress: s.progress, text: `${s.stage} speech\u2026` }));
+      return { assetId, ...hearing, words: wordsIn(words, from, to) };
     }
     const loc = ops.findClip(store.get().project, clipId);
     if (!loc || (loc.clip.type !== "video" && loc.clip.type !== "audio")) throw new Error("Select a video or audio clip with speech");
@@ -268,11 +332,36 @@ export function deleteWords(picks: Map<Id, Set<number>>) {
   edit(`Delete ${n} ${n === 1 ? "word" : "words"}`, (q) => cuts.reduce((r, x) => runCommand(r, "cut_ranges", { clip_id: x.id, ranges: x.ranges, ripple: true }), q));
 }
 
+/** Files someone may be talking in: not music, effects or stickers. */
+export const speechFiles = (files: Asset[]) => files.filter((a) => a.hasAudio && a.duration > 0 && a.kind !== "image" && !a.sticker && !["music", "effects", "ambience"].includes(assetRole(a) ?? ""));
+/** Those not heard from beginning to end yet, and the seconds left. */
+export const notHeard = (files: Asset[]) => speechFiles(files).flatMap((asset) => {
+  const gap = holding(asset, 0, asset.duration) ? null : missing(fullest(asset), 0, asset.duration);
+  return gap ? [{ asset, seconds: gap.end - gap.start }] : [];
+});
+/** The sentences heard in these files that say what is asked for. */
+export const searchHeard = (files: Asset[], query: string) => findSaid(files.flatMap((a) => { const h = fullest(a); return h ? [{ asset: a.id, words: h.words }] : []; }), query);
+
+/** For agents: the project's footage searched by what is said. It only reads:
+ * hearing hours of footage is get_transcript's to do, file by file. */
+export async function findSpeech(_clipId: Id, { query, assetId, limit = 30 }: { query: string; assetId?: Id; limit?: number }) {
+  const scope = projectWork.capture(), all = store.get().project.assets, files = speechFiles(assetId ? all.filter((a) => a.id === assetId) : all);
+  if (assetId && !files.length) throw new Error("asset_id names no file with sound that could be speech");
+  await recallHeard(files);
+  scope.throwIfAborted();
+  const found = searchHeard(files, query);
+  return {
+    found: found.length,
+    matches: found.slice(0, limit).map(({ asset, ...m }) => ({ asset_id: asset, name: files.find((a) => a.id === asset)!.name, ...m })),
+    not_heard: notHeard(files).map(({ asset, seconds }) => ({ asset_id: asset.id, name: asset.name, seconds: +seconds.toFixed(1) })),
+  };
+}
+
 /** Every word heard in a file so far, cut out of the edit or not. */
-export const heardWords = (assetId: Id): Word[] => heard.get(assetId)?.words ?? [];
+export const heardWords = (a: Asset | undefined): Word[] => fullest(a)?.words ?? [];
 
 /** Read only the already-heard source window; never queues speech work. */
-export function cachedAssetWords(assetId: Id, from: number, to: number): Word[] | undefined {
-  const h = heard.get(assetId);
-  return h && !missing(h, from, to) ? wordsIn(h.words, from, to) : undefined;
+export function cachedAssetWords(a: Asset, from: number, to: number): Word[] | undefined {
+  const h = holding(a, from, to);
+  return h && wordsIn(h.words, from, to);
 }

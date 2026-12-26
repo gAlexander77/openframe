@@ -3,6 +3,24 @@
 **Updated:** 2026-12-25. This is the current owner direction for the next
 Claude Code or Codex pickup. Read it before resuming previous tasks.
 
+## State at 2026-12-25, evening
+
+- **What changed** is in [[History]] under this date and in ADR-182 to ADR-189:
+  HDR footage in its right colors, picture repair, a learned noise reduction,
+  titles that grow with their subject, faces found on this computer, captions in
+  the language spoken or in English, and footage searched by what is said in it.
+- **Three models are downloaded when first used**, from Hugging Face: the voice
+  model (9 MB), the face finder, and speech in any language (77 or 249 MB).
+  Everything works offline after that. A drive that uses one needs the internet
+  once.
+- **What was heard in a file is kept in the app's storage**, by the file's
+  content (`state/heardFiles.ts`). A test that wants to hear must clear
+  `ve.heard` first, as `footage-search.js` does.
+- **An agent's unset options are the documented defaults**, never what a person
+  last chose in a card. Pass the card's choices from the card.
+- **HDR is converted in one place** (ADR-182). Anything new that reads frames
+  must take them from there, or phone footage looks gray in it.
+
 ## State at 2026-12-25
 
 - **The owner asked** for the app to go on becoming the best editor it can be.

@@ -7,7 +7,7 @@ import { MiB } from "./memory";
 // once.
 
 import { findSilences } from "../lib/analysis/silence";
-import { monotonicWords, quietCuts, rms10ms, type Word } from "../lib/captions";
+import { monotonicWords, quietCuts, rms10ms, wholeWords, type Word } from "../lib/captions";
 import { projectDuration } from "../lib/project/ops";
 import type { Project } from "../lib/project/types";
 import { framesToSeconds } from "../lib/time";
@@ -128,7 +128,7 @@ export async function transcribePcm(
       if (peak < 0.01) continue;
       const r = await call<{ words: Word[]; heard?: HeardLanguage | null }>({ type: "transcribe", audio: slice, language: opts.language, last: opts.last, translate: opts.translate, offset: offset + bounds[i] }, undefined, [slice.buffer]);
       if (r.heard && r.heard.sure >= SURE) opts.last = r.heard.language;
-      words.push(...r.words);
+      words.push(...wholeWords(r.words));
     }
     onProgress({ stage: "transcribing", progress: 1 });
     const quiet = findSilences(pcm, RATE, { minSilence: 0.15, padding: 0 }).ranges.map((r) => ({ start: r.start + offset, end: r.end + offset }));

@@ -8,6 +8,9 @@ vi.mock("./actions", () => ({ edit: (_label: string, fn: (p: Project) => Project
 vi.mock("./toast", () => ({ toast: () => "toast", updateToast: () => {}, dismiss: () => {} }));
 vi.mock("../platform", () => ({ platform: {} }));
 vi.mock("./media", () => ({ adoptAndImport: vi.fn() }));
+const kept = vi.hoisted(() => new Map<string, unknown>());
+const nameOf = (a: { src: string }, how: { model: string; language: string | null }) => `${a.src} ${how.model} ${how.language}`;
+vi.mock("./heardFiles", () => ({ recallHearing: async (a: { src: string }, how: never) => kept.get(nameOf(a, how)), keepHearing: async (a: { src: string }, how: never, h: unknown) => void kept.set(nameOf(a, how), h) }));
 vi.mock("../engine/analyze", () => ({ decodeMono: vi.fn(async () => new Float32Array(16000)), decodePcm: vi.fn(), frameGrays: vi.fn(), frameScores: vi.fn(), measureLoudness: vi.fn() }));
 vi.mock("../engine/transcribe", () => ({ ASR_MODELS: [{ id: "tiny" }, { id: "base" }], transcribePcm: vi.fn(async () => [
   { text: " Well,", start: 24.7, end: 25 },
@@ -21,10 +24,10 @@ import { analyzeFillers } from "./ai";
 import { runCommand } from "../lib/commands";
 import { autoCaptions } from "./captions";
 import { projectWork } from "./projectWork";
-import { clipTranscript, hearAsset, setSpeechLanguage } from "./transcript";
+import { clipTranscript, findSpeech, hearAsset, hearFiles, notHeard, setSpeechLanguage, speechFiles } from "./transcript";
 import { TRANSCRIPT_MODEL, TRANSLATOR } from "../lib/speechLanguage";
 
-beforeEach(() => { vi.clearAllMocks(); state.edits = 0; projectWork.open(); });
+beforeEach(() => { vi.clearAllMocks(); kept.clear(); state.edits = 0; projectWork.open(); });
 it("hears only a requested clip window and reuses that window without treating the rest of a VOD as heard", async () => {
   const p = createProject();
   const a = { id: "bounded-vod", kind: "video" as const, name: "VOD.mp4", src: "vod.mp4", duration: 7200, hasAudio: true, hasVideo: true };
@@ -37,6 +40,102 @@ it("hears only a requested clip window and reuses that window without treating t
   await hearAsset(p, a.id, { from: 60, to: 80 });
   expect(decodeMono).toHaveBeenCalledTimes(2);
   expect(decodeMono).toHaveBeenLastCalledWith(a, 60, 80, 16000, expect.any(Function), expect.any(AbortSignal));
+});
+it("searches what was heard in every file, says which were not, and hears the rest when one fails", async () => {
+  const p = createProject();
+  const file = (id: string, more = {}) => ({ id, kind: "audio" as const, name: `${id}.wav`, src: `${id}.wav`, duration: 30, hasAudio: true, hasVideo: false, ...more });
+  p.assets = [file("talk"), file("broken"), file("other"), file("song", { role: "music" }), file("photo", { kind: "image", hasAudio: false })];
+  state.project = p;
+  expect(speechFiles(p.assets).map((a) => a.id)).toEqual(["talk", "broken", "other"]);
+  await hearAsset(p, "talk");
+  expect(await findSpeech("", { query: "we go" })).toEqual({
+    found: 1,
+    matches: [{ asset_id: "talk", name: "talk.wav", start: 24.7, end: 26.4, said: "Well, um, we go.", score: 1 }],
+    not_heard: [{ asset_id: "broken", name: "broken.wav", seconds: 30 }, { asset_id: "other", name: "other.wav", seconds: 30 }],
+  });
+  await expect(findSpeech("", { query: "we", assetId: "song" })).rejects.toThrow("no file with sound");
+  vi.mocked(decodeMono).mockRejectedValueOnce(new Error("unreadable"));
+  await hearFiles(notHeard(p.assets).map((w) => w.asset));
+  expect(notHeard(p.assets).map((w) => w.asset.id)).toEqual(["broken"]);
+});
+const recording = (more = {}) => ({ id: "a", kind: "audio" as const, name: "a.wav", src: "a.wav", duration: 60, hasAudio: true, hasVideo: false, ...more });
+const say = (text: string) => async (_pcm: unknown, at: number) => [{ text: ` ${text}.`, start: at + 2, end: at + 3 }];
+it("clips heard in another language leave the whole hearing as it was, in this session and the next", async () => {
+  const p = createProject();
+  p.assets = [recording()];
+  state.project = p;
+  await hearAsset(p, "a");
+  for (const from of [10, 40]) { vi.mocked(transcribePcm).mockImplementationOnce(say("hola")); await hearAsset(p, "a", { from, to: from + 5, language: "es" }); }
+  const whole = { found: 1, matches: [{ said: "Well, um, we go." }], not_heard: [] };
+  expect(await findSpeech("", { query: "go" })).toMatchObject(whole);
+  // The clip itself is read as it was asked for.
+  expect((await clipTranscript("", { assetId: "a", from: 10, to: 15 })).words.map((w) => w.text)).toEqual([" hola."]);
+  projectWork.open();
+  expect(await findSpeech("", { query: "go" })).toMatchObject(whole);
+});
+it("a file put in place of another is not searched by the old one's words", async () => {
+  const p = createProject();
+  p.assets = [recording()];
+  await hearAsset(p, "a");
+  state.project = { ...p, assets: [recording({ src: "other.wav" })] };
+  expect(await findSpeech("", { query: "go" })).toMatchObject({ found: 0, not_heard: [{ asset_id: "a", seconds: 60 }] });
+  // And back again (Undo).
+  state.project = p;
+  expect(await findSpeech("", { query: "go" })).toMatchObject({ found: 1, not_heard: [] });
+});
+it("the language changed while listening is the one it is heard in, and a wrong guess of an agent does not outlive Listen", async () => {
+  const p = createProject(), heardAs = () => vi.mocked(transcribePcm).mock.calls.map((c) => c[2].language);
+  p.assets = [recording()];
+  state.project = p;
+  vi.mocked(transcribePcm).mockImplementationOnce(async (_pcm, at) => { setSpeechLanguage("spanish"); return say("ola")(0, at); }).mockImplementationOnce(say("hola"));
+  await hearAsset(p, "a");
+  expect(heardAs()).toEqual([null, "spanish"]);
+  expect(await findSpeech("", { query: "hola" })).toMatchObject({ found: 1, not_heard: [] });
+  setSpeechLanguage("english");
+  expect(await findSpeech("", { query: "hola" })).toMatchObject({ found: 0, not_heard: [{ seconds: 60 }] });
+  vi.mocked(transcribePcm).mockImplementationOnce(say("allo"));
+  await hearAsset(p, "a", { to: 10, language: "french" });
+  await hearFiles(notHeard(p.assets).map((w) => w.asset));
+  expect(await findSpeech("", { query: "go" })).toMatchObject({ found: 1, not_heard: [] });
+  expect(heardAs().at(-1)).toBe(null);
+});
+it("a hearing canceled near its end keeps its minutes and goes on from there", async () => {
+  const p = createProject();
+  p.assets = [recording({ duration: 180 })];
+  state.project = p;
+  vi.mocked(transcribePcm).mockImplementationOnce(say("one")).mockImplementationOnce(say("two")).mockRejectedValueOnce(new Error("canceled"));
+  await expect(hearAsset(p, "a")).rejects.toThrow("canceled");
+  projectWork.open();
+  expect(await findSpeech("", { query: "two" })).toMatchObject({ found: 1, not_heard: [{ seconds: 60 }] });
+  vi.mocked(decodeMono).mockClear();
+  vi.mocked(transcribePcm).mockImplementationOnce(say("three"));
+  expect(await hearAsset(p, "a")).toMatchObject({ audio_seconds: 60, cached: false });
+  expect(vi.mocked(decodeMono).mock.calls.map((c) => [c[1], c[2]])).toEqual([[119, 180]]);
+  for (const word of ["one", "two", "three"]) expect(await findSpeech("", { query: word })).toMatchObject({ found: 1, not_heard: [] });
+});
+it("a file heard once is known in the next session", async () => {
+  const p = createProject();
+  p.assets = [recording()];
+  await hearAsset(p, "a");
+  // The next session, and another project: the file has another id there.
+  projectWork.open();
+  state.project = { ...p, assets: [{ ...p.assets[0], id: "b" }] };
+  vi.mocked(transcribePcm).mockClear();
+  expect(await findSpeech("", { query: "go" })).toMatchObject({ matches: [{ asset_id: "b", said: "Well, um, we go." }], not_heard: [] });
+  expect((await hearAsset(state.project, "b")).cached).toBe(true);
+  expect(transcribePcm).not.toHaveBeenCalled();
+  // Another language chosen: heard again.
+  setSpeechLanguage("spanish");
+  expect((await findSpeech("", { query: "go" })).not_heard).toHaveLength(1);
+  setSpeechLanguage("english");
+});
+it("a long file's progress runs once, from its beginning to its end", async () => {
+  const p = createProject();
+  p.assets = [{ id: "long", kind: "audio", name: "long.wav", src: "long.wav", duration: 180, hasAudio: true, hasVideo: false }];
+  for (let minute = 0; minute < 3; minute++) vi.mocked(transcribePcm).mockImplementationOnce(async (_pcm, _at, _hear, onProgress) => { onProgress({ stage: "transcribing", progress: 0.5 }); return []; });
+  const seen: number[] = [];
+  await hearAsset(p, "long", {}, undefined, (s) => seen.push(+s.progress.toFixed(2)));
+  expect(seen).toEqual([0.17, 0.5, 0.83]);
 });
 it("get_transcript and filler removal share a clip-window hearing, including ' um,'", async () => {
   projectWork.open();
@@ -220,7 +319,7 @@ it("hears a long source in bounded overlapping windows and drops words on sessio
   expect(vi.mocked(decodeMono).mock.calls.every(c => c[2] - c[1] <= 62)).toBe(true);
   const count = vi.mocked(decodeMono).mock.calls.length;
   expect((await hearAsset(p, asset.id)).cached).toBe(true);
-  projectWork.close(); projectWork.open();
+  projectWork.close(); projectWork.open(); kept.clear();
   expect((await hearAsset(p, asset.id)).cached).toBe(false);
   expect(decodeMono).toHaveBeenCalledTimes(count * 2);
 });

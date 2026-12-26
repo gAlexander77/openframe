@@ -26,7 +26,7 @@ const RUN: Record<ToolId, () => Promise<unknown>> = {
   silences: () => removeSilences(undefined, card().silences),
   fillers: () => {
     const on = targetFor("fillers"); // The card's models know only English.
-    return removeFillers(undefined, typeof on !== "string" && heardAsEnglish(on.asset.id) ? card().fillers : {});
+    return removeFillers(undefined, typeof on !== "string" && heardAsEnglish(on.asset) ? card().fillers : {});
   },
   scenes: () => splitScenes(undefined, card().scenes),
   beats: () => markBeats(undefined, card().beats),

@@ -65,7 +65,7 @@ open your project and edit it while you watch. Each change is named at the
 top of the window, marked **AI agent** with the robot icon. Every change is
 one undo away.
 
-The agent works through the same 156 tools for everything:
+The agent works through the app's own commands for everything:
 - **Building:** import, cut, title, color, keyframes, sound and voice.
 - **Checking:** contact sheets and frame previews to look at its own work,
   and a design check for sizes, contrast, safe areas and the TikTok and

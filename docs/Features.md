@@ -1154,8 +1154,14 @@ element rows stay private, and captions stay on top.
   Delete to cut them with the pause around them, gaps closed, one undo
   step; click a word to go there; the word under the playhead lights up.
   Pieces of a cut clip read on without hearing it again. Agents:
-  `get_transcript` then `cut_ranges`. The words are kept for the session,
-  not in the project; clips with a speed curve or reversed are left out.
+  `get_transcript` then `cut_ranges`. The words are kept on this computer by
+  file, not in the project; clips with a speed curve or reversed are left out.
+- **Search the footage** (the Media search): type a word, and under the files
+  with that name are the sentences that say it, in every file heard so far,
+  and the shot log moments that show it. A click opens the Source monitor
+  there, In and Out set. **Listen to N files** hears the rest, once for each
+  file whatever project it is in. Agents: `get_transcript` with `query`
+  ([[ADR-189 Footage is searched by what is said in it, and heard once]]).
 - **Counting titles** (`add_counter`, `set_counter`; Final Cut's Counting
   generator, After Effects' Numbers): a title whose `{n}` runs from one
   number to another and then holds: a statistic counting up, a price, a
@@ -1916,7 +1922,7 @@ Three doors, one engine ([[Automation]]):
   Every answer names the tool set it came from, so the stdio bridge tells
   a connected client (`notifications/tools/list_changed`) when a newer
   build brings other tools; over HTTP the client reconnects ([[Automation]]).
-  A client is offered **98 tools** and `call_tool` for every other, about
+  A client is offered **99 tools** and `call_tool` for every other, about
   52,000 tokens where the list of 207 cost 76,700. One tool does what
   several did (`edit_track`, `set_picture`, `set_color`, `set_sound`,
   `set_keyframes`, `edit_markers`, `set_clip`, `pin_to_footage`,

@@ -2,7 +2,7 @@
 // source seconds; deleting words cuts their time with cut_ranges. Pure.
 
 import type { Range } from "./analysis/silence";
-import { monotonicWords, type Word } from "./captions";
+import { monotonicWords, SENTENCE_END, writeOut, type Word } from "./captions";
 import { clipEnd, framesForSource, isTimed, sourceOffset, sourceRange, sourceTimeAt, type TimedClip } from "./project/ops";
 import { assetsOf, trackRole } from "./audioRoles";
 import { secondsToFrames } from "./time";
@@ -105,10 +105,13 @@ export interface Heard {
   spans: Range[];
 }
 
-/** The part of [from, to) not yet transcribed, or null when all of it is. */
+/** What is left of [from, to) from the first second not yet transcribed, or
+ * null when all of it is.
+ * shortcut: a stretch heard further on is heard again; upgrade to a list of
+ * gaps if people meet it. */
 export function missing(h: Heard | undefined, from: number, to: number): Range | null {
-  const s = h?.spans.find((r) => r.start <= from + 1e-3 && r.end >= to - 1e-3);
-  return s ? null : { start: from, end: to };
+  const s = h?.spans.find((r) => r.start <= from + 1e-3 && r.end > from);
+  return s && s.end >= to - 1e-3 ? null : { start: Math.max(from, s?.end ?? from), end: to };
 }
 
 /** Add newly heard words for [from, to): words already inside the span are
@@ -207,14 +210,14 @@ export function sentencesOf(words: Word[]): Sentence[] {
   let cur: Word[] = [];
   const said = saidTo;
   const flush = () => {
-    if (cur.length) out.push({ text: cur.map((w) => w.text.trim()).join(" ").replace(/\s+([,.!?;:])/g, "$1"), start: +cur[0].start.toFixed(2), end: +said(cur[cur.length - 1]).toFixed(2) });
+    if (cur.length) out.push({ text: writeOut(cur).text, start: +cur[0].start.toFixed(2), end: +said(cur[cur.length - 1]).toFixed(2) });
     cur = [];
   };
   words.forEach((w, i) => {
     if (!w.text.trim()) return;
     cur.push(w);
     const next = words[i + 1];
-    if (/[.!?…]["')\]]?$/.test(w.text.trim()) || (next && next.start - said(w) >= 0.7)) flush();
+    if (SENTENCE_END.test(w.text.trim()) || (next && next.start - said(w) >= 0.7)) flush();
   });
   flush();
   out.forEach((s, i) => { if (out[i + 1]) s.pause_after = +Math.max(0, out[i + 1].start - s.end).toFixed(2); });

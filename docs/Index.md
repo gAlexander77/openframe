@@ -639,6 +639,9 @@ Every non-obvious choice gets a short Architecture Decision Record in
 - [[ADR-180 Saving battery is a choice made before the window opens]] - the slower graphics chip by choice, and why that is a file.
 - [[ADR-181 A blocked camera can be asked for again]] - what a refused camera or microphone says, and how sharp a screen recording is.
 - [[ADR-182 HDR footage is converted as it leaves the decoder]] - one place for HLG and PQ, and the curve that keeps skin as recorded.
+- [[ADR-184 Reduce noise keeps the voice, whatever is behind it]] - a small model beside the old rule, what it does to words, and why two channels are cleaned as sum and difference.
+- [[ADR-185 A picture is repaired from its own frames, inside its own frame]] - grain, lens, pumping light and one color by itself, and what each costs a frame.
 - [[ADR-186 A pinned title can grow with its subject, and a dissolve ends the shot]] - size and angle by choice, and how a dissolve is told from movement.
 - [[ADR-187 The export dialog makes the other shapes too]] - one folder asked for once, and why it is the desktop's.
 - [[ADR-188 Captions hear which language is spoken, and can translate it]] - why "Detect automatically" always wrote English, and what a translation is worth in each language.
+- [[ADR-189 Footage is searched by what is said in it, and heard once]] - one field for names, speech and shots, and how a recording is known again.

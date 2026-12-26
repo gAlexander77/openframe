@@ -397,6 +397,15 @@ folder's files; the heart beside the view buttons shows **Favorites only**.
 controls but only shows audio files. Stickers remain in their separate tab.
 Before anything is imported, the tab shows only Import (and Record).
 
+**Find a moment by what is said.** Type a word in the search. Under the files
+with that name you see the sentences that say it, with the file and the time.
+Click one to open it in the Source monitor, already marked, and add it. Files
+nobody has listened to yet are counted on a button, **Listen to 12 files**. It
+runs on this computer, and each recording is heard only once, also when you use
+it in another project. Choose the language people speak in **Captions** first if
+it is not English. Put words in "quotes" to find them side by side. Videos with a
+shot log are searched for what they show as well.
+
 The library's tabs are one row of names, most used first: Media, Audio,
 Text, Captions, AI tools, Effects, Transitions, Stickers, Filters and
 Adjustment. The row shows as many as fit. **More**, at its end, lists the

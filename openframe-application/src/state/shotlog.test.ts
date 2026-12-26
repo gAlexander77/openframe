@@ -94,7 +94,7 @@ it("reads the clip source window and searches all disk logs without starting spe
   await shotLogJobAnswer(analyzeFootage("a"));
   const text = await shotLogTool("get_shot_log", { clip_id: "clip" });
   expect(text).toContain("00:16.00"); expect(text).not.toContain("00:00.00");
-  expect(cachedAssetWords).toHaveBeenCalledWith("a", 16, 24);
+  expect(cachedAssetWords).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), 16, 24);
   const json = await shotLogTool("get_shot_log", { asset_id: "a", from: 0, to: 8, format: "json", speech: false }) as ShotLog;
   expect(json.moments).toHaveLength(1);
   memoryOwners.endSession();

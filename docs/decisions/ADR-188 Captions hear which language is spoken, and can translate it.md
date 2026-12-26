@@ -66,6 +66,17 @@ in the same step as the language:
 | One line of 3 s in 24 s of music | 0 of 130 | 1 of 130 | 7 of 10 |
 | Speech of 1.5 s alone | 56 of 130 | 61 of 130 | 2 of 10 |
 
+**The library could listen for ever.** Whisper writes times between its words, and
+goes on from the last one. OpenAI's own decoder forbids a time earlier than the one
+before it; the library leaves the rule out. The last 8 s of an Arabic recording, heard
+as Chinese, closed its first segment where it had opened, at 0.00, and began again
+there: no error, no end, and everything else waiting for the model. Other stretches
+wrote one word until there was no room left, 42 s of work for 6 s of sound.
+
+**Chinese, Japanese and Thai came out with spaces.** The words are given in pieces
+there, and the pieces were joined as English words are: "公 园 里". It was in captions,
+in transcripts and in what the search looked through.
+
 ## Decision
 
 **The app asks for the language itself.** The first thing Whisper writes is a
@@ -93,6 +104,20 @@ follow. Voices made by the app are heard as English, which they are.
 **Translate to English is a switch, with the larger model only.** The tab says that it is
 a first draft and names the languages where it often gets the meaning wrong. A translation
 is not kept as the file's transcript: cutting by words needs the words that were said.
+
+**Two rules while it writes** (`lib/whisperRules.ts`): a time never goes back and no
+segment is without length, and a word or phrase said eight times in a row ends the
+stretch. One that goes on from itself more often than it has seconds is ended too.
+The recording that never ended takes 22 s, and the stretch of one word 6 s instead of
+42. In 72 recordings of the table above, six in each language but English, every text
+is letter for letter what it was.
+
+**One function writes words out** (`writeOut` in `lib/captions.ts`), for captions,
+transcripts, the search and agents. It puts a space where the language has one, and
+joins a Latin name that came in pieces. Sentences also end at 。！？؟ and ।, and a
+Chinese or Japanese letter counts as two when a line is measured. Where nothing parts
+the words, a caption has no word times and no word highlight: a highlight could not say
+which letters it means.
 
 ## Consequences
 

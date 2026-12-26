@@ -11,7 +11,7 @@
 // box over footage is flagged as a risk instead, and the answer says why.
 // Loudness is left to measure_loudness and export.
 
-import { captionReading } from "./captions";
+import { captionReading, readingLength } from "./captions";
 import { isRoll } from "./credits";
 import { enlargement, type Enlargement, layerBox, TITLE_SAFE, titleZone, VERTICAL_SAFE } from "./align";
 import { minTextSize } from "./brandKit";
@@ -543,8 +543,6 @@ export function captionRuns(caps: CaptionShown[]): CaptionShown[][] {
   return out;
 }
 
-const shownChars = (text: string) => text.replace(/\s+/g, " ").trim().length;
-
 /** A side of a tall frame the apps draw over (VERTICAL_SAFE). */
 type Zone = "bottom" | "right" | "top" | "left";
 /** A box in fractions of the frame from its center (x right, y down). */
@@ -798,7 +796,7 @@ export function checkProject(p: Project, kind: CheckKind = "any", measured: Meas
 
   for (const run of runs) {
     const seconds = run.at(-1)!.end - run[0].start;
-    const cps = shownChars(run.map((c) => c.text).join(" ")) / Math.max(seconds, 1e-3);
+    const cps = readingLength(run.map((c) => c.text).join(" ")) / Math.max(seconds, 1e-3);
     if (cps > 20) add({ rule: "caption_too_fast", level: "warning", clip_id: run[0].id, clip_ids: run.map((c) => c.id), at: +run[0].start.toFixed(2), message: `${run.length} captions shown a few words at a time read ${cps.toFixed(0)} characters a second over ${seconds.toFixed(2)} s, ${+run[0].start.toFixed(2)}-${+run.at(-1)!.end.toFixed(2)} s (keep a line under 20 a second)`, fix: "fewer words, or the captions held longer (trim_clip), or the voice read slower (retake_voiceover words_per_second)" });
   }
 
