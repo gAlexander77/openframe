@@ -32,6 +32,7 @@ const any = (xs: readonly string[]) => `<${xs.join("|")}>`;
 const visual = (c: Clip) => "transform" in c;
 const graded = (c: Clip) => "adjust" in c;
 const sound = (c: Clip) => "volume" in c;
+const filmed = (c: Clip) => c.type === "video";
 const picture = (c: Clip) => c.type === "video" || c.type === "image";
 
 const ROWS: Row[] = [
@@ -61,6 +62,8 @@ const ROWS: Row[] = [
   { path: `mask.<number>.${any(MASK_PARAMS)}`, stored: new RegExp(`^moreMasks\\.[^.]+\\.(?:${MASK_PARAMS.join("|")})$`), on: (c) => masksOf(c).length > 1 },
   { path: `chromaKey.${any(CHROMA_PARAMS)}`, on: picture, needs: (c) => ("chromaKey" in c && c.chromaKey ? null : "it has no chroma key: remove_background color first") },
   { path: `lumaKey.${any(LUMA_PARAMS)}`, on: picture, needs: (c) => ("lumaKey" in c && c.lumaKey ? null : "it has no luma key: remove_background luma first") },
+  { path: "lens.amount", on: filmed, needs: (c) => ("lens" in c && c.lens ? null : "it has no lens correction: set_picture lens first") },
+  { path: "denoise.amount", on: filmed, needs: (c) => ("denoise" in c && c.denoise ? null : "it has no noise reduction: set_picture noise_reduction first") },
   { path: `shape.${any(SHAPE_PARAMS)}`, on: (c) => c.type === "color" && !!c.shape },
   // A wiggle's keys shake only a target it wiggles (set_wiggle makes one).
   {

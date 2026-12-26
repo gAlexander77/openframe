@@ -12,6 +12,7 @@ import { gaussian, steadyPoint } from "./analysis/stabilize";
 import { thin } from "./analysis/track";
 import { pictureAspect, type Region } from "./align";
 import { paramAt } from "./keyframes";
+import { lensShape, toFilmed, toStraight } from "./lens";
 import { maskHandles, maskPath, maskReach } from "./mask";
 import { getAsset, updateClip } from "./project/ops";
 import type { AdjustmentClip, Clip, Id, Keyframe, Mask, Project, VideoClip, VisualClip } from "./project/types";
@@ -38,15 +39,16 @@ export interface Path {
 }
 
 /** Where a layer's picture is placed: what onCanvas and inSource read. With
- * its source, points are carried through its stabilization too. */
+ * its source, points are carried through its stabilization and lens correction too. */
 export type Placed = Pick<Layer, "x" | "y" | "scale" | "scaleY" | "rotation" | "flipX" | "flipY"> & Partial<Pick<Layer, "source">>;
 
-const steadyOf = (l: Placed) => (l.source?.kind === "video" ? l.source.steady : undefined);
+const videoOf = (l: Placed) => (l.source?.kind === "video" ? l.source : undefined);
 
 /** Canvas pixels of a point of the clip's picture (fractions of its
  * uncropped source), as `layer` places it. */
 export function onCanvas(p: Project, c: VisualClip, layer: Placed, u: number, v: number) {
-  const { w, h } = fittedSize(p, c), steady = steadyOf(layer);
+  const { w, h } = fittedSize(p, c), { steady, lens } = videoOf(layer) ?? {};
+  if (lens) ({ u, v } = toStraight(lensShape(lens, w / h), u, v));
   const at = steady ? steadyPoint(steady, u, v) : { x: u, y: v };
   const lx = (at.x - 0.5) * w * layer.scale * (layer.flipX ? -1 : 1);
   const ly = (at.y - 0.5) * h * (layer.scaleY ?? layer.scale) * (layer.flipY ? -1 : 1);
@@ -61,8 +63,8 @@ export function inSource(p: Project, c: VisualClip, layer: Placed, x: number, y:
   const rad = (layer.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
   const lx = cos * dx + sin * dy, ly = -sin * dx + cos * dy;
   const u = 0.5 + lx / (w * layer.scale * (layer.flipX ? -1 : 1)), v = 0.5 + ly / (h * (layer.scaleY ?? layer.scale) * (layer.flipY ? -1 : 1));
-  const s = steadyOf(layer);
-  return s ? { u: s[0] * u + s[1] * v + s[4], v: s[2] * u + s[3] * v + s[5] } : { u, v };
+  const { steady: s, lens } = videoOf(layer) ?? {}, at = s ? { u: s[0] * u + s[1] * v + s[4], v: s[2] * u + s[3] * v + s[5] } : { u, v };
+  return lens ? toFilmed(lensShape(lens, w / h), at.u, at.v) : at;
 }
 
 /** The picture the masks of `c` sit on at frame f (lib/mask.ts: fractions

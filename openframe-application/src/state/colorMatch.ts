@@ -1,4 +1,5 @@
 import { sampleColorFrames } from "./autoColor";
+import { isHueCurve, type Curves } from "../lib/curves";
 import { colorMatch, matchFrames } from "../lib/colorMatch";
 import { commandLabel } from "../lib/commandLabels";
 import { LockedTrackError } from "../lib/commands";
@@ -8,6 +9,10 @@ import type { Clip, ImageClip, Project, VideoClip } from "../lib/project/types";
 import { projectWork } from "./projectWork";
 import { dismiss, toast, updateToast } from "./toast";
 import { store } from "./store";
+
+/** The luma curve and the curves over the hue are a look of the clip's own, not
+ * the balance that is matched. */
+const kept = (c: Curves | undefined) => Object.fromEntries(Object.entries(c ?? {}).filter(([ch]) => ch === "luma" || isHueCurve(ch)));
 
 let running: AbortController | null = null;
 export const cancelColorMatch = () => running?.abort();
@@ -58,7 +63,7 @@ export async function matchColor(ids: string | string[], options: { referenceCli
     store.edit(commandLabel("match_color", {}), q => results.reduce((next, result) => updateClip(next, result.clip_id, c => {
       if (!("adjust" in c)) return c;
       const keyframes = Object.fromEntries(Object.entries(c.keyframes ?? {}).filter(([key]) => !key.startsWith("adjust.") && !key.startsWith("effects.")));
-      return { ...c, filter: undefined, effects: [], keyframes, adjust: { ...DEFAULT_ADJUST, saturation: result.saturation, curves: { ...result.curves, ...(c.adjust.curves?.luma ? { luma: c.adjust.curves.luma } : {}) } } } as Clip;
+      return { ...c, filter: undefined, effects: [], keyframes, adjust: { ...DEFAULT_ADJUST, saturation: result.saturation, curves: { ...result.curves, ...kept(c.adjust.curves) } } } as Clip;
     }), q));
     return { targets: results, note: "Mean R/G/B difference in 8-bit levels before and after the sampled match. Clipped extremes are protected; different subjects may retain different means." };
   } finally {

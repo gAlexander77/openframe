@@ -112,6 +112,8 @@ inside no longer lurch at it, and take 5 to 7% of zoom where the old code took
   there is no room left to hide its start and stop.
 - The smoothing is on the main thread: 0.1 s for ten minutes, 0.9 s when the
   whole clip is at the cap.
+- A split leaves each piece its own frames' moves and five seconds beside them
+  ([[ADR-185 A picture is repaired from its own frames, inside its own frame]]).
 - One motion for the whole picture: a rolling shutter's skew, a wide lens's
   bend and parallax remain. No truly handheld footage was at hand; the shake
   measured here is synthesized on real frames.

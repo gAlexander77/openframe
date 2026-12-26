@@ -1,7 +1,8 @@
 // Optical flow (ADR-163): the picture between two frames, drawn by moving
 // pixels along the motion measured between them, on the GPU. The motion of a
 // pair is measured once and kept while the pair is on screen; each moment
-// between them is then one short set of passes.
+// between them is then one short set of passes. The same motions line a frame
+// up with those around it, to average their noise away (ADR-185).
 import { FLOW_PROGRAMS } from "./flowShaders";
 
 /** 8-bit RGBA, half-float RGBA, or a source picture's upload. */
@@ -21,6 +22,8 @@ export interface FlowFrames {
   a: object;
   b: object;
   images: [TexImageSource, TexImageSource];
+  /** Their noise is taken out first. */
+  noisy?: [Noisy, Noisy];
   /** Their background mattes, moved with the picture. */
   mattes?: [TexImageSource, TexImageSource];
 }
@@ -30,7 +33,20 @@ export interface FlowFrames {
  * frame, w whether it is hidden there (1) or in front (-1). fa, fb: the
  * pictures they came from. doubt: the regions that cannot be followed. */
 interface Motion { ab: Tex; ba: Tex; fa: Tex; fb: Tex; doubt: Tex; w0: number; h0: number }
-interface Pair { a: object; b: object; pics: [Tex, Tex]; mattes?: [Tex, Tex]; motion: Motion; w?: number; out: Tex[]; used: number }
+
+/** A frame of a file: the same object is the same picture. `light` is
+ * deflicker's gain. */
+export interface Pic { image: ImageBitmap; light: number }
+/** A frame between the two before and the two after it in the file (null: there
+ * is none), and how strong the noise is: its deviation, 0 to 1. */
+export interface Noisy { frames: (Pic | null)[]; strength: number }
+interface Seen { tex: Tex; features: Tex[]; used: number }
+interface Step { a: object; b: object; ab: Tex; ba: Tex; used: number }
+interface Clean { image: ImageBitmap; how: string; out: Tex; used: number }
+/** What a cleaned picture depends on besides its frame. */
+const howOf = ({ frames, strength }: Noisy) => [strength, ...frames.map((f) => f?.light ?? 0)].join();
+
+interface Pair { a: object; b: object; clean?: string; pics: [Tex, Tex]; mattes?: [Tex, Tex]; motion: Motion; w?: number; out: Tex[]; used: number }
 
 const sizeOf = (i: TexImageSource): [number, number] =>
   typeof VideoFrame !== "undefined" && i instanceof VideoFrame ? [i.displayWidth, i.displayHeight] : [(i as ImageBitmap).width, (i as ImageBitmap).height];
@@ -42,6 +58,10 @@ export class FrameFlow {
   private all = new Set<Tex>();
   private idle: Tex[] = [];
   private pairs: Pair[] = [];
+  /** Noise reduction's frames, the motions between them, and its pictures. */
+  private seen = new Map<object, Seen>();
+  private steps: Step[] = [];
+  private cleaned: Clean[] = [];
   private tick = 0;
 
   /** Whether this context can hold motions at all (half-float targets). */
@@ -70,11 +90,15 @@ export class FrameFlow {
   /** The picture `w` (0..1) of the way from a to b, and its matte. The
    * textures are this class's own and hold until the next draw of the pair. */
   draw(f: FlowFrames, w: number): { picture: WebGLTexture; matte?: WebGLTexture } {
-    let p = this.pairs.find((x) => x.a === f.a && x.b === f.b && !!x.mattes === !!f.mattes);
+    const pictures = f.noisy?.map((n) => this.clean(n)) as [Tex, Tex] | undefined;
+    // Motion is measured on their mipmaps.
+    for (const t of pictures ?? []) this.shrink(t, "blurred");
+    const clean = f.noisy?.map(howOf).join();
+    let p = this.pairs.find((x) => x.a === f.a && x.b === f.b && x.clean === clean && !!x.mattes === !!f.mattes);
     if (!p) {
-      const pics: [Tex, Tex] = [this.upload(f.images[0]), this.upload(f.images[1])];
+      const pics: [Tex, Tex] = pictures ?? [this.upload(f.images[0]), this.upload(f.images[1])];
       const mattes: [Tex, Tex] | undefined = f.mattes && [this.upload(f.mattes[0]), this.upload(f.mattes[1])];
-      this.pairs.push((p = { a: f.a, b: f.b, pics, mattes, motion: this.measure(...pics), out: [], used: 0 }));
+      this.pairs.push((p = { a: f.a, b: f.b, clean, pics, mattes, motion: this.measure(...pics), out: [], used: 0 }));
     }
     p.used = this.tick;
     if (p.w !== w) {
@@ -85,14 +109,91 @@ export class FrameFlow {
     return { picture: p.out[0].tex, matte: p.out[1]?.tex };
   }
 
+  /** The middle frame with its noise averaged away: each neighbor is moved onto
+   * it along its motion, and counts where it then shows the same. Held until
+   * a frame is drawn without it. */
+  clean(noisy: Noisy): Tex {
+    const { frames, strength } = noisy, gl = this.gl, mid = frames[2]!, how = howOf(noisy);
+    // The same sample twice (past the file's end) is one frame.
+    const pics = frames.map((f, i) => (f && (i === 2 || f.image !== mid.image) && frames.findIndex((g) => g?.image === f.image) === i ? this.look(f.image) : null));
+    const step = (i: number) => (pics[i] && pics[i + 1] ? this.step(frames[i]!.image, frames[i + 1]!.image, pics[i]!, pics[i + 1]!) : null);
+    const steps = [0, 1, 2, 3].map(step);
+    let c = this.cleaned.find((x) => x.image === mid.image && x.how === how);
+    if (!c) {
+      gl.bindVertexArray(this.quad);
+      gl.disable(gl.BLEND);
+      const u_0 = pics[2]!.tex, [full, half = full] = pics[2]!.features, { w: w0, h: h0 } = full;
+      const has = [!!steps[2], !!steps[1], !!(steps[2] && steps[3]), !!(steps[1] && steps[0])];
+      const [u_1, u_2, u_3, u_4] = [3, 1, 4, 0].map((i, k) => (has[k] ? pics[i]!.tex : u_0));
+      const none = half; // any texture: what it moves is not counted
+      const [u_fa, u_fb, u_ga, u_gb] = [steps[2]?.ab, steps[1]?.ba, steps[3]?.ab, steps[0]?.ba].map((t) => t ?? none);
+      const noise = (u: Loc) => {
+        gl.uniform1f(u("u_var"), strength * strength);
+        gl.uniform4fv(u("u_light"), [3, 1, 4, 0].map((i) => (frames[i]?.light ?? 1) / mid.light));
+      };
+      const align = (a: Tex, b: Tex, chain: boolean) => this.pass("align", half.w, half.h, "half", { u_0, u_1: a, u_2: b, u_fa, u_fb, u_ga, u_gb }, (u) => {
+        noise(u);
+        gl.uniform1i(u("u_chain"), chain ? 1 : 0);
+        gl.uniform2f(u("u_inv0"), 1 / w0, 1 / h0);
+        gl.uniform1f(u("u_lod"), Math.max(1, Math.log2(Math.max(u_0.w, u_0.h) / MEASURE_SIDE)));
+        gl.uniform1i(u("u_tries"), 98);
+      });
+      const u_near = align(u_1, u_2, false), u_far = align(u_3, u_4, true), all = { u_0, u_1, u_2, u_3, u_4, u_near, u_far };
+      const u_w = this.pass("alike", Math.ceil(u_0.w / 2), Math.ceil(u_0.h / 2), "rgba8", all, (u) => {
+        noise(u);
+        gl.uniform4fv(u("u_has"), has.map(Number));
+        gl.uniform1i(u("u_tries"), 9);
+      });
+      const u_sum = this.pass("gather", u_0.w, u_0.h, "half", { ...all, u_w }, noise);
+      const out = this.pass("finish", u_0.w, u_0.h, "half", { u_0, u_sum }, (u) => { noise(u); gl.uniform1i(u("u_tries"), 25); }, true);
+      this.free(u_near, u_far, u_w, u_sum);
+      this.cleaned.push((c = { image: mid.image, how, out, used: 0 }));
+    }
+    c.used = this.tick;
+    this.shrink(c.out, "plain");
+    return c.out;
+  }
+
+  /** A frame on the GPU, and the pictures its motion is measured on. */
+  private look(image: ImageBitmap): Seen {
+    let s = this.seen.get(image);
+    if (!s) {
+      const tex = this.upload(image);
+      this.gl.bindVertexArray(this.quad);
+      this.gl.disable(this.gl.BLEND);
+      this.seen.set(image, (s = { tex, features: this.features(tex), used: 0 }));
+    }
+    s.used = this.tick;
+    return s;
+  }
+
+  /** The motions between two frames in a row, both ways, on quarter size: with
+   * align's correction they line frames up as well as the finest, in a third
+   * of the time. */
+  private step(a: object, b: object, from: Seen, to: Seen): Step {
+    let s = this.steps.find((x) => x.a === a && x.b === b);
+    if (!s) {
+      const l = Math.min(2, from.features.length - 1);
+      this.steps.push((s = { a, b, ab: this.oneWay(from.features, to.features, l), ba: this.oneWay(to.features, from.features, l), used: 0 }));
+    }
+    s.used = this.tick;
+    return s;
+  }
+
   /** After a frame is drawn: let go of pairs it did not show, and of
    * textures nothing has taken for a while. */
   sweep() {
     this.pairs = this.pairs.filter((p) => {
       if (p.used === this.tick) return true;
-      this.free(...p.pics, ...(p.mattes ?? []), p.motion.ab, p.motion.ba, p.motion.fa, p.motion.fb, p.motion.doubt, ...p.out);
+      this.free(...(p.clean === undefined ? p.pics : []), ...(p.mattes ?? []), p.motion.ab, p.motion.ba, p.motion.fa, p.motion.fb, p.motion.doubt, ...p.out);
       return false;
     });
+    this.cleaned = this.cleaned.filter((c) => c.used === this.tick || (this.free(c.out), false));
+    this.steps = this.steps.filter((s) => s.used === this.tick || (this.free(s.ab, s.ba), false));
+    for (const [id, s] of this.seen) if (s.used !== this.tick) {
+      this.free(s.tex, ...s.features);
+      this.seen.delete(id);
+    }
     this.tick++;
     this.idle = this.idle.filter((t) => this.tick - t.idle < KEEP_IDLE || (this.drop(t), false));
   }
@@ -101,6 +202,8 @@ export class FrameFlow {
     const gl = this.gl;
     for (const t of this.all) this.drop(t);
     this.pairs = this.idle = [];
+    this.steps = this.cleaned = [];
+    this.seen.clear();
     if (this.depth) gl.deleteRenderbuffer(this.depth.rb);
     this.depth = null;
     gl.deleteVertexArray(this.quad);
@@ -109,10 +212,24 @@ export class FrameFlow {
 
   // ---- GL plumbing ---------------------------------------------------------------
 
+  /** How a texture with mipmaps is read where it is drawn smaller: from them, or
+   * as the compositor reads any picture, so a clip is as sharp with its noise
+   * taken out as without. */
+  private shrink(t: Tex, how: "blurred" | "plain") {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, how === "plain" ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR);
+  }
+
   private make(w: number, h: number, kind: Kind, mips = false): Tex {
     const gl = this.gl;
     const i = this.idle.findIndex((t) => t.w === w && t.h === h && t.kind === kind && t.mips === mips);
-    if (i >= 0) return this.idle.splice(i, 1)[0];
+    if (i >= 0) {
+      const [t] = this.idle.splice(i, 1);
+      if (mips) this.shrink(t, "blurred");
+      return t;
+    }
     const tex = gl.createTexture()!;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);

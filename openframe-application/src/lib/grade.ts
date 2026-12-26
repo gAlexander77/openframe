@@ -4,7 +4,7 @@
 // src/engine/shaders.ts mirrors these functions line for line; tests pin
 // the math here and the color drive compares the viewer against it.
 
-import { applyCurves, cleanCurve, CURVE_CHANNELS, isIdentityCurves, type Curves } from "./curves";
+import { applyCurves, bakeHueCurves, cleanCurve, cleanHueCurve, CURVE_CHANNELS, HUE_CURVES, isIdentityCurves, isLevelCurve, readHueCurves, type Curves } from "./curves";
 import { paramAt } from "./keyframes";
 import { applyLut, type Lut } from "./lut";
 import { cleanColorize, colorizeTint } from "./colorize";
@@ -62,16 +62,21 @@ export function bandsAt(hueDeg: number): { a: number; b: number; t: number } {
   return { a, b: (a + 1) % 8, t };
 }
 
+/** The most a curve over the hue turns one, in degrees. */
+export const HUE_CURVE_RANGE = 60;
+
 /** Apply HSL shifts given as 24 numbers (hue, saturation, lightness per band
- * in HSL_BANDS order, each -1..1). Near-gray pixels have no reliable hue, so
+ * in HSL_BANDS order, each -1..1) and the baked curves over the hue, which add
+ * up. Near-gray pixels have no reliable hue, so
  * the effect fades out below 15% chroma. */
-export function applyHsl(c: Rgb, shifts: ArrayLike<number>): Rgb {
+export function applyHsl(c: Rgb, shifts?: ArrayLike<number>, hues?: Uint8Array): Rgb {
   const chroma = Math.max(...c) - Math.min(...c);
   const m = smooth(0, 0.15, chroma);
   if (m <= 0) return c;
   const hsl = rgbToHsl(c);
   const { a, b, t } = bandsAt(hsl[0] * 360);
-  const adj = [0, 1, 2].map((i) => (shifts[a * 3 + i] * (1 - t) + shifts[b * 3 + i] * t) * m);
+  const [sat, turn, luma] = hues ? readHueCurves(hues, hsl[0]) : [0, 0, 0];
+  const adj = [turn * (HUE_CURVE_RANGE / HSL_HUE_RANGE), sat, luma].map((v, i) => (v + (shifts ? shifts[a * 3 + i] * (1 - t) + shifts[b * 3 + i] * t : 0)) * m);
   const h = (((hsl[0] + (adj[0] * HSL_HUE_RANGE) / 360) % 1) + 1) % 1;
   const s = clamp01(hsl[1] * (1 + adj[1]));
   const l = adj[2] >= 0 ? hsl[2] + (1 - hsl[2]) * adj[2] * 0.5 : hsl[2] * (1 + adj[2] * 0.5);
@@ -159,6 +164,8 @@ export interface GradeParams {
   hsl?: number[];
   wheels?: WheelParams;
   curves?: Curves;
+  /** The curves over the hue, when one of them changes anything. */
+  hues?: Curves;
   lut?: { src: string; intensity: number };
   /** Colorize (ADR-105): the color as straight RGB, the amount 0..1. */
   colorize?: { rgb: [number, number, number]; amount: number };
@@ -188,6 +195,7 @@ export function resolveGrade(p: Project, clip: Graded, r: number): GradeParams |
     if (any) out.wheels = w;
   }
   if (g.curves && !isIdentityCurves(g.curves)) out.curves = g.curves;
+  if (g.curves && HUE_CURVES.some((ch) => !isLevelCurve(g.curves![ch]))) out.hues = g.curves;
   if (g.lut) {
     const file = p.luts?.find((l) => l.id === g.lut!.id);
     const intensity = Math.max(0, Math.min(1, paramAt(clip, "adjust.lut.intensity", r)));
@@ -198,11 +206,19 @@ export function resolveGrade(p: Project, clip: Graded, r: number): GradeParams |
     const amount = Math.max(0, Math.min(1, paramAt(clip, "adjust.colorize.amount", r))) * (tint?.alpha ?? 0);
     if (tint && amount > 0) out.colorize = { rgb: tint.rgb, amount };
   }
-  return out.hsl || out.wheels || out.curves || out.lut || out.colorize ? out : undefined;
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** CPU reference of the shader's grade stage: LUT, curves, wheels, HSL. */
 export const gradeRgb = (rgb: Rgb, g: GradeParams, lut?: Lut, curveTable?: Uint8Array): Rgb => gradeStages(rgb, g, lut, curveTable).map(clamp01) as Rgb;
+
+/** A LUT asks for 35,937 colors of one grade: its table is baked once. */
+const tables = new WeakMap<Curves, Uint8Array>();
+const hueTable = (c: Curves) => {
+  let t = tables.get(c);
+  if (!t) tables.set(c, (t = bakeHueCurves(c)));
+  return t;
+};
 
 /** The same before the clamp, as the fade that follows it in the shader
  * gets it: a highlight past white still fades from where it is. */
@@ -215,7 +231,7 @@ export function gradeStages(rgb: Rgb, g: GradeParams, lut?: Lut, curveTable?: Ui
   }
   if (curveTable) c = applyCurves(curveTable, c.map(clamp01) as Rgb);
   if (g.wheels) c = applyWheels(c.map(clamp01) as Rgb, g.wheels);
-  if (g.hsl) c = applyHsl(c.map(clamp01) as Rgb, g.hsl);
+  if (g.hsl || g.hues) c = applyHsl(c.map(clamp01) as Rgb, g.hsl, g.hues && hueTable(g.hues));
   return c;
 }
 
@@ -248,6 +264,10 @@ export function cleanGrade<T extends Record<string, unknown>>(a: T): T {
     const curves: Curves = {};
     for (const ch of CURVE_CHANNELS) {
       const pts = cleanCurve(a.curves[ch]);
+      if (pts) curves[ch] = pts;
+    }
+    for (const ch of HUE_CURVES) {
+      const pts = cleanHueCurve(a.curves[ch]);
       if (pts) curves[ch] = pts;
     }
     if (Object.keys(curves).length) out.curves = curves;

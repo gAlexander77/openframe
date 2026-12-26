@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clipForAsset, createColorClip, createProject, createTextClip, createTrack } from "./defaults";
+import { lightAt } from "../analysis/flicker";
+import { steadyAt } from "../analysis/stabilize";
 import { layerAt } from "../render/plan";
 import {
   addClip,
@@ -17,8 +19,10 @@ import {
   setTransition,
   slideClip,
   slipClip,
+  sourceTimeAt,
   splitAt,
   splitClip,
+  splitParts,
   trimClip,
   settle,
   setFps,
@@ -50,6 +54,31 @@ function project(...spec: [number, number, number][]): Project {
 
 const clips = (p: Project, t = 0) =>
   p.tracks[t].clips.map((c) => [c.start, c.duration, "in" in c ? +c.in.toFixed(4) : null]);
+
+it("cuts what was measured to each piece's own frames and 5 s beside them, so a project does not grow with its cuts (ADR-185)", () => {
+  const p0 = createProject(), asset = { id: "hour", src: "hour.mp4", name: "hour", kind: "video", duration: 3600, width: 1920, height: 1080, hasAudio: false, hasVideo: true } as Asset;
+  const c = clipForAsset(asset, 0, p0.fps) as VideoClip, rate = p0.fps.num / p0.fps.den, n = 3600 * rate, row = (k: number) => Array.from({ length: n }, (_, i) => +(1 + (i % 97) * k).toFixed(4));
+  c.deflicker = { from: 0, rate, gain: row(0.001) };
+  c.stabilize = { level: "recommended", from: 0, rate, x: row(0.0001), y: row(0.0002), zoom: 1.1, rotation: row(0.003), scale: row(0.0004), times: Array.from({ length: n }, (_, i) => i / rate) };
+  let p: Project = { ...p0, assets: [asset], tracks: [{ ...p0.tracks[0], clips: [c] }] };
+  const size = JSON.stringify(p).length;
+  for (let k = 1; k <= 300; k++) p = splitClip(p, p.tracks[0].clips.at(-1)!.id, Math.round((k * n) / 301));
+  const pieces = p.tracks[0].clips as VideoClip[];
+  expect(pieces.length).toBe(301);
+  expect(JSON.stringify(p).length).toBeLessThan(3 * size);
+  // The same correction for every frame as before, and past each cut.
+  for (const piece of [pieces[0], pieces[150], pieces[300]]) for (const f of [0, 100, piece.duration - 1, piece.duration + 100, -100]) {
+    const t = piece.in + (f + 0.25) / rate;
+    if (t < 0 || t > 3600) continue;
+    expect(lightAt(piece.deflicker!, t)).toBe(lightAt(c.deflicker, t));
+    expect(steadyAt(piece.stabilize!, t, 1920, 1080)).toEqual(steadyAt(c.stabilize, t, 1920, 1080));
+  }
+  // Reversed and frozen pieces keep the frames they show too.
+  for (const over of [{ reverse: true, in: 3600 }, { freeze: true, in: 1800 }]) {
+    const [, right] = splitParts({ ...c, ...over } as VideoClip, n / 2, p0.fps) as [VideoClip, VideoClip], t = sourceTimeAt(right, right.start + 50, p0.fps) + 0.25 / rate;
+    expect(lightAt(right.deflicker!, t)).toBe(lightAt(c.deflicker, t));
+  }
+});
 
 describe("split", () => {
   it("cuts at a frame and advances the right half's in-point", () => {

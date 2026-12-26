@@ -33,6 +33,8 @@ uniform bool u_curvesOn, u_wheelsOn, u_hslOn;
 uniform sampler2D u_curves;              // 256x1: R, G, B curves, luma in A
 uniform vec3 u_lift, u_gamma, u_gain, u_offset;
 uniform vec3 u_hsl[8];                   // hue, saturation, lightness per band, -1..1
+uniform bool u_huesOn;
+uniform sampler2D u_hues;                // 256x1 around the wheel: saturation, hue, lightness
 uniform vec3 u_colorize;                 // colorize (ADR-105): white becomes this
 uniform float u_colorizeAmount;          // 0 off .. 1, mirrored from src/lib/colorize.ts
 
@@ -101,7 +103,9 @@ vec3 applyHsl(vec3 c) {
   int a = 0;
   for (int k = 1; k < 8; k++) if (h >= HSL_CENTERS[k]) a = k;
   float t = smoothstep(0.0, 1.0, (h - HSL_CENTERS[a]) / (HSL_CENTERS[a + 1] - HSL_CENTERS[a]));
-  vec3 adj = mix(u_hsl[a], u_hsl[a == 7 ? 0 : a + 1], t) * m;
+  vec3 adj = u_hslOn ? mix(u_hsl[a], u_hsl[a == 7 ? 0 : a + 1], t) : vec3(0.0);
+  if (u_huesOn) adj += (textureLod(u_hues, vec2(hsl.x + 0.5 / 256.0, 0.5), 0.0).grb * 255.0 - 128.0) / 127.0 * vec3(2.0, 1.0, 1.0);
+  adj *= m;
   hsl.x = fract(hsl.x + adj.x * (30.0 / 360.0));
   hsl.y = clamp(hsl.y * (1.0 + adj.y), 0.0, 1.0);
   hsl.z = adj.z >= 0.0 ? hsl.z + (1.0 - hsl.z) * adj.z * 0.5 : hsl.z * (1.0 + adj.z * 0.5);
@@ -113,7 +117,7 @@ vec3 grade(vec3 c) {
   if (u_lutKind > 0) c = applyLut(clamp(c, 0.0, 1.0));
   if (u_curvesOn) c = applyCurves(clamp(c, 0.0, 1.0));
   if (u_wheelsOn) c = applyWheels(clamp(c, 0.0, 1.0));
-  if (u_hslOn) c = applyHsl(clamp(c, 0.0, 1.0));
+  if (u_hslOn || u_huesOn) c = applyHsl(clamp(c, 0.0, 1.0));
   return c;
 }
 
@@ -265,6 +269,9 @@ precision highp float;
 in vec2 v_local;
 uniform vec4 u_crop;       // display-space uv rect: x0, y0, x1, y1
 uniform mat3 u_steady;     // frame uv -> the source's under it: stabilization (ADR-170)
+uniform vec4 u_lens;       // lens correction (lib/lens.ts): half the picture in half diagonals, bend (0: none), zoom
+uniform bool u_lensEdge;   // it leaves empty edges
+uniform float u_light;     // deflicker's gain (ADR-185)
 uniform mat3 u_uv;         // display uv -> texture uv: the container's quarter turns, a compound's flipped rows
 uniform int u_edge;        // past the picture's edges: 0 nothing, 1 mirrored, 2 repeated (ADR-059)
 // shape layers (ADR-057), in pixels of the render; see src/lib/shapes.ts
@@ -514,6 +521,13 @@ vec2 edgeWrap(vec2 l) {
   return l;
 }
 
+/** The filmed point under a straightened picture's (lib/lens.ts, toFilmed). */
+vec2 bend(vec2 uv) {
+  vec2 p = (uv - 0.5) * 2.0 * u_lens.xy * u_lens.w;
+  float r = max(length(p), 1e-5), w = abs(u_lens.z);
+  return 0.5 + p * (u_lens.z > 0.0 ? atan(r * tan(w)) / w : tan(min(r * w, 1.5)) / tan(w)) / (2.0 * r * u_lens.xy);
+}
+
 void main() {
 #ifdef SHAPE
   // Derivatives first, in uniform control flow, from the unwrapped units.
@@ -523,6 +537,7 @@ void main() {
   vec2 local = edgeWrap(v_local);
   // Display-space uv of the whole source (the matte's space).
   vec2 v_disp = (u_steady * vec3(mix(u_crop.xy, u_crop.zw, local), 1.0)).xy;
+  if (u_lens.z != 0.0) v_disp = bend(v_disp);
   vec2 v_uv = (u_uv * vec3(v_disp, 1.0)).xy;         // source texture uv
 #ifdef SHAPE
 #ifdef SOUND
@@ -534,11 +549,13 @@ void main() {
   vec4 src = u_solid ? u_color : texture(u_tex, v_uv);
 #endif
   if (u_fbo) src.rgb = src.a > 0.0 ? src.rgb / src.a : vec3(0.0);
-  vec3 c = src.rgb;
+  // What is burnt out stays white: it was in the brighter frames too.
+  float light = mix(u_light, 1.0, smoothstep(0.92, 1.0, max(max(src.r, src.g), src.b)));
+  vec3 c = src.rgb * light;
   float a = src.a;
   if (u_sharpen > 0.0 && !u_solid) {
     vec3 blur = (texture(u_tex, v_uv + vec2(u_texel.x, 0.0)).rgb + texture(u_tex, v_uv - vec2(u_texel.x, 0.0)).rgb
-      + texture(u_tex, v_uv + vec2(0.0, u_texel.y)).rgb + texture(u_tex, v_uv - vec2(0.0, u_texel.y)).rgb) * 0.25;
+      + texture(u_tex, v_uv + vec2(0.0, u_texel.y)).rgb + texture(u_tex, v_uv - vec2(0.0, u_texel.y)).rgb) * 0.25 * light;
     c += (c - blur) * u_sharpen * 2.0;
   }
   if (u_key) {
@@ -562,6 +579,10 @@ void main() {
   // The matte went through a lossy codec and back (16..235 luma): the
   // outer 2% are codec noise, so flat areas land on exactly 0 and 1.
   if (u_matteOn) a *= clamp((texture(u_matte, v_disp).r - 0.02) / 0.96, 0.0, 1.0);
+  if (u_lensEdge) {
+    vec2 e = min(v_disp, 1.0 - v_disp) / max(fwidth(v_disp), vec2(1e-6));
+    a *= clamp(min(e.x, e.y) + 0.5, 0.0, 1.0);
+  }
   c = adjustColor(c, local);
   if (u_cropFeather > 0.0) {
     vec2 edge = min(local, 1.0 - local) * u_cropSize;

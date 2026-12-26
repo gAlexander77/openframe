@@ -1,4 +1,6 @@
 import { FADE_CURVES } from "./types";
+import { cleanDeflicker } from "../analysis/flicker";
+import { cleanLens } from "../lens";
 import { cleanLumaKey } from "../lumaKey";
 import { cleanMask, cleanMoreMasks } from "../mask";
 import { normalizePlaybackProxy } from "../proxyPolicy";
@@ -377,6 +379,11 @@ export function normalizeClip(raw: unknown, where: string, lutIds: Set<string>):
   if (type === "video" && isObj(cut) && typeof cut.src === "string" && cut.src && Number.isFinite(cut.from) && Number.isFinite(cut.to) && (cut.to as number) > (cut.from as number)) {
     c.cutout = { enabled: cut.enabled !== false, src: cut.src, from: cut.from, to: cut.to, model: typeof cut.model === "string" ? cut.model : "" };
   } else delete c.cutout;
+  // Picture repair (ADR-185): of filmed frames only.
+  const filmed = type === "video";
+  optional(c, "lens", filmed ? cleanLens(c.lens) : undefined);
+  optional(c, "denoise", filmed && isObj(c.denoise) && Number.isFinite(c.denoise.amount) ? { amount: clamp(c.denoise.amount as number, 0, 100) } : undefined);
+  optional(c, "deflicker", filmed ? cleanDeflicker(c.deflicker) : undefined);
   if (type === "compound") {
     if (typeof c.compoundId !== "string") throw new ProjectError(`${where}: missing compoundId`);
     // Not supported on compound clips yet (ADR-037): dropped, not refused,

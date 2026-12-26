@@ -35,7 +35,7 @@
 /* Two to a line when four do not fit (Green spilled its button at 203 px). */
 .curve-channels { display: flex; flex-wrap: wrap; gap: 4px; padding: 12px 12px 2px; }
 .curve-ch {
-  flex: 1 1 0; min-width: max-content; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  position: relative; flex: 1 1 22%; min-width: max-content; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 26px; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--bg-inset); color: var(--text-2); font-size: var(--fs-xs);
   transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
@@ -43,6 +43,11 @@
 .curve-ch:hover { color: var(--text-1); }
 .curve-ch.on { border-color: var(--ch); color: var(--text-1); background: color-mix(in srgb, var(--ch) 12%, var(--bg-inset)); }
 .curve-ch-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ch); }
+/* Off the line: a wider button wrapped it, and moved the graph under a drag. */
+.curve-ch .edited-dot { position: absolute; top: 3px; right: 3px; }
+/* the three over the hue, on a line of their own */
+.curve-ch.hue { flex-basis: 30%; }
+.curve-ch.hue .curve-ch-dot { background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
 .curve-graph {
   position: relative; width: 100%; max-width: 320px; aspect-ratio: 1; margin: 4px auto 0;
   border-radius: var(--radius-sm); background: var(--bg-inset);
@@ -55,6 +60,9 @@
   content: ""; position: absolute; left: 0; right: 0; bottom: -7px; height: 3px; border-radius: 2px;
   background: linear-gradient(90deg, #000, var(--ch));
 }
+/* the hues, left to right as the wheel goes around */
+.curve-graph.hue::before { content: ""; position: absolute; inset: 0; opacity: 0.16; pointer-events: none; }
+.curve-graph.hue::before, .curve-graph.hue::after { background: linear-gradient(90deg, red, yellow, lime, cyan, blue, magenta, red); }
 .curve-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .curve-pt {
   position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; padding: 0;

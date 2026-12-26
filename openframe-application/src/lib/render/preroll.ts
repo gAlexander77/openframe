@@ -93,8 +93,11 @@ export function layerTargets(p: Project, layer: Layer): Target[] {
       const fps = a?.fps || 30;
       const reverse = !!s.reverse;
       const base = { clipId: l.clipId, assetId: s.assetId, reverse, pixels, fps, src: a?.proxy ?? a?.src, ...(s.next?.flow ? { flow: { time: s.time, next: s.next } } : {}) };
-      out.push({ ...base, kind: "video", lane: 0, time: s.time });
-      if (s.next) out.push({ ...base, kind: "video", lane: 1, time: s.next.time });
+      // Noise reduction reads two frames either side of each, all from one
+      // cursor, the first of them first.
+      const first = s.noise ? Math.max(0, s.time - 2 * s.noise.step * (reverse ? -1 : 1)) : s.time;
+      out.push({ ...base, kind: "video", lane: 0, time: first });
+      if (s.next && !s.noise) out.push({ ...base, kind: "video", lane: 1, time: s.next.time });
       if (l.matte) out.push({ ...base, kind: "matte", lane: 0, time: l.matte.time, src: l.matte.src });
       if (l.matte && s.next?.flow) out.push({ ...base, kind: "matte", lane: 1, time: l.matte.time + s.next.time - s.time, src: l.matte.src });
     }

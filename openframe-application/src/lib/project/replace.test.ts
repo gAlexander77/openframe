@@ -28,6 +28,22 @@ it("keeps the clip's place, identity and look with the new source", () => {
   expect(next.animIn).toEqual(c.animIn);
 });
 
+it("carries lens correction and noise reduction to another shot, not what was measured, and leaves no keys behind (ADR-185)", () => {
+  const p = createProject(), a = video("a", 10), c = clipForAsset(a, 0, p.fps) as VideoClip;
+  const keyed = [{ f: 0, v: 10 }, { f: 20, v: 60 }];
+  Object.assign(c, { lens: { amount: 60, fill: true }, denoise: { amount: 40 }, deflicker: { from: 0, rate: 30, gain: [1, 1.1] }, shadow: { color: "#000", blur: 10, x: 0, y: 0, opacity: 1 } });
+  c.keyframes = { "lens.amount": keyed, "denoise.amount": keyed, opacity: keyed, "shadow.blur": keyed };
+  p.assets = [a];
+  p.tracks[0].clips = [c];
+  const next = replaceClip(p, c.id, video("b", 20)).tracks[0].clips[0] as VideoClip;
+  expect(next).toMatchObject({ lens: c.lens, denoise: c.denoise });
+  expect(next.deflicker).toBeUndefined();
+  expect(Object.keys(next.keyframes!).sort()).toEqual(["denoise.amount", "lens.amount", "opacity"]);
+  const still = replaceClip(p, c.id, image).tracks[0].clips[0];
+  expect(still).not.toHaveProperty("lens");
+  expect(Object.keys(still.keyframes!)).toEqual(["opacity"]);
+});
+
 it("shortens to a shorter source, keeps a still's length, and checks the kind", () => {
   const p = createProject();
   const a = video("a", 10);

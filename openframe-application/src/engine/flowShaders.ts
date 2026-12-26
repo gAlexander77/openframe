@@ -409,9 +409,109 @@ void main() {
   o = vec4(c.rgb / max(c.a, 0.001), c.a);
 }`;
 
+// ---- noise reduction (ADR-185) -----------------------------------------------------
+// A frame is averaged with the two before and the two after it, each read along
+// its motion. u_0: the frame; u_1 to u_4: the next, the last, the one after next
+// and the one before last; u_near, u_far: where the first two and the other two
+// went, in pixels of the picture. u_var: the noise's variance. u_light: what
+// brings those four to the frame's own light (deflicker's gains).
+
+const AROUND = `
+uniform sampler2D u_0, u_1, u_2, u_3, u_4, u_near, u_far;
+uniform float u_var;
+uniform vec4 u_light;
+`;
+
+/** Where two neighbors went, to a fraction of a pixel: the measured motions
+ * (two in a chain for the further pair), put right twice by the slope of the
+ * picture (Lucas and Kanade), where there is more slope than noise. */
+const ALIGN_FS = `${HEAD}${AROUND}
+uniform sampler2D u_fa, u_fb, u_ga, u_gb;
+uniform bool u_chain;
+uniform vec2 u_inv0;
+uniform float u_lod;
+uniform int u_tries;
+void main() {
+  vec2 size = vec2(textureSize(u_0, 0));
+  vec4 m = vec4(texture(u_fa, v_uv).xy, texture(u_fb, v_uv).xy) * u_inv0.xyxy;
+  if (u_chain) m += vec4(texture(u_ga, v_uv + m.xy).xy, texture(u_gb, v_uv + m.zw).xy) * u_inv0.xyxy;
+  vec2 light = u_chain ? u_light.zw : u_light.xy;
+  vec3 h = vec3(0.0);
+  vec4 r = vec4(0.0);
+  for (int i = 0; i < u_tries; i++) {
+    int j = i % 49;
+    float l = i < 49 ? u_lod : 1.0;
+    vec2 px = exp2(l) / size, q = v_uv + (vec2(j % 7, j / 7) - 3.0) * px;
+    vec3 c = textureLod(u_0, q, l).rgb;
+    vec3 gx = 0.5 * (textureLod(u_0, q + vec2(px.x, 0.0), l).rgb - textureLod(u_0, q - vec2(px.x, 0.0), l).rgb);
+    vec3 gy = 0.5 * (textureLod(u_0, q + vec2(0.0, px.y), l).rgb - textureLod(u_0, q - vec2(0.0, px.y), l).rgb);
+    vec3 a = c - light.x * textureLod(u_1, q + m.xy, l).rgb, b = c - light.y * textureLod(u_2, q + m.zw, l).rgb;
+    h += vec3(dot(gx, gx), dot(gx, gy), dot(gy, gy));
+    r += vec4(dot(gx, a), dot(gy, a), dot(gx, b), dot(gy, b));
+    if (j == 48) {
+      h.xz += 73.0 * u_var;
+      m += clamp(vec4(h.z * r.x - h.y * r.y, h.x * r.y - h.y * r.x, h.z * r.z - h.y * r.w, h.x * r.w - h.y * r.z) / (h.x * h.z - h.y * h.y), -1.0, 1.0) * px.xyxy;
+      h = vec3(0.0);
+      r = vec4(0.0);
+    }
+  }
+  o = m * size.xyxy;
+}`;
+
+/** How far each neighbor is the same picture here (1) or not (0): by the
+ * difference of a patch, against what the noise alone makes. */
+const ALIKE_FS = `${HEAD}${AROUND}
+uniform vec4 u_has;
+uniform int u_tries;
+void main() {
+  vec2 size = vec2(textureSize(u_0, 0));
+  vec4 n = texture(u_near, v_uv) / size.xyxy, f = texture(u_far, v_uv) / size.xyxy, d = vec4(0.0);
+  for (int i = 0; i < u_tries; i++) {
+    vec2 q = v_uv + (vec2(i % 3, i / 3) - 1.0) * 3.0 / size;
+    vec3 c = textureLod(u_0, q, 1.0).rgb;
+    vec3 a = u_light.x * textureLod(u_1, q + n.xy, 1.0).rgb - c, b = u_light.y * textureLod(u_2, q + n.zw, 1.0).rgb - c;
+    vec3 e = u_light.z * textureLod(u_3, q + f.xy, 1.0).rgb - c, g = u_light.w * textureLod(u_4, q + f.zw, 1.0).rgb - c;
+    d += vec4(dot(a, a), dot(b, b), dot(e, e), dot(g, g));
+  }
+  vec4 x = abs(v_uv.x + vec4(n.xz, f.xz) - 0.5), y = abs(v_uv.y + vec4(n.yw, f.yw) - 0.5);
+  o = (1.0 - smoothstep(0.7 * u_var, 2.2 * u_var, d / 27.0)) * step(max(x, y), vec4(0.5)) * u_has;
+}`;
+
+/** The average. Alpha: the share of the noise's variance that is left. */
+const GATHER_FS = `${HEAD}${AROUND}
+uniform sampler2D u_w;
+void main() {
+  vec2 size = vec2(textureSize(u_0, 0));
+  vec4 w = texture(u_w, v_uv), l = w * u_light, n = texture(u_near, v_uv) / size.xyxy, f = texture(u_far, v_uv) / size.xyxy;
+  vec3 s = texture(u_0, v_uv).rgb
+    + l.x * textureLod(u_1, v_uv + n.xy, 0.0).rgb + l.y * textureLod(u_2, v_uv + n.zw, 0.0).rgb
+    + l.z * textureLod(u_3, v_uv + f.xy, 0.0).rgb + l.w * textureLod(u_4, v_uv + f.zw, 0.0).rgb;
+  float k = 1.0 / (1.0 + dot(w, vec4(1.0)));
+  o = vec4(s * k, k);
+}`;
+
+/** What noise is left goes inside the frame, among pixels no further apart
+ * than it makes them: little where five frames met, more where the picture
+ * was seen once. */
+const FINISH_FS = `${HEAD}
+uniform sampler2D u_0, u_sum;
+uniform float u_var;
+uniform int u_tries;
+void main() {
+  vec4 c = texture(u_sum, v_uv), s = vec4(0.0);
+  vec2 px = 1.5 / vec2(textureSize(u_0, 0));
+  for (int i = 0; i < u_tries; i++) {
+    vec2 p = vec2(i % 5, i / 5) - 2.0;
+    vec3 q = textureLod(u_sum, v_uv + p * px, 0.0).rgb, d = q - c.rgb;
+    s += vec4(q, 1.0) * exp(-dot(p, p) / 5.0 - dot(d, d) / (9.0 * u_var * c.a));
+  }
+  o = vec4(s.rgb / s.a, texture(u_0, v_uv).a);
+}`;
+
 /** Every program: name, vertex and fragment shader. */
 export const FLOW_PROGRAMS = {
   feature: [FLOW_VS, FEATURE_FS], half: [FLOW_VS, HALF_FS], match: [FLOW_VS, MATCH_FS], refine: [FLOW_VS, REFINE_FS], median: [FLOW_VS, MEDIAN_FS],
   check: [FLOW_VS, CHECK_FS], hidden: [FLOW_VS, HIDDEN_FS], splat: [SPLAT_VS, SPLAT_FS], choose: [FLOW_VS, CHOOSE_FS], settle: [FLOW_VS, SETTLE_FS],
   ground: [FLOW_VS, GROUND_FS], change: [FLOW_VS, CHANGE_FS], doubt: [FLOW_VS, DOUBT_FS], soft: [FLOW_VS, SOFT_FS], warp: [FLOW_VS, WARP_FS],
+  align: [FLOW_VS, ALIGN_FS], alike: [FLOW_VS, ALIKE_FS], gather: [FLOW_VS, GATHER_FS], finish: [FLOW_VS, FINISH_FS],
 } as const;

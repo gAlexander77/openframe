@@ -186,7 +186,7 @@ async function projectOr(h: McpHost, key: unknown): Promise<SavedProject> {
   return open;
 }
 
-export type AiTool ="findHighlights" | "autoCaptions" | "generateMusic" | "removeSilences" | "removeFillers" | "clipTranscript" | "splitScenes" | "markBeats" | "normalizeLoudness" | "duckUnderSpeech" | "reduceNoise" | "stabilizeClip" | "removeBackground" | "textToSpeech" | "autoAdjustClip" | "matchColor" | "trackMotion" | "syncAudio" | "reframeClip" | "layoutOnSubjects" | "addSoundEffects" | "addAmbience" | "analyzeMusic" | "loudnessReport" | "textBehindSubject" | "retakeVoiceover" | "reviewVoiceover";
+export type AiTool ="findHighlights" | "autoCaptions" | "generateMusic" | "removeSilences" | "removeFillers" | "clipTranscript" | "splitScenes" | "markBeats" | "normalizeLoudness" | "duckUnderSpeech" | "reduceNoise" | "stabilizeClip" | "deflickerClip" | "removeBackground" | "textToSpeech" | "autoAdjustClip" | "matchColor" | "trackMotion" | "syncAudio" | "reframeClip" | "layoutOnSubjects" | "addSoundEffects" | "addAmbience" | "analyzeMusic" | "loudnessReport" | "textBehindSubject" | "retakeVoiceover" | "reviewVoiceover";
 
 /** What export_versions hands the host: the versions spelled out, and the
  * export settings they share. */
@@ -1148,6 +1148,12 @@ APP_TOOLS.push(
     call: async (h, a) => appJson(await h.ai("stabilizeClip", String(a.clip_id), given({ level: a.level }))),
   },
   {
+    name: "deflicker_clip",
+    description: "Even out a video clip's brightness that pumps from frame to frame, from mains light or a time lapse's changing exposure, on this computer: measures the light most of the picture shares, frame by frame, and puts it on a smooth path. Fades, a lamp switched on, cuts and single flashes stay; flashes that come more than three times in two seconds are flicker. Answers flicker_percent, how far the light strayed, left_percent, how far it still does, flashes, how many were left as filmed, and changed: false when nothing was evened out. It corrects the picture as a whole: the dark bands a rolling shutter draws under mains light stay. off: true removes the correction.",
+    inputSchema: obj({ clip_id: clipId, off: { type: "boolean", description: "Remove the correction" } }, ["clip_id"]),
+    call: async (h, a) => appJson(await h.ai("deflickerClip", String(a.clip_id), given({ off: a.off }))),
+  },
+  {
     name: "track_motion",
     description:
       "Pin a title, sticker or picture to a moving subject in the video under it (CapCut's Tracking): follows the subject from `at` to the end of the shorter clip on this computer and writes the layer's position keyframes, keeping the layer's offset from the subject. With size it grows and shrinks with the subject as well (a label on something that comes closer), with turn it turns with it. box is the subject in fractions of the video's picture (x, y its top-left corner); without it, a box around the layer's own center. mask keeps one of the clip's masks on what it covers instead, growing, shrinking and turning with it, so a blur or a grade stays on a face or a sign; the clip may then be an adjustment layer. With mask, size or turn the answer's keyed names the numbers that got keyframes: x and y alone when the subject kept its size and angle. It stops where the shot does: cut_at in the answer is the timeline second of that cut, or the middle of a dissolve or fade, and nothing is written from there on, so call again for the next shot with at there, or at next_at where the answer has it (the end of the dissolve; null when the clip ends before another whole shot). One undoable edit.",
@@ -1519,7 +1525,7 @@ APP_TOOLS.push(...autoEditTools);
 
 const LONG_TOOLS = new Set([
   ...autoEditTools.map((t) => t.name),
-  "find_highlights", "get_transcript", "auto_captions", "remove_filler_words", "remove_silences", "split_scenes", "mark_beats", "normalize_loudness", "duck_under_speech", "analyze_music", "review_voiceover", "add_voiceover", "text_to_speech", "retake_voiceover", "generate_music", "match_color", "auto_adjust", "create_clips", "remove_background", "text_behind_subject", "reduce_noise", "stabilize_clip", "track_motion", "auto_reframe", "layout_on_subjects", "sync_audio", "measure_loudness", "export_projects", "export_video", "export_versions", "add_sound_effect", "add_ambience", "import_media", "create_proxies", "delete_proxies", "preview_audio", "preview_media", "preview_frames", "preview_motion", "preview_frame", "check_project",
+  "find_highlights", "get_transcript", "auto_captions", "remove_filler_words", "remove_silences", "split_scenes", "mark_beats", "normalize_loudness", "duck_under_speech", "analyze_music", "review_voiceover", "add_voiceover", "text_to_speech", "retake_voiceover", "generate_music", "match_color", "auto_adjust", "create_clips", "remove_background", "text_behind_subject", "reduce_noise", "stabilize_clip", "deflicker_clip", "track_motion", "auto_reframe", "layout_on_subjects", "sync_audio", "measure_loudness", "export_projects", "export_video", "export_versions", "add_sound_effect", "add_ambience", "import_media", "create_proxies", "delete_proxies", "preview_audio", "preview_media", "preview_frames", "preview_motion", "preview_frame", "check_project",
 ]);
 /**
  * Where a shot list looks (preview_media shots): the middle of a short

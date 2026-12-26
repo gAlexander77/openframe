@@ -82,6 +82,18 @@ describe("normalizeProject", () => {
     expect(color.tracks[0].clips[0]).not.toHaveProperty("cutout");
   });
 
+  it("keeps a clip's picture repair within its limits, and only on video (ADR-185)", () => {
+    const load = (type: string, over: object) => normalizeProject({
+      assets: [{ id: "a1", kind: "video", name: "a.mp4", src: "a.mp4", duration: 10, hasVideo: true, hasAudio: true }],
+      tracks: [{ kind: type === "audio" ? "audio" : "video", clips: [{ type, assetId: "a1", start: 0, duration: 30, ...over }] }],
+    }).tracks.flatMap((t) => t.clips)[0];
+    const gains = { from: 0, rate: 30, gain: [1, 9] };
+    expect(load("video", { lens: { amount: 400 }, denoise: { amount: 400 }, deflicker: gains })).toMatchObject({ lens: { amount: 100, fill: true }, denoise: { amount: 100 }, deflicker: { from: 0, rate: 30, gain: [1, 2] } });
+    for (const [type, over] of [["video", { lens: { amount: "x" }, denoise: 5, deflicker: { ...gains, times: [0] } }], ["audio", { lens: { amount: 5 }, denoise: { amount: 5 }, deflicker: gains }], ["video", {}]] as const) {
+      for (const k of ["lens", "denoise", "deflicker"]) expect(load(type, over)).not.toHaveProperty(k);
+    }
+  });
+
   it("gives an empty document a main track", () => {
     const p = normalizeProject({});
     expect(p.tracks).toHaveLength(1);

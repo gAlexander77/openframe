@@ -443,6 +443,11 @@ export async function exportProject(
     // Loudness normalization, set by the measuring pass below: a gain and
     // the limiter's gains that hold the peaks it raises.
     let limit: { gain: number; gains: Float32Array } | null = null;
+    // What the measuring pass rendered, for the second pass to take: the
+    // limiter's gains fit that sound. Rendered again it was not always the same,
+    // and peaks passed the ceiling by 0.8 dB (ADR-061).
+    // shortcut: mixes over about ten minutes in stereo are rendered twice.
+    const measuredWindows: (AudioBuffer | undefined)[] = [], keepWindows = !!a && totalSamples * a.channels * 4 <= 256 * 2 ** 20;
     // Windows start early by the longest effect tail, so a reverb rings
     // across their edges (ADR-060).
     const preroll = a && sounding ? mixPreroll(p) : 0;
@@ -450,7 +455,9 @@ export async function exportProject(
       const w = windows[i];
       const sr = a!.sampleRate;
       if (!sounding) return Promise.resolve(new AudioBuffer({ length: w.length, numberOfChannels: a!.channels, sampleRate: sr }));
-      return renderMixWindow(p, fromSec + w.start / sr, w.length, sr, a!.channels, preroll).then((b) => {
+      const kept = measuredWindows[i];
+      measuredWindows[i] = undefined;
+      return (kept ? Promise.resolve(kept) : renderMixWindow(p, fromSec + w.start / sr, w.length, sr, a!.channels, preroll)).then((b) => {
         if (limit) applyLimiter(planesOf(b), w.start, limit.gain, limit.gains);
         return b;
       });
@@ -472,6 +479,7 @@ export async function exportProject(
         const b = await wait("audio", renderWindow(i));
         meter.push(planesOf(b), b.length);
         tp.push(planesOf(b), b.length, peaks);
+        if (keepWindows) measuredWindows[i] = b;
       }
       tp.flush(peaks);
       const measured = meter.integrated();

@@ -120,7 +120,7 @@ function definitions(old: (name: string) => JsonSchema): Merged[] {
     },
     {
       name: "set_picture",
-      description: "Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, motion blur, camera shake, canvas fill, or a shape's own look. Give only the parts to change; a part's off: true removes it. Example: {\"clip_ids\": [\"c_1\"], \"border\": {\"width\": 8, \"color\": \"#fff\"}, \"shadow\": {\"blur\": 60, \"y\": 24}}.",
+      description: "Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, motion blur, camera shake, canvas fill, a wide lens's bend or a dark shot's grain taken out, or a shape's own look. Give only the parts to change; a part's off: true removes it. Example: {\"clip_ids\": [\"c_1\"], \"border\": {\"width\": 8, \"color\": \"#fff\"}, \"shadow\": {\"blur\": 60, \"y\": 24}}.",
       input: obj({
         clip_ids: ids("Pictures, titles, shapes or compound clips"),
         crop: part("set_crop", "Fractions cut off each side, or a ratio"),
@@ -133,14 +133,16 @@ function definitions(old: (name: string) => JsonSchema): Merged[] {
         edge: old("set_edge_mode").properties!.edge,
         motion_blur: part("set_motion_blur", "Blur what moves"),
         wiggle: part("set_wiggle", "Handheld drift or shake"),
+        lens: part("set_lens", "Video only: straighten a wide lens's bent lines"),
+        noise_reduction: part("set_noise_reduction", "Video only: take grain and high-ISO noise out"),
         uniform_scale: old("set_uniform_scale").properties!.uniform,
         shape: part("set_shape", "Shapes only: the shape's own geometry and paint"),
       }, ["clip_ids"]),
-      steps: (a) => given(a, { crop: ["set_crop"], flip: ["set_flip"], blend: ["set_blend", "mode"], canvas_fill: ["set_canvas_fill"], border: ["set_border"], shadow: ["set_shadow"], tilt: ["set_tilt"], edge: ["set_edge_mode", "edge"], motion_blur: ["set_motion_blur"], wiggle: ["set_wiggle"], uniform_scale: ["set_uniform_scale", "uniform"], shape: ["set_shape"] }),
+      steps: (a) => given(a, { crop: ["set_crop"], flip: ["set_flip"], blend: ["set_blend", "mode"], canvas_fill: ["set_canvas_fill"], border: ["set_border"], shadow: ["set_shadow"], tilt: ["set_tilt"], edge: ["set_edge_mode", "edge"], motion_blur: ["set_motion_blur"], wiggle: ["set_wiggle"], lens: ["set_lens"], noise_reduction: ["set_noise_reduction"], uniform_scale: ["set_uniform_scale", "uniform"], shape: ["set_shape"] }),
     },
     {
       name: "set_color",
-      description: "Grade clips, or everything under an adjustment clip: a look (filter), a LUT, basic adjustments, HSL bands, tone curves, color wheels or a tint. Give only the parts to change. One look over a whole film: add_adjustment_clip across it, then this on that clip.",
+      description: "Grade clips, or everything under an adjustment clip: a look (filter), a LUT, basic adjustments, HSL bands, tone curves and curves over the hue, color wheels or a tint. Give only the parts to change. One look over a whole film: add_adjustment_clip across it, then this on that clip.",
       input: obj({
         clip_ids: ids("Pictures or adjustment clips"),
         filter: part("set_filter", "A color look (list_catalog filters)"),
@@ -516,9 +518,9 @@ export function appRoutes(old: (name: string) => JsonSchema): Route[] {
     },
     {
       name: "clean_up_clip",
-      description: "Repair one clip by measuring it: steady background noise, camera shake, or exposure and white balance. fix noise takes strength, shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), exposure reads the frame at the playhead and sets the clip's basic sliders.",
-      inputSchema: obj({ clip_id: str("The clip"), fix: str("What to repair", "noise", "shake", "exposure"), strength: { ...p("reduce_noise").strength, description: "noise: 0.5 gentle, 0.75 default, 1 strong" }, level: { ...p("stabilize_clip").level, description: "shake: how strongly to smooth (default recommended)" }, wait }, ["clip_id", "fix"]),
-      to: (a) => [{ noise: "reduce_noise", shake: "stabilize_clip", exposure: "auto_adjust" }[String(a.fix)]!, omit(a, "fix"), `with fix ${String(a.fix)}`],
+      description: "Repair one clip by measuring it: steady background noise, camera shake, light that flickers, or exposure and white balance. fix noise (sound) takes strength, shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), flicker (mains light, a time lapse) evens brightness that pumps and leaves fades, cuts and flashes, exposure reads the frame at the playhead and sets the clip's basic sliders. Grain in the picture is set_picture noise_reduction.",
+      inputSchema: obj({ clip_id: str("The clip"), fix: str("What to repair", "noise", "shake", "flicker", "exposure"), strength: { ...p("reduce_noise").strength, description: "noise: 0.5 gentle, 0.75 default, 1 strong" }, level: { ...p("stabilize_clip").level, description: "shake: how strongly to smooth (default recommended)" }, off: { ...p("deflicker_clip").off, description: "flicker: true removes the correction" }, wait }, ["clip_id", "fix"]),
+      to: (a) => [{ noise: "reduce_noise", shake: "stabilize_clip", flicker: "deflicker_clip", exposure: "auto_adjust" }[String(a.fix)]!, omit(a, "fix"), `with fix ${String(a.fix)}`],
     },
     {
       name: "preview_frames",

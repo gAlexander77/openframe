@@ -67,5 +67,30 @@ async (page) => {
     details[name] = { ok: ok(seen.viewer) && ok(seen.still) && like(seen.thumb), ...seen };
   }
   await page.screenshot({ path: "__REPO__/scratch/hdr.png" });
+  // Every frame is whole and in its place: 300 flat frames of an upright video,
+  // each a step lighter for 60 frames. A frame read half drawn, as encoders once
+  // did (ADR-161), or one overwritten by the next, is not flat or not in order.
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=1080x1920:r=30:d=10,format=yuv420p10le,geq=lum='300+8*mod(N\\,60)':cb=512:cr=512", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "8", "-tag:v", "hvc1",
+    "-x265-params", "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc:range=limited", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", `${dir}/steps.mp4`], { timeout: 120000 });
+  const steps = await page.evaluate(async () => {
+    const api = window.videoEditor;
+    api.exec("delete_clips", { clip_ids: api.project().tracks.flatMap((t) => t.clips).map((c) => c.id) });
+    api.exec("set_project", { width: 1080, height: 1920 });
+    const [a] = await api.import([{ name: "steps.mp4", src: `${location.origin}/scratch/hdr-drive/steps.mp4` }]);
+    if (!a?.videoCodec) return null;
+    api.exec("add_media_clip", { asset_id: a.id, start: 0 });
+    const r = await api.render({ resolution: "1080p", audio: false }), buf = new Uint8Array(await (await fetch(r.url)).arrayBuffer());
+    let s = "";
+    for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    const gl = new OffscreenCanvas(1, 1).getContext("webgl2", { powerPreference: "high-performance" });
+    return { frames: r.frames, b64: btoa(s), gpu: gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) };
+  });
+  if (steps) {
+    writeFileSync(`${dir}/steps-out.mp4`, Buffer.from(steps.b64, "base64"));
+    const out = execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-i", `${dir}/steps-out.mp4`, "-vf", "format=gray,signalstats,metadata=print:file=-", "-f", "null", "-"], { maxBuffer: 1 << 28 }).toString();
+    const [low, high, mean] = ["YMIN", "YMAX", "YAVG"].map((k) => [...out.matchAll(new RegExp(`${k}=([\\d.]+)`, "g"))].map((m) => Number(m[1])));
+    const torn = low.flatMap((v, n) => (high[n] - v > 10 ? [n] : [])), swapped = mean.flatMap((v, n) => (n % 60 > 1 && (v <= mean[n - 2] || v < mean[n - 1]) ? [n] : []));
+    details.wholeFramesInOrder = { ok: steps.frames === 300 && mean.length === 300 && !torn.length && !swapped.length, gpu: steps.gpu, torn, swapped, from: mean[0], to: mean[59] };
+  } else details.wholeFramesInOrder = { ok: true, skipped: "this computer does not decode it" };
   return { ok: Object.values(details).every((d) => d.ok), details };
 };

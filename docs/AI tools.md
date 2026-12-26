@@ -338,6 +338,24 @@ parallax remain. Where too little background shows to tell a turn (a face
 before a bare wall, in noise), only the shift is steadied. The analysis
 covers the clip's range; lengthening the clip later needs Stabilize again.
 
+## Deflicker
+
+`src/lib/analysis/flicker.ts` ([[ADR-185 A picture is repaired from its own
+frames, inside its own frame]]). Video > Basic, or the AI tools card. Every
+frame of the clip's source range, and of 5 seconds past either end, is read as
+gray, 64 x 36, in 144 patches. The
+light's change from one frame to the next is the median change of the patches,
+so what moves has no say. The sum of the changes is smoothed over about a second
+and each frame gets the gain that puts it on the smooth path. Cuts, from the
+scene detector (on pictures brought to the same light), start over; light more
+than a fifth off the path (a flash, a lamp) is left, unless it swings that far more
+than six times in two seconds. Under 0.3% of flicker the clip is not touched. The
+answer has `flicker_percent`, `left_percent` and `flashes`.
+
+**Gaps.** One gain for the whole picture: the bands a rolling shutter draws under
+mains light stay. Lengthening the clip by more than 5 seconds needs Deflicker
+again.
+
 ## Tracking
 
 `src/lib/analysis/track.ts`, `src/lib/follow.ts`, `src/state/tracking.ts`.
@@ -622,8 +640,9 @@ min_line_lu` 10, the music's current dip kept as the least.
   `ai.normalizeLoudness(clipIds?, { target })` takes a list and returns
   each clip's measured LUFS, gain and whether the peak held it back;
   `ai.duckUnderSpeech(clipId?, { depth })` returns the dips and keys made.
-  `ai.reduceNoise(clipId?, { strength })` and `ai.stabilizeClip(clipId?,
-  { level })` clean the sound and stabilize the picture.
+  `ai.reduceNoise(clipId?, { strength })`, `ai.stabilizeClip(clipId?,
+  { level })` and `ai.deflickerClip(clipId?, { off })` clean the sound,
+  stabilize the picture and even out its light.
   `ai.syncAudio(clipId?, { videoId, muteCamera })` syncs an audio clip to
   a video by waveform and returns the offset, confidence and new place.
   `ai.removeBackground(clipId?)` makes (or reuses) the matte and turns it

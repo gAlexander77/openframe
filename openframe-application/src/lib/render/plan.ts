@@ -7,16 +7,18 @@
 import { DEFAULT_ADJUST } from "../project/defaults";
 import { ANIMATIONS, effectDefaults, FILTERS, IDENTITY_ANIM, type AnimState } from "../catalog";
 import { resolveGrade, type GradeParams } from "../grade";
+import type { Lens } from "../lens";
 import { resolveKeys } from "../lumaKey";
 import { MASK_PARAMS, maskPath, masksOf } from "../mask";
 import { ease, paramAt } from "../keyframes";
 import { findCompound, getAsset, sourceTimeAt, timelineEnd } from "../project/ops";
+import { lightAt } from "../analysis/flicker";
 import { correctionAt, steadyAt, type Steady } from "../analysis/stabilize";
 import { fittedSize, sourceSize } from "./size";
 import { spokenAt, type SpokenMove } from "../spoken";
 import { countedClip } from "../counter";
 import { isKinetic, kineticAt, unitOf, type KineticFrame } from "../kinetic";
-import { frameGrid } from "../frameGrid";
+import { exactRate, frameGrid } from "../frameGrid";
 import { frameAt, framesToSeconds } from "../time";
 import { MOTION_SAMPLES, MOVING_TRANSITIONS, samplesFor, shutterOffsets, travel, type Placement } from "../motionBlur";
 import { resolveShape, type ResolvedShape } from "../shapes";
@@ -27,6 +29,7 @@ import { resolveTilt, type Tilt } from "../tilt";
 import { matteClip, mattesAt } from "../trackMatte";
 import { wiggleAt } from "../wiggle";
 import type {
+  Deflicker,
   Adjust,
   AdjustmentClip,
   BlendMode,
@@ -45,6 +48,7 @@ import type {
   Stabilize,
   TextClip,
   Track,
+  VideoClip,
   VisualClip,
 } from "../project/types";
 
@@ -75,7 +79,15 @@ export type LayerSource =
        * toward it. With `flow` the engine may pair two other frames, since a
        * picture held for several has its motion between it and the next one
        * (inBetween.ts). */
-      next?: { time: number; w: number; flow?: true; steady?: Steady };
+      next?: { time: number; w: number; flow?: true; steady?: Steady; light?: number };
+      /** What this frame's brightness is multiplied by: deflicker (ADR-185). */
+      light?: number;
+      /** Noise reduction (ADR-185): the noise's deviation (0 to 1) and the
+       * seconds from one source frame to the next, where the frames it is
+       * averaged with are; `flicker` evens their light out first. */
+      noise?: { strength: number; step: number; flicker?: Deflicker };
+      /** Lens correction (ADR-185), of the source under `steady`. */
+      lens?: Lens;
     }
   | { kind: "image"; assetId: Id; time?: number }
   /** `kinetic`: the animations its letters, words or lines play now;
@@ -295,6 +307,16 @@ export function steppedFrame(r: number, effects: Effect[], fps: Project["fps"]):
   return step > 1 ? Math.ceil(Math.floor(r / step + 1e-6) * step - 1e-6) : r;
 }
 
+/** A clip's lens correction at its frame `r`. */
+export function lensAt(clip: VisualClip, r: number): { lens?: Lens } {
+  const amount = clip.type === "video" && clip.lens ? paramAt(clip, "lens.amount", r) : 0;
+  return amount ? { lens: { amount, fill: (clip as VideoClip).lens!.fill } } : {};
+}
+
+/** The noise an amount of noise reduction takes out, as its deviation: 9 of 255
+ * at half, a phone's at night, and 25 at full. */
+export const noiseStrength = (amount: number) => (25 / 255) * (Math.min(100, Math.max(0, amount)) / 100) ** 1.5;
+
 /** Resolve a visual clip at timeline frame f. `f` may lie outside the clip
  * (a transition borrows frames past its edges): parameters clamp to the
  * clip's range, and the source time keeps running (handles) — the decoder
@@ -337,11 +359,14 @@ export function layerAt(p: Project, clip: VisualClip, f: number, prefix = "", de
       }
     }
     const time = Math.min(Math.max(t, 0), max), s = clip.stabilize;
+    const strength = clip.denoise ? noiseStrength(paramAt(clip, "denoise.amount", r)) : 0;
     const steady = (at: number) => (s?.rotation && asset?.width && asset.height ? { steady: steadyAt(s, at, asset.width, asset.height) } : {});
-    const own: { steady?: Steady } = steady(time), after: { steady?: Steady } = next ? steady(next.time) : {};
+    const measured = (at: number): { steady?: Steady; light?: number } => ({ ...steady(at), ...(clip.deflicker ? { light: lightAt(clip.deflicker, at) } : {}) });
+    const own = measured(time), after = next ? measured(next.time) : {};
     // Optical flow draws the picture between the two: so is its correction.
     if (next?.flow && own.steady && after.steady) own.steady = own.steady.map((v, i) => v + (after.steady![i] - v) * next.w) as Steady;
-    source = { kind: "video", assetId: clip.assetId, time, ...own, ...(clip.reverse && !clip.freeze ? { reverse: true as const } : {}), ...(next ? { next: { ...next, ...after } } : {}) };
+    if (next?.flow && own.light && after.light) own.light += (after.light - own.light) * next.w;
+    source = { kind: "video", assetId: clip.assetId, time, ...own, ...(clip.reverse && !clip.freeze ? { reverse: true as const } : {}), ...(next ? { next: { ...next, ...after } } : {}), ...(strength > 0 ? { noise: { strength, step: 1 / exactRate(asset?.fps || 30), ...(clip.deflicker ? { flicker: clip.deflicker } : {}) } } : {}), ...lensAt(clip, r) };
   } else if (clip.type === "image") source = { kind: "image", assetId: clip.assetId, time: (clip.imageIn ?? 0) + framesToSeconds(f - clip.start, p.fps) };
   else if (clip.type === "text") {
     const spoken = spokenAt(clip, r, p.fps.num / p.fps.den);

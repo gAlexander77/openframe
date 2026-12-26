@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { copyAttributes, pasteAttributes } from "./attributes";
 import { clipForAsset, createColorClip, createProject, createTrack } from "./project/defaults";
-import type { ColorClip } from "./project/types";
+import type { ColorClip, VideoClip } from "./project/types";
 it("retimes audio fades and leaves source offsets and speed unchanged", () => {
   const p = createProject();
   const a = clipForAsset({ id: "a", src: "a.wav", name: "a", kind: "audio", duration: 10, hasAudio: true, hasVideo: false }, 0, p.fps);
@@ -29,6 +29,16 @@ it("selectively replaces color while preserving timing, transform, effects and u
   expect(c.adjust.exposure).toBe(20); expect(c.start).toBe(90); expect(c.duration).toBe(30);
   expect(c.transform).toEqual(b.transform); expect(c.effects).toEqual(b.effects);
   expect(c.keyframes).toEqual({ opacity: [{ f: 0, v: 0.5 }], "adjust.exposure": [{ f: 0, v: 10 }] });
+});
+it("carries what one camera did to its picture to another of its clips, and not what was measured (ADR-185)", () => {
+  const p = createProject();
+  const a = { ...clipForAsset({ id: "a", src: "a.mp4", name: "a", kind: "video", duration: 10, hasAudio: false, hasVideo: true }, 0, p.fps) as VideoClip, lens: { amount: 70, fill: true }, denoise: { amount: 40 }, deflicker: { from: 0, rate: 30, gain: [1] }, keyframes: { "denoise.amount": [{ f: 0, v: 40 }] } };
+  const b: VideoClip = { ...a, id: "b", start: 400, lens: undefined, denoise: undefined, deflicker: undefined, keyframes: undefined };
+  p.tracks = [{ ...createTrack("video", "Video"), clips: [a, b, { ...createColorClip("#fff", 800, 30), id: "c" }] }];
+  const c = pasteAttributes(p, ["b"], copyAttributes(p, a.id), ["repair"]).tracks[0].clips[1] as VideoClip;
+  expect(c).toMatchObject({ lens: a.lens, denoise: a.denoise, keyframes: a.keyframes });
+  expect(c.deflicker).toBeUndefined();
+  expect(() => pasteAttributes(p, ["c"], copyAttributes(p, a.id), ["repair"])).toThrow(/cannot receive/);
 });
 it("retimes copied keys in seconds and gives replacement effects independent IDs", () => {
   const { p, a, b } = setup(); const copy = copyAttributes(p, a.id); copy.fps = { num: 60, den: 1 };

@@ -21,7 +21,10 @@ it("names clip and track processing that a colleague cannot hear in either forma
 
 it("says a key is lost, on and off (ADR-167)", () => {
   const p = createProject(), c = createColorClip("#fff", 0, 30);
-  const says = (x: object) => timelineWarnings({ ...p, tracks: [{ ...p.tracks[0], clips: [{ ...c, ...x }] }] }, "fcpxml").join(" ");
+  const says = (x: object, format: "fcpxml" | "otio" = "fcpxml") => timelineWarnings({ ...p, tracks: [{ ...p.tracks[0], clips: [{ ...c, ...x }] }] }, format).join(" ");
+  expect(says({ type: "video" })).not.toMatch(/not reproduced/);
+  for (const x of [{ lens: { amount: 50, fill: true } }, { denoise: { amount: 50 } }, { deflicker: { from: 0, rate: 30, gain: [1] } }, { stabilize: {} }, { adjust: { curves: { hueSat: [[0, 0], [0.5, 0.5]] } } }])
+    for (const format of ["fcpxml", "otio"] as const) expect(says({ type: "video", ...x }, format), JSON.stringify(x)).toMatch(/lens correction, noise reduction and deflicker are not reproduced/);
   const lumaKey = { enabled: true, threshold: 0.1, softness: 0.2 };
   expect(says({ lumaKey })).toMatch(/keys.*not reproduced/);
   expect(says({ lumaKey: { ...lumaKey, enabled: false } })).not.toMatch(/keys.*not reproduced/);

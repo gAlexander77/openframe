@@ -4,7 +4,7 @@
      `UPDATE_MCP_DOCS=1 npx vitest run src/lib/mcpGuide.test.ts` in openframe-application/;
      npm test fails when this file is out of date. Do not edit by hand. -->
 
-The 99 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 93 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
+The 99 tools the editor offers an AI model over MCP, in the order a video gets made, then the 38 specialist ones `call_tool` runs and the 96 older names that still work ([[ADR-157 About ninety tools, every old name still callable]]). How to connect is in [[Automation]]; the playbooks are in [[Agent playbook]]. Every edit is undoable; times are seconds; ids come from describe_project.
 
 ## What the server tells a model first
 
@@ -1382,7 +1382,7 @@ Example:
 
 ### set_picture
 
-Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, motion blur, camera shake, canvas fill, or a shape's own look. Give only the parts to change; a part's off: true removes it. Example: {"clip_ids": ["c_1"], "border": {"width": 8, "color": "#fff"}, "shadow": {"blur": 60, "y": 24}}.
+Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, motion blur, camera shake, canvas fill, a wide lens's bend or a dark shot's grain taken out, or a shape's own look. Give only the parts to change; a part's off: true removes it. Example: {"clip_ids": ["c_1"], "border": {"width": 8, "color": "#fff"}, "shadow": {"blur": 60, "y": 24}}.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -1432,6 +1432,13 @@ Set how a picture is drawn: crop, flip, blend, border, shadow, 3D tilt, edges, m
 | `wiggle.strength` | number |  | 0..1, multiplies the amplitude; keyed at `at` when given (0..1) |
 | `wiggle.seed` | integer |  | Noise seed; default one per clip |
 | `wiggle.at` | number |  | Timeline seconds: key strength there |
+| `lens` | { amount, fill, off } |  | Video only: straighten a wide lens's bent lines |
+| `lens.amount` | number |  | -100..100, default 50 (-100..100) |
+| `lens.fill` | boolean |  | Zoom until no empty edge shows; default true |
+| `lens.off` | boolean |  | Remove it and its keyframes |
+| `noise_reduction` | { amount, off } |  | Video only: take grain and high-ISO noise out |
+| `noise_reduction.amount` | number |  | 0..100, default 50 (0..100) |
+| `noise_reduction.off` | boolean |  | Remove it and its keyframes |
 | `uniform_scale` | boolean |  | Scale both directions together |
 | `shape` | { kind, width, height, color, gradient, fill, stroke_color, stroke_width, radius, draw, feather, visualizer, at } |  | Shapes only: the shape's own geometry and paint |
 | `shape.kind` | "rectangle" \| "rounded_rectangle" \| "ellipse" \| "line" |  | Shape |
@@ -1645,14 +1652,15 @@ Example:
 
 ### clean_up_clip
 
-Repair one clip by measuring it: steady background noise, camera shake, or exposure and white balance. fix noise takes strength, shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), exposure reads the frame at the playhead and sets the clip's basic sliders.
+Repair one clip by measuring it: steady background noise, camera shake, light that flickers, or exposure and white balance. fix noise (sound) takes strength, shake (shift, roll and zoom; a meant pan or push-in stays) takes level (off removes it), flicker (mains light, a time lapse) evens brightness that pumps and leaves fades, cuts and flashes, exposure reads the frame at the playhead and sets the clip's basic sliders. Grain in the picture is set_picture noise_reduction.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
 | `clip_id` | string | yes | The clip |
-| `fix` | "noise" \| "shake" \| "exposure" | yes | What to repair |
+| `fix` | "noise" \| "shake" \| "flicker" \| "exposure" | yes | What to repair |
 | `strength` | number |  | noise: 0.5 gentle, 0.75 default, 1 strong (0..1) |
 | `level` | "least-crop" \| "recommended" \| "most-stable" \| "off" |  | shake: how strongly to smooth (default recommended) |
+| `off` | boolean |  | flicker: true removes the correction |
 | `wait` | number |  | Seconds to wait for the complete answer (default 45); 0 returns a job immediately. If still running, follow it with job_status (0..45) |
 
 Example:
@@ -2239,7 +2247,7 @@ Color, effects and transitions.
 
 ### set_color
 
-Grade clips, or everything under an adjustment clip: a look (filter), a LUT, basic adjustments, HSL bands, tone curves, color wheels or a tint. Give only the parts to change. One look over a whole film: add_adjustment_clip across it, then this on that clip.
+Grade clips, or everything under an adjustment clip: a look (filter), a LUT, basic adjustments, HSL bands, tone curves and curves over the hue, color wheels or a tint. Give only the parts to change. One look over a whole film: add_adjustment_clip across it, then this on that clip.
 
 | Parameter | Type | Required | Meaning |
 |---|---|---|---|
@@ -2275,7 +2283,7 @@ Grade clips, or everything under an adjustment clip: a look (filter), a LUT, bas
 | `hsl[].lightness` | number |  | -100..100 (-100..100) |
 | `hsl[].reset` | boolean |  | Zero the band(s) before applying the values given |
 | `curves` | { channel, points }[] |  | One entry a channel |
-| `curves[].channel` | "luma" \| "r" \| "g" \| "b" | yes | Which curve |
+| `curves[].channel` | "luma" \| "r" \| "g" \| "b" \| "hueSat" \| "hueHue" \| "hueLuma" | yes | Which curve |
 | `curves[].points` | number[][] |  | [input, output] pairs, each 0..1 |
 | `wheels` | { wheel, r, g, b, y, hue, amount, reset }[] |  | One entry a wheel |
 | `wheels[].wheel` | "lift" \| "gamma" \| "gain" \| "offset" | yes | Which wheel |
@@ -3272,7 +3280,7 @@ Copy selected groups from a source clip to targets. Replaces those settings/keyf
 |---|---|---|---|
 | `source_clip_id` | string | yes | Source clip |
 | `clip_ids` | string[] | yes | Target clips |
-| `groups` | "transform" \| "color" \| "audio" \| "effects"[] | yes | Which attributes to paste: transform, color, audio, effects |
+| `groups` | "transform" \| "color" \| "repair" \| "audio" \| "effects"[] | yes | Which attributes to paste: transform, color, repair, audio, effects |
 | `replace_effects` | boolean |  | Replace target effect stacks |
 
 ### add_audio_insert
@@ -3506,6 +3514,7 @@ Tools a listed one does now. Each still works, called directly, through `call_to
 | `layout_on_subjects` | apply_layout with follow_subjects |
 | `set_anchor` | pin_to_footage anchor |
 | `stabilize_clip` | clean_up_clip fix shake |
+| `deflicker_clip` | clean_up_clip fix flicker |
 | `reduce_noise` | clean_up_clip fix noise |
 | `auto_adjust` | clean_up_clip fix exposure |
 | `set_shape` | set_picture shape |
@@ -3515,6 +3524,8 @@ Tools a listed one does now. Each still works, called directly, through `call_to
 | `set_motion_blur` | set_picture motion_blur |
 | `set_edge_mode` | set_picture edge |
 | `set_wiggle` | set_picture wiggle |
+| `set_lens` | set_picture lens |
+| `set_noise_reduction` | set_picture noise_reduction |
 | `set_track_matte` | set_mask matte |
 | `set_speed_curve` | set_speed curve |
 | `set_speed_ramp` | set_speed ramp |

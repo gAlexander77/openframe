@@ -8,6 +8,7 @@
 // survives an aspect-ratio change.
 
 import type { Curves } from "../curves";
+import type { Lens } from "../lens";
 import type { Rational } from "../time";
 
 export type { CurvePoints, Curves } from "../curves";
@@ -1091,6 +1092,17 @@ export interface Stabilize {
   times?: number[];
 }
 
+/** Deflicker's measured gains (ADR-185, src/lib/analysis/flicker.ts). */
+export interface Deflicker {
+  /** Source second of the first measured frame; measured frames per second. */
+  from: number;
+  rate: number;
+  /** What each measured frame's brightness is multiplied by. */
+  gain: number[];
+  /** Source second of each measured frame, when they are not evenly spaced. */
+  times?: number[];
+}
+
 export type VideoClip = ClipBase &
   Visual &
   Sound &
@@ -1098,6 +1110,12 @@ export type VideoClip = ClipBase &
     type: "video";
     stabilize?: Stabilize;
     cutout?: Cutout;
+    /** Video noise reduction (ADR-185), over 0 to 100: each frame averaged
+     * with the two before and after it in the file, along their motion. */
+    denoise?: { amount: number };
+    /** Lens correction (ADR-185, lib/lens.ts). */
+    lens?: Lens;
+    deflicker?: Deflicker;
     /** What stands between two source frames (slow motion, or a source rate
      * unlike the project's). true: the two mixed by where the frame falls,
      * Premiere's Frame Blending. "flow": a picture made by moving pixels

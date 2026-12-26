@@ -11,8 +11,9 @@ import { memoryOwners, MiB, trackCache } from "../engine/memory";
 
 import { addedMarkerCount } from "../lib/markers";
 import { useSyncExternalStore } from "react";
-import { decodeMono, decodePcm, frameScores } from "../engine/analyze";
+import { decodeMono, decodePcm, frameGrays, frameScores } from "../engine/analyze";
 import { cameraMoves } from "../engine/camera";
+import { deflicker, FLICKER_H, FLICKER_W, lightChange, patchesOf } from "../lib/analysis/flicker";
 import { stabilization, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { denoiseWav } from "../engine/denoise";
 import { replaceClip } from "../lib/project/replace";
@@ -47,7 +48,7 @@ import { ceilingFor, LOUDNESS_SPECS, SPEC_IDS, type SpecId } from "../lib/analys
 import { impacts } from "../lib/analysis/action";
 import type { SourceCut } from "../lib/strayFrames";
 import { keepShotList, shotListOf } from "./shotLists";
-import { sceneCuts } from "../lib/analysis/scenes";
+import { contentScore, rgbaToHsv, sceneCuts } from "../lib/analysis/scenes";
 import { findSilences, totalLength, union, type Range } from "../lib/analysis/silence";
 import { FILLERS, fillerRanges } from "../lib/fillers";
 import { hearClip, type Hearing } from "./transcript";
@@ -68,7 +69,7 @@ import { sayRefused } from "./lockNotice";
 import { dismiss, toast, updateToast, type Toast } from "./toast";
 import { projectWork } from "./projectWork";
 
-export type ToolId = "silences" | "fillers" | "scenes" | "beats" | "loudness" | "ducking" | "denoise" | "stabilize" | "cutout" | "sync" | "reframe";
+export type ToolId = "silences" | "fillers" | "scenes" | "beats" | "loudness" | "ducking" | "denoise" | "stabilize" | "deflicker" | "cutout" | "sync" | "reframe";
 
 export interface SilenceSettings {
   /** 0..1; 0.5 is the detector's default threshold. */
@@ -227,6 +228,7 @@ export const NEEDS: Record<ToolId, string> = {
   ducking: "a music clip with speech under it",
   denoise: "a video or audio clip with sound",
   stabilize: "a video clip",
+  deflicker: "a video clip",
   cutout: "a video clip with a person or subject",
   sync: "an audio clip and the video it was recorded with",
   reframe: "a video clip",
@@ -237,7 +239,7 @@ function fit(tool: ToolId, clip: MediaClip, asset: Asset | undefined): string | 
   if (!asset) return "Its media is missing";
   if (clip.freeze) return "A freeze frame has no source to analyze";
   if (tool === "reframe" && (clip.reverse || clip.speedCurve)) return "Its speed is curved or reversed";
-  if (tool === "scenes" || tool === "stabilize" || tool === "cutout" || tool === "reframe") return clip.type === "video" && asset.hasVideo ? null : `Needs ${NEEDS[tool]}`;
+  if (tool === "scenes" || tool === "stabilize" || tool === "deflicker" || tool === "cutout" || tool === "reframe") return clip.type === "video" && asset.hasVideo ? null : `Needs ${NEEDS[tool]}`;
   if (tool === "sync") return clip.type === "audio" && asset.hasAudio ? null : `Needs ${NEEDS[tool]}`;
   // A ducked clip's volume keys scale with its level (setLevel, ADR-110).
   // ponytail: the cleaned sound is a new file of the source window; a
@@ -1378,6 +1380,14 @@ export interface StabilizeEdit {
   zoom: number;
 }
 
+/** Where measured frames lie in the source. Phones vary their frame rate: then
+ * each frame's own time is kept, or the corrections would go to the frames
+ * beside theirs. */
+function spaced(times: number[]): { from: number; rate: number; times?: number[] } {
+  const rate = (times.length - 1) / (times[times.length - 1] - times[0]);
+  return { from: times[0], rate, ...(times.every((t, i) => Math.abs((t - times[0]) * rate - i) < 0.1) ? {} : { times }) };
+}
+
 /**
  * CapCut's Stabilize: measure the camera's shake across the clip's source
  * window, then store per-frame corrections (src/lib/analysis/stabilize.ts)
@@ -1399,17 +1409,87 @@ export async function stabilizeClip(clipId?: Id, opts: { level?: StabilizeLevel 
     const from = Math.min(a, b), to = Math.max(a, b);
     const { w, h, times, moves } = await cameraMoves(asset, from, to, progress, signal);
     if (times.length < 2) throw new Error("The clip is too short to stabilize");
-    const rate = (times.length - 1) / (times[times.length - 1] - times[0]);
-    // Phones vary their frame rate: then each frame's own time is kept, or
-    // the corrections would go to the frames beside theirs.
-    const even = times.every((t, i) => Math.abs((t - times[0]) * rate - i) < 0.1);
-    return { level, from: times[0], rate, ...(even ? {} : { times }), ...stabilization(moves, w, h, level, rate) };
+    const at = spaced(times);
+    return { level, ...at, ...stabilization(moves, w, h, level, at.rate) };
   });
   scope.throwIfAborted();
   const c = stillThere(clip.id);
   store.edit("Stabilize", (p) => ops.updateClip(p, c.id, (x) => ({ ...x, stabilize: data }) as VideoClip));
   finish("stabilize", `Stabilized ${asset.name}, zoomed ${Math.round((data.zoom - 1) * 100)}%`);
   return { frames: data.x.length, zoom: data.zoom };
+}
+
+// ---- deflicker -------------------------------------------------------------------
+
+export interface DeflickerEdit {
+  frames: number;
+  /** How far the clip's light strayed from its smooth path, in percent, and
+   * how far it does once it is evened out. */
+  flicker_percent: number;
+  left_percent: number;
+  /** Flashes, which stay as filmed and are no part of those. */
+  flashes: number;
+  /** False: there was no flicker (or the correction was taken off). */
+  changed: boolean;
+}
+
+/** Below this share nobody sees the light move. */
+const STEADY = 0.003;
+
+/**
+ * Even out light that pumps (ADR-185): measure each frame's light across the
+ * clip's source window and what a transition or a trim may take beside it, then
+ * store a gain a frame (src/lib/analysis/flicker.ts) that preview and export
+ * apply; off removes them. One undo step.
+ */
+export async function deflickerClip(clipId?: Id, opts: { off?: boolean } = {}): Promise<DeflickerEdit> {
+  const scope = projectWork.capture();
+  const { clip, asset } = resolve("deflicker", clipId);
+  if (opts.off) {
+    store.edit("Remove deflicker", (p) => ops.updateClip(p, clip.id, (c) => {
+      const { deflicker: _, ...rest } = c as VideoClip;
+      return rest as VideoClip;
+    }));
+    return { frames: 0, flicker_percent: 0, left_percent: 0, flashes: 0, changed: false };
+  }
+  const { data, strayed, left, flashes } = await job("deflicker", clip, `Measuring the light in ${asset.name}`, async (progress, signal) => {
+    const { fps } = store.get().project, [a, b] = ops.sourceRange(clip, fps), [lo, hi] = ops.measuredRange(clip, fps);
+    const times: number[] = [], scores: number[] = [], changes: (number | null)[] = [];
+    let last: Float32Array | undefined, look: Uint8Array | undefined;
+    await frameGrays(asset, Math.max(0, lo), Math.min(asset.duration || Infinity, hi), FLICKER_W, FLICKER_H, (t, gray, rgba) => {
+      const now = patchesOf(gray), hsv = rgbaToHsv(rgba), by = last ? lightChange(last, now) : 0;
+      if (last) changes.push(by);
+      // In the same light, or strong flicker would pass for cuts.
+      scores.push(look ? contentScore(look.map((v, i) => (i % 3 === 2 ? Math.min(255, v * Math.exp(by ?? 0)) : v)), hsv) : 0);
+      times.push(t);
+      last = now;
+      look = hsv;
+    }, progress, signal);
+    if (times.length < 2) throw new Error("The clip is too short to deflicker");
+    if (changes.filter((c) => c === null).length > changes.length / 4) throw new Error(`Too much changes from frame to frame in ${asset.name} to measure its light`);
+    // Two shots as bright as each other are told apart by their colors.
+    for (const cut of sceneCuts(times, scores, { minScene: 0 })) changes[times.indexOf(cut) - 1] = null;
+    // Beyond its edges the clip's light is evened out too, but not reported.
+    const at = spaced(times), own = [times.findIndex((t) => t > a - 0.5 / at.rate), times.findLastIndex((t) => t < b - 0.5 / at.rate) + 1];
+    const { gain, ...found } = deflicker(changes, at.rate, ...own);
+    const after = deflicker(changes.map((c, i) => c === null ? null : c + Math.log(gain[i + 1] / gain[i])), at.rate, ...own);
+    return { data: { ...at, gain }, ...found, left: after.strayed };
+  });
+  scope.throwIfAborted();
+  const c = stillThere(clip.id), percent = (x: number) => +(x * 100).toFixed(2);
+  const out = { frames: data.gain.length, flicker_percent: percent(strayed), left_percent: percent(left), flashes };
+  if (strayed < STEADY) {
+    finish("deflicker", flashes ? `No flicker in ${asset.name}: ${plural(flashes, "flash", "flashes")} left as filmed` : `The light in ${asset.name} is steady: nothing to even out`);
+    return { ...out, left_percent: out.flicker_percent, changed: false };
+  }
+  // Nothing it could do: say so, and leave the clip alone.
+  if (left > strayed / 2) {
+    finish("deflicker", `The light in ${asset.name} pumps by ${out.flicker_percent}%, and could not be evened out`);
+    return { ...out, changed: false };
+  }
+  store.edit("Deflicker", (p) => ops.updateClip(p, c.id, (x) => ({ ...x, deflicker: data }) as VideoClip));
+  finish("deflicker", `Evened out the light in ${asset.name}: it strayed by ${out.flicker_percent}%, now by ${out.left_percent}%`);
+  return { ...out, changed: true };
 }
 
 // ---- sync audio ------------------------------------------------------------------

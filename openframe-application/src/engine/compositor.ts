@@ -28,11 +28,12 @@ import { rasterMaskPath } from "./maskPath";
 // Preview and export share this class; only the canvas and size differ.
 
 import { blurPlan, blurSigma, glowSigma, usesGlowPyramid, usesPyramid } from "../lib/blur";
-import { bakeCurves } from "../lib/curves";
+import { bakeCurves, bakeHueCurves } from "../lib/curves";
 import type { GradeParams } from "../lib/grade";
+import { lensShape } from "../lib/lens";
 import { UNMOVED, type Steady } from "../lib/analysis/stabilize";
 import { fit1d, type Lut } from "../lib/lut";
-import { FrameFlow } from "./flow";
+import { FrameFlow, type Noisy } from "./flow";
 import { FLOW_PROGRAMS } from "./flowShaders";
 import { lutFor } from "./luts";
 import type { Placement } from "../lib/motionBlur";
@@ -97,10 +98,15 @@ export interface SourceImage {
    * `flow`, optical flow draws the picture w of the way between the two
    * (ADR-163). `flow` stands for the pair, so its motion is measured once;
    * `matte` is the next frame's. */
-  next?: { image: TexImageSource; w: number; flow?: [object, object]; matte?: TexImageSource };
+  next?: { image: TexImageSource; w: number; flow?: [object, object]; matte?: TexImageSource; noisy?: Noisy };
+  /** Noise reduction (ADR-185): the frames around this one, drawn as their
+   * average instead of `image`. */
+  noisy?: Noisy;
 }
 
 type Program = { prog: WebGLProgram; loc: Map<string, WebGLUniformLocation | null> };
+
+const NO_LENS = [0, 0, 0, 0];
 
 /** Upload slots for frame blending's next frames sit past the frame's own. */
 const NEXT_SLOTS = 1 << 12;
@@ -817,7 +823,7 @@ export class Compositor {
     this.setGradeUniforms(u, grade);
   }
 
-  /** The grade's uniforms and tables (texture units 1..3; unit 0 is the
+  /** The grade's uniforms and tables (texture units 1..3 and 6; unit 0 is the
    * pass's own input). */
   private setGradeUniforms(u: (n: string) => WebGLUniformLocation | null, g: GradeParams | undefined) {
     const gl = this.gl;
@@ -825,6 +831,10 @@ export class Compositor {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, g?.curves ? this.curveTexture(g.curves) : this.blank());
     gl.uniform1i(u("u_curves"), 1);
+    gl.uniform1i(u("u_huesOn"), g?.hues ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, g?.hues ? this.curveTexture(g.hues, true) : this.blank());
+    gl.uniform1i(u("u_hues"), 6);
     const w = g?.wheels;
     gl.uniform1i(u("u_wheelsOn"), w ? 1 : 0);
     if (w) {
@@ -907,13 +917,15 @@ export class Compositor {
     return this.blank2d;
   }
 
-  private curveTexture(c: NonNullable<GradeParams["curves"]>): WebGLTexture {
-    const key = JSON.stringify(c);
+  /** `hues`: the curves over the hue, whose table goes around the wheel. */
+  private curveTexture(c: NonNullable<GradeParams["curves"]>, hues = false): WebGLTexture {
+    const key = (hues ? "hue" : "") + JSON.stringify(c);
     const hit = this.curveTextures.get(key);
     if (hit) return hit;
     const gl = this.gl;
     const tex = this.makeTexture();
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, bakeCurves(c));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, hues ? bakeHueCurves(c) : bakeCurves(c));
+    if (hues) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     this.curveTextures.set(key, tex);
     // A curve drag bakes a table per pointer move; keep only recent ones.
     if (this.curveTextures.size > 64) {
@@ -955,17 +967,20 @@ export class Compositor {
   get drawsFlow() { return FrameFlow.works(this.gl); }
 
   /** The picture between `src` and its next frame, moved along the motion
-   * between them; null when there is none to make. */
-  private flowed(src: SourceImage) {
-    const { next } = src, gl = this.gl;
-    if (!next?.flow || next.w < 0.005) return null;
+   * between them, or both without their noise; null when there is nothing
+   * to make. */
+  private flowed(src: SourceImage): { picture: WebGLTexture; next?: WebGLTexture; matte?: WebGLTexture; moved?: boolean } | null {
+    const { next, noisy } = src, gl = this.gl, mixed = (next?.w ?? 0) >= 0.005;
+    if (!noisy && !(next?.flow && mixed)) return null;
     if (this.flow === undefined) {
       this.flow = this.drawsFlow ? new FrameFlow(gl, this.quad, (k) => this.use(this.program(`flow:${k}`, FLOW_PROGRAMS[k][0], FLOW_PROGRAMS[k][1]))) : null;
     }
-    const [a, b] = next.flow;
-    const got = this.flow?.draw({ a, b, images: [src.image, next.image], ...(src.matte && next.matte ? { mattes: [src.matte, next.matte] } : {}) }, next.w);
+    if (!this.flow) return null;
+    const got = next?.flow && mixed
+      ? { ...this.flow.draw({ a: next.flow[0], b: next.flow[1], images: [src.image, next.image], ...(noisy && next.noisy ? { noisy: [noisy, next.noisy] } : {}), ...(src.matte && next.matte ? { mattes: [src.matte, next.matte] } : {}) }, next.w), moved: true }
+      : { picture: this.flow.clean(noisy!).tex, ...(next?.noisy && mixed ? { next: this.flow.clean(next.noisy).tex } : {}) };
     gl.bindVertexArray(this.vao);
-    return got ?? null;
+    return got;
   }
 
   /** Draw one layer's source into `out` (cleared first). With motion
@@ -980,12 +995,12 @@ export class Compositor {
     const samples = layer.motion && layer.motion.length > 1 ? layer.motion : null;
     const acc = samples ? this.accumTarget() : null;
     // Optical flow makes the in-between picture first, in passes of its own;
-    // it is then the layer's only source.
+    // it is then the layer's only source. So does noise reduction.
     const flowed = src && !isRendered(src) ? this.flowed(src) : null;
     // Frame blending's next frame uploads first, while unit 0 is free.
-    const next = src && !isRendered(src) && !flowed && (src.next?.w ?? 0) >= 0.005 ? src.next : undefined;
+    const next = src && !isRendered(src) && !flowed?.moved && (src.next?.w ?? 0) >= 0.005 ? src.next : undefined;
     gl.activeTexture(gl.TEXTURE0);
-    const nextTex = next && src && !isRendered(src) ? this.sourceTexture({ ...src, image: next.image, key: undefined, next: undefined } as SourceImage, slot + NEXT_SLOTS, fresh) : null;
+    const nextTex = flowed?.next ? flowed.next : next && src && !isRendered(src) ? this.sourceTexture({ ...src, image: next.image, key: undefined, next: undefined } as SourceImage, slot + NEXT_SLOTS, fresh) : null;
     const shape = layer.source.kind === "shape" ? layer.source.shape : undefined;
 
     let sw: number, sh: number, fit: number;
@@ -1064,13 +1079,17 @@ export class Compositor {
       gl.uniform4fv(u("u_extent"), g.extent);
       gl.uniform1f(u("u_maskAspect"), Math.abs(g.visH) > 1e-6 ? Math.abs(g.visW / g.visH) : 1);
     };
-    /** Stabilization's correction of the source frame drawn next. */
-    const steady = (of?: { steady?: Steady }) => {
+    /** Stabilization's and deflicker's corrections of the source frame drawn next. */
+    const correct = (of?: { steady?: Steady; light?: number }) => {
+      gl.uniform1f(u("u_light"), of?.light ?? 1);
       const [a, b, c, d, e, f] = of?.steady ?? UNMOVED;
       gl.uniformMatrix3fv(u("u_steady"), false, [a, c, 0, b, d, 0, e, f, 1]);
     };
     const video = layer.source.kind === "video" ? layer.source : undefined;
-    steady(video);
+    correct(video);
+    const lens = video?.lens;
+    gl.uniform4fv(u("u_lens"), lens ? lensShape(lens, sw / sh) : NO_LENS);
+    gl.uniform1i(u("u_lensEdge"), lens && !lens.fill ? 1 : 0);
     gl.uniform4f(u("u_crop"), left, top, 1 - right, 1 - bottom);
     gl.uniform1f(u("u_cropFeather"), (layer.crop.feather ?? 0) * H / 1080);
     gl.uniform2f(u("u_cropSize"), lw, lh);
@@ -1136,7 +1155,7 @@ export class Compositor {
       // by a constant share (alpha included, so edges and keys mix too).
       if (next && nextTex) {
         this.bindTex(0, nextTex, u("u_tex"));
-        steady(video?.next);
+        correct(video?.next);
         gl.enable(gl.BLEND);
         gl.blendColor(0, 0, 0, next.w);
         gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
@@ -1155,11 +1174,11 @@ export class Compositor {
       place(t);
       if (next && nextTex && mainTex) {
         this.bindTex(0, mainTex, u("u_tex"));
-        steady(video);
+        correct(video);
         gl.uniform1f(u("u_opacity"), k * (1 - next.w));
         this.draw();
         this.bindTex(0, nextTex, u("u_tex"));
-        steady(video?.next);
+        correct(video?.next);
         gl.uniform1f(u("u_opacity"), k * next.w);
       } else gl.uniform1f(u("u_opacity"), k);
       this.draw();

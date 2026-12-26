@@ -311,10 +311,10 @@ it("takes the middle of a mask as the subject, in the picture under it", () => {
   expect(maskRegion(q, createAdjustmentClip(0, 60), { ...m, x: 0.45 }, small, 0)).toBeNull();
 });
 
-it("carries points through a stabilized clip's picture, and keeps its masks on its frame (ADR-170)", () => {
+it.each([[{}, 0.5], [{ lens: { amount: 75, fill: true } }, 10]])("carries points through a stabilized clip's picture, and keeps its masks on its frame (ADR-170, ADR-185) %j", (more, off) => {
   const { p, video } = setup();
   Object.assign(video.transform, { x: 0.1, scale: 0.8, rotation: 10, flipX: true });
-  const steady = { ...video, stabilize: { level: "recommended" as const, from: 0, rate: 30, x: [0.03], y: [-0.02], rotation: [2], scale: [1.01], zoom: 1.1 } };
+  const steady = { ...video, ...more, stabilize: { level: "recommended" as const, from: 0, rate: 30, x: [0.03], y: [-0.02], rotation: [2], scale: [1.01], zoom: 1.1 } };
   const l = layerAt(p, steady, 0)!;
   const q = onCanvas(p, steady, l, 0.3, 0.8), back = inSource(p, steady, l, q.x, q.y);
   expect(back.u).toBeCloseTo(0.3, 6);
@@ -326,5 +326,6 @@ it("carries points through a stabilized clip's picture, and keeps its masks on i
   const r = maskRegion(p, steady, newMask("circle", 16 / 9), steady, 0)!;
   const mid = inSource(p, steady, l, q.x, q.y), at = onCanvas(p, steady, l, r.x + r.w / 2, r.y + r.h / 2);
   expect(mid).toEqual(back);
-  expect(Math.hypot(at.x - p.width * 0.6, at.y - p.height * 0.5)).toBeLessThan(0.5);
+  // (Through a lens the region is bent, and its box's middle a little off.)
+  expect(Math.hypot(at.x - p.width * 0.6, at.y - p.height * 0.5)).toBeLessThan(off);
 });

@@ -69,3 +69,12 @@ maxima step at BS.1770's 100 ms, so an isolated burst exactly 400 ms long
 can read up to 0.6 dB low (Tech 3341's file-based test 13 needs finer
 steps). Surround weighting stays as LoudnessMeter has it (one per
 channel).
+
+**2026-12-25: the measured sound is the one exported.** The mix was rendered once
+to measure it and again to export it, and the limiter's gains fit the first. In one
+run of about 120 the second was not the same sound, and its true peak came out at
+-0.22 dBTP under a note that said -1. Why it differed was not found: 118 renderings
+in a row were equal, with the cleanup of ended sounds forced into the middle of
+them too. The measuring pass now hands its sound on, so there is nothing to
+differ, and an export with a loudness target renders its sound once. Mixes over
+about ten minutes are still rendered twice, to save memory.

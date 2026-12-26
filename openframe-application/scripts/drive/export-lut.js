@@ -66,6 +66,12 @@ async (page) => {
       ["set_hsl", { band: "orange", saturation: 25, hue: -20 }],
       ["set_colorize", { color: "#ffb347", amount: 0.15 }],
     ], [0.7, 5]],
+    // The curves over the hue (ADR-185).
+    ["hues", false, [
+      ["set_curve", { channel: "hueSat", points: [[0, 0.5], [0.167, 0.6], [0.333, 0.2], [0.5, 0.5], [0.667, 0.75], [0.833, 0.5]] }],
+      ["set_curve", { channel: "hueHue", points: [[0, 0.5], [0.167, 0.35], [0.333, 0.5], [0.667, 0.6]] }],
+      ["set_curve", { channel: "hueLuma", points: [[0.05, 0.6], [0.333, 0.5], [0.6, 0.35]] }],
+    ], [0.7, 6]],
     // Pushed until most colors clip: between two grid points a LUT rounds
     // the corner where the clipping starts.
     ["hard", false, [["sliders", { exposure: 30, contrast: 60, saturation: 60, blacks: 40 }]], [0.5, 12]],

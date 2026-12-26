@@ -57,3 +57,49 @@ it("closes completed reverse prefetches when skipped or disposed and releases th
     expect(release).toHaveBeenCalledTimes(1);
   } finally { cursor.dispose(); vi.unstubAllGlobals(); }
 });
+
+it("knows a reversed file's last frame past its end: one picture, decoded once (ADR-185)", async () => {
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 16, height: 16, close: vi.fn() })));
+  let decoded = 0;
+  const sink = { async *samples(from: number, to: number) {
+    if (to > 9) decoded++;
+    for (let i = Math.max(0, Math.floor(from)); i < Math.min(10, to); i++) yield { timestamp: i, duration: 1, displayWidth: 16, displayHeight: 16, rotation: 0, close: vi.fn(), toCanvasImageSource: () => ({ width: 16, height: 16 }) };
+  } } as unknown as VideoSampleSink;
+  const c = new ReverseCursor(sink, keys, 0, { width: 16, height: 16 });
+  try {
+    // The last frame is 9: the two after it in the file are not there.
+    const got = await c.framesAt([11.25, 10.25, 9.25, 8.25, 7.25]);
+    expect(new Set(got).size).toBe(3);
+    expect(got[0]).toBe(got[2]);
+    expect(decoded).toBe(1);
+  } finally { c.dispose(); vi.unstubAllGlobals(); }
+});
+
+it("lends several frames as copies, keeps no more of the decoder's than its head, and copies each once (ADR-185)", async () => {
+  const bitmaps: { close: ReturnType<typeof vi.fn> }[] = [], samples: { close: ReturnType<typeof vi.fn> }[] = [];
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => { const b = { width: 16, height: 16, close: vi.fn() }; bitmaps.push(b); return b; }));
+  const open = () => samples.filter((s) => !s.close.mock.calls.length).length;
+  let most = 0;
+  const sink = { async *samples(from: number) {
+    for (let i = Math.floor(from); i < 8; i++) {
+      const sample = { timestamp: i, duration: 1, displayWidth: 16, displayHeight: 16, rotation: 0, close: vi.fn(), toCanvasImageSource: () => ({ width: 16, height: 16 }) };
+      samples.push(sample);
+      most = Math.max(most, open());
+      yield sample;
+    }
+  } } as unknown as VideoSampleSink;
+  const c = new VideoCursor(sink, keys, 0);
+  try {
+    const first = await c.framesAt([0, 1, 2, 3, 4]), second = await c.framesAt([1, 2, 3, 4, 5]);
+    expect(second.slice(0, 4)).toEqual(first.slice(1));
+    expect(second[0]).toBe(first[1]);
+    expect(bitmaps.map((b) => b.close.mock.calls.length)).toEqual([1, 0, 0, 0, 0, 0]);
+    // Past the file's end its last frame is one frame, however often it is asked for.
+    expect(new Set(await c.framesAt([6, 7, 8, 9])).size).toBe(2);
+    expect(most).toBeLessThanOrEqual(2);
+    c.dispose();
+    await c.frameAt(0);
+    expect(bitmaps.every((b) => b.close.mock.calls.length === 1)).toBe(true);
+    expect(open()).toBe(0);
+  } finally { c.dispose(); vi.unstubAllGlobals(); }
+});

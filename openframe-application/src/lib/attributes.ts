@@ -5,14 +5,15 @@ import { FX_KEYED_PATHS, FX_KEYS } from "./soundFx";
 import type { Clip, Keyframe, LutFile, Project, Insert } from "./project/types";
 import { framesToSeconds, secondsToFrames, type Rational } from "./time";
 
-export const ATTRIBUTE_GROUPS = ["transform", "color", "audio", "effects"] as const;
+export const ATTRIBUTE_GROUPS = ["transform", "color", "repair", "audio", "effects"] as const;
 export type AttributeGroup = typeof ATTRIBUTE_GROUPS[number];
-export const ATTRIBUTE_LABELS: Record<AttributeGroup, string> = { transform: "Transform, crop, opacity, shadow and border", color: "Color adjustments and filter", audio: "Volume, pan, mute, fades, EQ and compressor", effects: "Effects and effect animation" };
+export const ATTRIBUTE_LABELS: Record<AttributeGroup, string> = { transform: "Transform, crop, opacity, shadow and border", color: "Color adjustments and filter", repair: "Lens correction and noise reduction", audio: "Volume, pan, mute, fades, EQ and compressor", effects: "Effects and effect animation" };
 // A picture-in-picture's frame (its shadow and border) goes with where it
 // sits, and a voice's compressor with its EQ (ADR-109): a look made once
-// pastes onto the other insets or lines.
-const fields = { transform: ["transform", "crop", "opacity", "blend", "shadow", "border"], color: ["adjust", "filter"], audio: ["volume", "pan", "muted", "fadeIn", "fadeOut", "fadeInCurve", "fadeOutCurve", "pitch", "voice", "mono", "saturation", "ringMod", "eq", "compressor", "inserts", "fill", "highpass", "lowpass", "echo", "reverb", "tapeStop"], effects: ["effects"] } as const;
-export const supportsAttributes = (c: Clip, group: AttributeGroup) => fields[group][0] in c;
+// pastes onto the other insets or lines. What a camera did to its picture goes
+// on its own (ADR-185); deflicker is measured on each clip's own frames.
+const fields = { transform: ["transform", "crop", "opacity", "blend", "shadow", "border"], color: ["adjust", "filter"], repair: ["lens", "denoise"], audio: ["volume", "pan", "muted", "fadeIn", "fadeOut", "fadeInCurve", "fadeOutCurve", "pitch", "voice", "mono", "saturation", "ringMod", "eq", "compressor", "inserts", "fill", "highpass", "lowpass", "echo", "reverb", "tapeStop"], effects: ["effects"] } as const;
+export const supportsAttributes = (c: Clip, group: AttributeGroup) => (group === "repair" ? c.type === "video" : fields[group][0] in c);
 export interface AttributeClipboard { clip: Clip; fps: Rational; luts: LutFile[] }
 export function copyAttributes(p: Project, id: string): AttributeClipboard {
   const clip = findClip(p, id)?.clip;

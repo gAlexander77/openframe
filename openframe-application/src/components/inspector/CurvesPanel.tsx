@@ -1,27 +1,38 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useCanvas } from "../useCanvas";
-import { CURVE_CHANNELS, curveFn, IDENTITY_CURVE, isIdentityCurve, type CurveChannel, type CurvePoints, type Curves } from "../../lib/curves";
+import { CURVE_CHANNELS, curveFn, HUE_CURVES, hueCurveFn, IDENTITY_CURVE, isHueCurve, isIdentityCurve, isLevelCurve, LEVEL_HUES, type CurveChannel, type CurvePoints, type Curves, type HueCurve } from "../../lib/curves";
+import { HUE_CURVE_RANGE } from "../../lib/grade";
 import type { Clip } from "../../lib/project/types";
 import { store } from "../../state/store";
 import { Section } from "./controls";
 import { gradePartEdit, setGradePart } from "./gradeEdit";
 import "./color.css";
 
-const LABEL: Record<CurveChannel, string> = { luma: "Luma", r: "Red", g: "Green", b: "Blue" };
-const COLOR: Record<CurveChannel, string> = { luma: "#ececec", r: "#ff5f57", g: "#3ccf6e", b: "#4b9dff" };
+type Channel = CurveChannel | HueCurve;
+const LABEL: Record<Channel, string> = { luma: "Luma", r: "Red", g: "Green", b: "Blue", hueSat: "Hue vs sat", hueHue: "Hue vs hue", hueLuma: "Hue vs luma" };
+const COLOR: Record<Channel, string> = { luma: "#ececec", r: "#ff5f57", g: "#3ccf6e", b: "#4b9dff", hueSat: "#ececec", hueHue: "#ececec", hueLuma: "#ececec" };
+/** A channel nobody has touched, and how a line goes through points. */
+const rest = (ch: Channel) => (isHueCurve(ch) ? LEVEL_HUES : IDENTITY_CURVE);
+const lineOf = (ch: Channel) => (isHueCurve(ch) ? hueCurveFn : curveFn);
+/** Where a point stands, in the units of its graph. */
+const reading = (ch: Channel, [x, y]: [number, number]): [string, string] => {
+  if (!isHueCurve(ch)) return [`In ${Math.round(x * 255)}`, `Out ${Math.round(y * 255)}`];
+  const by = (n: number) => `${n > 0 ? "+" : ""}${Math.round(n)}`;
+  return [`Hue ${Math.round(x * 360)}°`, ch === "hueHue" ? `Turned ${by((y - 0.5) * 2 * HUE_CURVE_RANGE)}°` : `${ch === "hueSat" ? "Saturation" : "Lightness"} ${by((y - 0.5) * 200)}%`];
+};
 /** Dragging a point this far outside the graph removes it (CapCut, Lumetri). */
 const REMOVE_PX = 28;
 /** Points keep at least this much input between them. */
 const GAP = 0.01;
 
-let lastChannel: CurveChannel = "luma";
+let lastChannel: Channel = "luma";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Curves with one channel replaced; identity channels are dropped. */
-function withChannel(curves: Curves, ch: CurveChannel, pts: CurvePoints | null): Curves | undefined {
+function withChannel(curves: Curves, ch: Channel, pts: CurvePoints | null): Curves | undefined {
   const next = { ...curves };
-  if (!pts || isIdentityCurve(pts)) delete next[ch];
+  if (!pts || (isHueCurve(ch) ? isLevelCurve(pts) : isIdentityCurve(pts))) delete next[ch];
   else next[ch] = pts;
   return Object.keys(next).length ? next : undefined;
 }
@@ -34,11 +45,11 @@ interface Drag {
   removing: boolean;
 }
 
-/** CapCut's Curves tab: a square graph per channel. Click to add a point,
+/** CapCut's Curves tab, and Premiere's curves over the hue: a square graph per channel. Click to add a point,
  * drag to move it, drag it off the graph to remove it. Every drag is one
  * undo step; points also move with the arrow keys. */
 export function CurvesPanel({ clip }: { clip: Clip }) {
-  const [channel, setChannelState] = useState<CurveChannel>(lastChannel);
+  const [channel, setChannelState] = useState<Channel>(lastChannel);
   const graphRef = useRef<HTMLDivElement | null>(null);
   const [graphEl, setGraphEl] = useState<HTMLDivElement | null>(null);
   const graphCallback = useCallback((el: HTMLDivElement | null) => {
@@ -50,8 +61,10 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
   const [drag, setDrag] = useState<{ index: number; removing: boolean } | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const curves: Curves = ("adjust" in clip ? clip.adjust.curves : undefined) ?? {};
-  const points = curves[channel] ?? IDENTITY_CURVE;
-  const setChannel = (ch: CurveChannel) => {
+  const hue = isHueCurve(channel), points = curves[channel] ?? rest(channel);
+  // The wheel's end is its beginning.
+  const most = hue ? 1 - GAP : 1;
+  const setChannel = (ch: Channel) => {
     lastChannel = ch;
     setChannelState(ch);
   };
@@ -96,7 +109,7 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
     if (d.removing) pts.splice(d.index, 1);
     else {
       const lo = d.index > 0 ? pts[d.index - 1][0] + GAP : 0;
-      const hi = d.index < pts.length - 1 ? pts[d.index + 1][0] - GAP : 1;
+      const hi = d.index < pts.length - 1 ? pts[d.index + 1][0] - GAP : most;
       pts[d.index] = [clamp(x, lo, hi), clamp(y, 0, 1)];
     }
     setDrag({ index: d.index, removing: d.removing });
@@ -117,20 +130,20 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
     const { x, y } = at(e);
     // Near the line, the new point lands on it (the curve does not jump);
     // elsewhere it goes where you clicked, as in Photoshop.
-    const onCurve = curveFn(points)(x);
+    const onCurve = lineOf(channel)(points)(x);
     const py = Math.abs(onCurve - y) * size < 10 ? onCurve : y;
     let index = points.findIndex((p) => p[0] > x);
     if (index < 0) index = points.length;
     const near = [index - 1, index].find((i) => points[i] && Math.abs(points[i][0] - x) < GAP);
     if (near !== undefined) return begin(e, near, points, "Move curve point");
-    const base = [...points.slice(0, index), [clamp(x, 0, 1), clamp(py, 0, 1)] as [number, number], ...points.slice(index)];
+    const base = [...points.slice(0, index), [clamp(x, 0, most), clamp(py, 0, 1)] as [number, number], ...points.slice(index)];
     begin(e, index, base, "Add curve point");
   };
 
   const nudge = (i: number, dx: number, dy: number) => {
     const pts = points.map((p) => [...p] as [number, number]);
     const lo = i > 0 ? pts[i - 1][0] + GAP : 0;
-    const hi = i < pts.length - 1 ? pts[i + 1][0] - GAP : 1;
+    const hi = i < pts.length - 1 ? pts[i + 1][0] - GAP : most;
     pts[i] = [clamp(pts[i][0] + dx, lo, hi), clamp(pts[i][1] + dy, 0, 1)];
     commitPoints("Move curve point", pts);
   };
@@ -143,17 +156,17 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
 
   const shown = drag?.index ?? focus;
   const readout =
-    drag?.removing ? "Release to remove" : shown !== null && points[shown] ? `In ${Math.round(points[shown][0] * 255)} · Out ${Math.round(points[shown][1] * 255)}` : "Click to add a point";
+    drag?.removing ? "Release to remove" : shown !== null && points[shown] ? reading(channel, points[shown]).join(" · ") : "Click to add a point";
 
   return (
     <>
       <div className="curve-channels" role="radiogroup" aria-label="Curve channel">
-        {CURVE_CHANNELS.map((ch) => (
+        {[...CURVE_CHANNELS, ...HUE_CURVES].map((ch) => (
           <button
             key={ch}
             role="radio"
             aria-checked={ch === channel}
-            className={`curve-ch${ch === channel ? " on" : ""}`}
+            className={`curve-ch${isHueCurve(ch) ? " hue" : ""}${ch === channel ? " on" : ""}`}
             style={{ "--ch": COLOR[ch] } as React.CSSProperties}
             onClick={() => setChannel(ch)}
           >
@@ -165,7 +178,7 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
       </div>
       <Section title={`${LABEL[channel]} curve`} onReset={() => commitPoints(`Reset ${LABEL[channel].toLowerCase()} curve`, null)}>
         <div
-          className={`curve-graph${drag ? " dragging" : ""}`}
+          className={`curve-graph${hue ? " hue" : ""}${drag ? " dragging" : ""}`}
           ref={graphCallback}
           role="group"
           aria-label={`${LABEL[channel]} curve, ${points.length} points`}
@@ -182,7 +195,7 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
               key={i}
               className={`curve-pt${drag?.index === i ? " drag" : ""}${drag?.index === i && drag.removing ? " removing" : ""}`}
               style={{ left: `${x * 100}%`, top: `${(1 - y) * 100}%` }}
-              aria-label={`Point ${i + 1} of ${points.length}: input ${Math.round(x * 255)}, output ${Math.round(y * 255)}`}
+              aria-label={`Point ${i + 1} of ${points.length}: ${reading(channel, [x, y]).join(", ")}`}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 if (e.button === 0) begin(e, i, points, "Move curve point");
@@ -220,9 +233,10 @@ export function CurvesPanel({ clip }: { clip: Clip }) {
   );
 }
 
-/** Grid, the identity diagonal, the other channels faintly, the active one
+/** Grid, the line that changes nothing, the other channels faintly, the active one
  * bright. Canvas, not SVG: icons are the only drawn vectors in the UI. */
-function drawCurves(canvas: HTMLCanvasElement, size: number, curves: Curves, active: CurveChannel) {
+function drawCurves(canvas: HTMLCanvasElement, size: number, curves: Curves, active: Channel) {
+  const hue = isHueCurve(active);
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(size * dpr);
   canvas.height = Math.round(size * dpr);
@@ -242,12 +256,12 @@ function drawCurves(canvas: HTMLCanvasElement, size: number, curves: Curves, act
   ctx.setLineDash([3, 4]);
   ctx.strokeStyle = "rgb(255 255 255 / 14%)";
   ctx.beginPath();
-  ctx.moveTo(0, size);
-  ctx.lineTo(size, 0);
+  ctx.moveTo(0, hue ? size / 2 : size);
+  ctx.lineTo(size, hue ? size / 2 : 0);
   ctx.stroke();
   ctx.setLineDash([]);
   const trace = (pts: CurvePoints) => {
-    const f = curveFn(pts);
+    const f = lineOf(active)(pts);
     ctx.beginPath();
     for (let i = 0; i <= 160; i++) {
       const x = i / 160;
@@ -259,12 +273,12 @@ function drawCurves(canvas: HTMLCanvasElement, size: number, curves: Curves, act
     ctx.stroke();
   };
   ctx.lineWidth = 1.25;
-  for (const ch of CURVE_CHANNELS) {
+  for (const ch of hue ? [] : CURVE_CHANNELS) {
     if (ch === active || !curves[ch]) continue;
     ctx.strokeStyle = COLOR[ch] + "59";
     trace(curves[ch]!);
   }
   ctx.lineWidth = 2;
   ctx.strokeStyle = COLOR[active];
-  trace(curves[active] ?? IDENTITY_CURVE);
+  trace(curves[active] ?? rest(active));
 }

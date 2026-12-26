@@ -19,6 +19,8 @@ it("knows a canvas in memory from one on the GPU", () => {
 });
 
 it("no encoder is given a canvas on the GPU", () => {
-  const files = readdirSync("src/engine").filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+  // hdr.ts makes decoded frames, which are drawn again and never encoded as
+  // they are (hdr.js looks for damage in them).
+  const files = readdirSync("src/engine").filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "hdr.ts");
   expect(files.flatMap((f) => onTheGpu(readFileSync(`src/engine/${f}`, "utf8")).map((name) => `${f}: ${name}`))).toEqual([]);
 });

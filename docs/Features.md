@@ -341,8 +341,9 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   template whose copies take other footage (`edit_compound` `replace_clip`).
 - **Replace clip** (right-click, as in CapCut; `replace_clip`): pick a
   file and it takes the clip's place, keeping its start, length (shorter
-  only if the new source runs out), transform, effects, animations and
-  sound settings; video and pictures swap freely, sound for sound.
+  only if the new source runs out), transform, effects, animations, lens
+  correction, noise reduction and sound settings (Stabilize and Deflicker
+  were measured on the old shot, and go); video and pictures swap freely, sound for sound.
 - **Keyboard reach** on the timeline: Tab lands on the selected clip (or
   the first), arrows move between clips and tracks with a focus ring, and
   every edit key acts on it; screen readers hear its name and span.
@@ -490,6 +491,26 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   starts at 2 flashes a second: more than 3 can trigger seizures (WCAG
   2.3.1), so keep it there; the check counts cuts through white (Flash,
   Flash cut, Dip to white, Film burn) with the flashes.
+
+- **Picture repair** (Video > Basic, video clips;
+  [[ADR-185 A picture is repaired from its own frames, inside its own frame]]).
+  All of it is the same in the viewer and the export, and none of it costs
+  anything until it is switched on:
+  - **Noise reduction**: grain and high-ISO noise. Each frame is averaged
+    with the two before and after it, moved along the motion between them,
+    so what moves stays sharp. Works in split, reversed, retimed and nested
+    clips; keyframable (`set_noise_reduction`). The Reduce image noise
+    effect stays for pictures and titles, inside one frame.
+  - **Lens correction**: one amount straightens the bent lines of action
+    cameras and wide phones (below zero, the opposite), and **Fill the
+    frame** hides the empty edges. It works inside the clip's frame, so crop, masks
+    and handles stand still, and tracking and pins follow it; keyframable
+    (`set_lens`).
+  - **Deflicker** (also an AI tools card): evens out light that pumps, from
+    mains light or a time lapse, however strongly. The clip is measured
+    once, with 5 seconds past its ends for transitions and trims; fades,
+    lamps, cuts and single flashes stay as filmed, and the message says how
+    much flicker there was and is left (`deflicker_clip`).
   **Step time** plays a clip, or everything under an adjustment clip, at
   2 to 24 pictures a second, the stop-motion look, cuts staying on time;
   **Camcorder** and **Dust** age a picture
@@ -783,7 +804,7 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
 - **Reusable effect presets:** local named stacks with animation, rename/delete,
   cross-project reuse and undoable application to unlocked visual clips.
 - **Paste Attributes:** choose transform (with crop, opacity, drop shadow and
-  border), color, audio (with EQ and compressor) and/or effects, with
+  border), lens correction and noise reduction, color, audio (with EQ and compressor) and/or effects, with
   animation retiming and optional effect replacement. Clip timing stays intact.
 
 ## Keyframes
@@ -825,7 +846,10 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
     that color changes, grays never.
   - **Curves**: luma, red, green and blue; click to add a point, drag to
     shape, drag off the graph to remove; arrow keys nudge. Monotone cubic,
-    so a curve never overshoots its points.
+    so a curve never overshoots its points. **Hue vs sat, Hue vs hue** and
+    **Hue vs luma** (Premiere's and Resolve's) change one color's
+    saturation, hue or lightness and leave the others and grays; the ends
+    of the wheel meet.
   - **Color wheel**: lift, gamma, gain and offset pucks (a vectorscope's
     geometry, so the wheel and the scope agree) with luminance rings.
   - **LUT**: import a 1D or 3D .cube (or drop one on the window), pick it,
@@ -842,7 +866,7 @@ mechanically true to the code; "planned" items live in [[Roadmap]].
   history. Five frames across each shot match its rendered reference look
   with editable RGB curves and Basic saturation, all targets in one Undo
   step (`match_color`). Replaces the targets' other look settings, keeps
-  the master curve and placement, and protects black, white and detail.
+  the master curve, the curves over the hue and placement, and protects black, white and detail.
   Cancel stops sampling; switching projects discards the result
   ([[ADR-129 Color matching samples isolated stills and comparison stays in the viewer]]).
 - **Auto adjust** (Adjust > Basic, CapCut's): corrects exposure, levels

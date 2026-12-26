@@ -176,6 +176,25 @@ stable** within 30%. The clip keeps its place, size, crop and masks. A clip
 stabilized in an older version looks as it did then; switch Stabilize off and
 on to measure its roll and zoom too. Do the same after making a clip longer.
 
+### Repair a picture
+
+These three are in **Video > Basic**, beneath Stabilize, for video clips.
+
+- **Noise reduction** takes the grain out of dark footage. Start at 50: about
+  35 is enough for light grain, 70 or more for heavy noise. It compares each
+  frame with its neighbors, so moving things stay sharp, but detail as faint as
+  the noise goes with it. It is heavy work: if playback stutters, switch it off
+  while you cut. The export is right either way.
+- **Lens correction** straightens lines that bend near the edges. Choose a line
+  that should be straight and raise **Straighten** until it is: about 75 for an
+  action camera at its widest, 10 to 20 for a phone's wide camera. **Fill
+  the frame** zooms in just enough to hide the empty edges.
+- **Deflicker** evens out light that pumps from frame to frame, under mains
+  light or in a time lapse. It reads the clip once, then stays on, and says how
+  much flicker there was and how much is left. Fades, cuts and single flashes are
+  left alone; a strobe is not, so leave it off there. Do it again after making the
+  clip more than 5 seconds longer. Dark bands that roll through the picture are something else, and stay.
+
 To soften a picture's crop, open **Video > Basic > Crop** and raise
 **Softness**, or use the Softness slider beneath the viewer in crop mode.
 Done applies the crop and softness together; Cancel drops the draft. The
@@ -488,7 +507,8 @@ selection stays on your targets; Escape cancels picking. Adjust Strength
 and **Match saturation**, then choose **Match**. Select several targets to
 match them together in one Undo step. **Cancel match** discards the work.
 Matching replaces the targets' other look settings with editable red,
-green and blue curves and Basic saturation; it preserves the master curve,
+green and blue curves and Basic saturation; it preserves the master curve, the
+curves over the hue,
 placement, crop, opacity and chroma key. Strength zero leaves everything
 unchanged. Similar subjects match best; clipped tones cannot be recovered.
 
@@ -506,6 +526,14 @@ Agents can call `match_color` with `reference_clip_id`, target `clip_ids`,
 use `preview_frames` with `before: true`; optional
 `before_clip_ids` limits the bypass to those clips, otherwise every visible
 look, including adjustment layers, is bypassed.
+
+### Change one color
+
+Open **Adjust > Curves** and choose **Hue vs sat**, **Hue vs hue** or **Hue vs
+luma**. The graph runs through the colors from red to red, and the middle line
+leaves them alone. Drag the point on a color down to make it grayer, turn it
+toward the color before it, or darken it; drag up for the opposite. The points beside
+it hold the other colors in place, and grays never change.
 
 ### Take a grade to another project or editor
 
@@ -984,7 +1012,7 @@ undoable; deleting a saved preset does not remove already applied effects.
 
 Use **Copy attributes** in a clip inspector, select the destination clip(s),
 then **Paste attributes…**. Choose transform (with crop, opacity, the drop
-shadow and the border), color, audio (with the EQ and compressor) or effects. Checked
+shadow and the border), lens correction and noise reduction, color, audio (with the EQ and compressor) or effects. Checked
 groups replace those settings and their animation; effects append unless
 **Replace existing effects** is selected. Timing and source offsets stay put.
 Unavailable groups need compatible targets on unlocked tracks. Undo restores

@@ -33,6 +33,7 @@ const OWNED: [RegExp, string][] = [
   [/^keyframes\./, "set_keyframes"],
   [/^counter\./, "set_text counter"],
   [/^cutout\./, "remove_background"],
+  [/^deflicker\./, "clean_up_clip fix flicker"],
 ];
 
 /** The command that sets this field and what must move with it, if any. */
@@ -55,8 +56,8 @@ function rangeOf(clip: Clip, path: string, look: Look): readonly [number, number
   if (path === "pan") return [-1, 1];
   if (path === "transform.rotateX" || path === "transform.rotateY") return [-TILT_MAX, TILT_MAX];
   if (/^eq\./.test(path)) return [-12, 12];
-  if (path === "canvas.amount" || /^adjust\.(fade|sharpen|vignette|grain)$/.test(path)) return [0, 100];
-  if (path.startsWith("adjust.")) return PERCENT;
+  if (path === "canvas.amount" || path === "denoise.amount" || /^adjust\.(fade|sharpen|vignette|grain)$/.test(path)) return [0, 100];
+  if (path.startsWith("adjust.") || path === "lens.amount") return PERCENT;
   if (path === "fadeIn" || path === "fadeOut") return [0, Math.floor(clip.duration / 2)];
   return null;
 }

@@ -16,6 +16,7 @@ import { prefsStore } from "../state/prefs";
 import { beforePlan } from "../lib/viewerCompare";
 import { projectWork } from "../state/projectWork";
 import type { VideoSample } from "mediabunny";
+import { lightAt } from "../lib/analysis/flicker";
 import { cropClips, NO_CROP } from "../lib/crop";
 import { exportRange } from "../lib/export";
 import { frameGrid } from "../lib/frameGrid";
@@ -45,7 +46,11 @@ interface CursorEntry {
 /** Resolved pixels for one plan, ready for a synchronous compositor pass.
  * `matte` is the clip's background matte frame (Remove BG, ADR-033): a
  * borrowed sample, or a held frame for a reversed clip. */
-export type Resolved = Map<Id, { sample?: VideoSample; frame?: HeldFrame; matte?: VideoSample | HeldFrame; bitmap?: ImageBitmap; key?: string; next?: { picture: VideoSample | HeldFrame; w: number; flow?: true; matte?: VideoSample | HeldFrame } }>;
+export type Resolved = Map<Id, { sample?: VideoSample; frame?: HeldFrame; matte?: VideoSample | HeldFrame; bitmap?: ImageBitmap; key?: string; next?: { picture: VideoSample | HeldFrame; w: number; flow?: true; matte?: VideoSample | HeldFrame; around?: Around }; around?: Around }>;
+
+/** For noise reduction: the two frames before one in its file, itself, and
+ * the two after it, each with deflicker's gain. */
+type Around = ({ picture: HeldFrame; light: number } | null)[];
 
 /** Bytes one window of a reversed clip's second cursor may hold: half the
  * first's, since it runs a frame or a held picture beside it. */
@@ -190,17 +195,33 @@ export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorP
         // Matte frames lie at their picture's time less where the matte starts.
         const matteAt = (time: number, lane: number) =>
           m ? pool.matte(l.clipId, m.src, reverse, lane).then((c): Promise<Frame> | null => c?.frameAt(m.time + time - src.time) ?? null) : null;
-        const [picture, matte, next, nextMatte] = await Promise.all([
-          frame(n?.from ?? src.time, 0),
-          matteAt(n?.from ?? src.time, 0),
-          n ? frame(n.to, 1) : null,
+        const from = n?.from ?? src.time;
+        /** With noise reduction, the frames around both pictures, from one cursor. */
+        const around = async ({ step, flicker }: NonNullable<typeof src.noise>): Promise<Around[]> => {
+          const rows = [from, ...(n ? [n.to] : [])].map((t) => [-2, -1, 0, 1, 2].map((k) => t + k * step));
+          const ts = [...new Set(rows.flat())].filter((t) => t >= 0).sort((a, b) => (reverse ? b - a : a - b));
+          const c = await (reverse ? pool.getReverse(p, l.clipId, src.assetId) : pool.get(p, l.clipId, src.assetId));
+          const got = c ? await c.framesAt(ts) : [];
+          return rows.map((row) => row.map((t) => {
+            const picture = got[ts.indexOf(t)];
+            return picture ? { picture, light: flicker ? lightAt(flicker, t) : 1 } : null;
+          }));
+        };
+        const near = src.noise ? around(src.noise) : null;
+        const [picture, matte, next, nextMatte, own, after] = await Promise.all([
+          near ? near.then((a) => a[0][2]?.picture ?? null) : frame(from, 0),
+          matteAt(from, 0),
+          !n ? null : near ? near.then((a) => a[1][2]?.picture ?? null) : frame(n.to, 1),
           n && flow ? matteAt(n.to, 1) : null,
+          near?.then((a) => a[0]),
+          near?.then((a) => a[1]),
         ]);
         if (picture)
           out.set(l.clipId, {
-            ...(reverse ? { frame: picture as HeldFrame } : { sample: picture as VideoSample }),
+            ...("image" in picture ? { frame: picture } : { sample: picture }),
             matte: matte ?? undefined,
-            ...(next && n ? { next: { picture: next, w: n.w, ...(flow ? { flow, matte: nextMatte ?? undefined } : {}) } } : {}),
+            around: own,
+            ...(next && n ? { next: { picture: next, w: n.w, around: after, ...(flow ? { flow, matte: nextMatte ?? undefined } : {}) } } : {}),
           });
       } else if (src.kind === "image") {
         const asset = getAsset(p, src.assetId);
@@ -227,10 +248,12 @@ export function sourceImages(resolved: Resolved, width: number, height: number) 
     if (r.bitmap) return { image: r.bitmap, width: r.bitmap.width, height: r.bitmap.height, rotation: 0, key: r.key };
     const pixels = (f: VideoSample | HeldFrame) => ("image" in f ? f.image : f.toCanvasImageSource());
     const matte = r.matte && pixels(r.matte);
+    const strength = l.source.kind === "video" ? l.source.noise?.strength : undefined;
+    const noisy = (around?: Around) => around && strength ? { noisy: { strength, frames: around.map((f) => f && { image: f.picture.image, light: f.light }) } } : {};
     const n = r.next;
     // The two frames themselves name the pair: a cursor hands out the same
     // one for as long as it shows.
-    const next = n && { next: { image: pixels(n.picture), w: n.w, ...(n.flow ? { flow: [r.frame?.image ?? r.sample!, "image" in n.picture ? n.picture.image : n.picture] as [object, object], matte: n.matte && pixels(n.matte) } : {}) } };
+    const next = { ...noisy(r.around), ...(n && { next: { image: pixels(n.picture), w: n.w, ...noisy(n.around), ...(n.flow ? { flow: [r.frame?.image ?? r.sample!, "image" in n.picture ? n.picture.image : n.picture] as [object, object], matte: n.matte && pixels(n.matte) } : {}) } }) };
     if (r.frame) return { image: r.frame.image, width: r.frame.width, height: r.frame.height, rotation: r.frame.rotation, matte, ...next };
     const s = r.sample!;
     const image = s.toCanvasImageSource();

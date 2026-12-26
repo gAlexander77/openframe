@@ -10,17 +10,29 @@
 export const CURVE_CHANNELS = ["luma", "r", "g", "b"] as const;
 export type CurveChannel = (typeof CURVE_CHANNELS)[number];
 
+/** Curves over the hue (ADR-185, Premiere's and Resolve's): what happens to each
+ * hue's saturation, to the hue itself, and to its lightness. Points are
+ * [hue, change]: hue 0..1 around the wheel from red, change 0..1 with 0.5
+ * leaving it, 0 and 1 the most either way. The two ends of the wheel meet. */
+export const HUE_CURVES = ["hueSat", "hueHue", "hueLuma"] as const;
+export type HueCurve = (typeof HUE_CURVES)[number];
+
 /** Control points [input, output], both 0..1, sorted by input. */
 export type CurvePoints = [number, number][];
 /** A clip's curves; a missing channel is the identity. `luma` applies to
  * R, G and B alike (Lumetri's white master curve), before the per-channel
  * curves. */
-export type Curves = Partial<Record<CurveChannel, CurvePoints>>;
+export type Curves = Partial<Record<CurveChannel | HueCurve, CurvePoints>>;
 
 export const IDENTITY_CURVE: CurvePoints = [
   [0, 0],
   [1, 1],
 ];
+
+/** Six hues left as they are: red, yellow, green, cyan, blue, magenta. */
+export const LEVEL_HUES: CurvePoints = [0, 1, 2, 3, 4, 5].map((k) => [k / 6, 0.5]);
+
+export const isHueCurve = (ch: string): ch is HueCurve => (HUE_CURVES as readonly string[]).includes(ch);
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -51,6 +63,44 @@ export function isIdentityCurve(pts: CurvePoints | undefined): boolean {
 /** Every channel is the identity (or missing). */
 export function isIdentityCurves(c: Curves | undefined): boolean {
   return !c || CURVE_CHANNELS.every((ch) => isIdentityCurve(c[ch]));
+}
+
+/** A curve over the hue, from untrusted points: the hue taken around the wheel,
+ * where 0 and 1 are one (of two there the later wins, as in cleanCurve); one hue
+ * is the same change at all of them. */
+export function cleanHueCurve(raw: unknown): CurvePoints | null {
+  if (!Array.isArray(raw)) return null;
+  const turned = raw.map((p) => (Array.isArray(p) && Number.isFinite(p[0]) ? [p[0] - Math.floor(p[0]), p[1]] : p));
+  const one = turned.at(-1);
+  return cleanCurve(turned) ?? (Array.isArray(one) ? cleanCurve([one, [(one[0] + 0.5) % 1, one[1]]]) : null);
+}
+
+/** Two points that ask for different changes at one hue, 0 and 1 being the same. */
+export const hueClash = (pts: number[][]) => pts.flatMap((p, i) => pts.slice(i + 1).filter((q) => Math.abs(p[1] - q[1]) > 1e-6 && Math.abs(p[0] - q[0] - Math.round(p[0] - q[0])) < 1e-6).map((q) => [p, q]))[0];
+
+/** Leaves every hue as it is. */
+export const isLevelCurve = (pts: CurvePoints | undefined) => !pts || pts.every(([, y]) => Math.abs(y - 0.5) < 1e-6);
+
+/** A curve over the hue as a function of it, 0..1, its ends joined. */
+export const hueCurveFn = (points: CurvePoints) => curveFn([-1, 0, 1].flatMap((turn) => points.map(([x, y]) => [x + turn, y] as [number, number])));
+
+/** The curves over the hue baked into RGBA bytes, one texel a 256th of the
+ * wheel: saturation, hue, lightness; 128 leaves it, 127 steps either way. */
+export function bakeHueCurves(c: Curves): Uint8Array {
+  const out = new Uint8Array(CURVE_TABLE_SIZE * 4).fill(128);
+  HUE_CURVES.forEach((ch, k) => {
+    if (isLevelCurve(c[ch])) return;
+    const f = hueCurveFn(c[ch]!);
+    for (let i = 0; i < CURVE_TABLE_SIZE; i++) out[i * 4 + k] = 128 + Math.round((f(i / CURVE_TABLE_SIZE) - 0.5) * 254);
+  });
+  return out;
+}
+
+/** What a baked table does to hue `h`, each -1..1, as the shader reads it. */
+export function readHueCurves(table: Uint8Array, h: number): [sat: number, hue: number, luma: number] {
+  const p = (h - Math.floor(h)) * CURVE_TABLE_SIZE, i = Math.floor(p) % CURVE_TABLE_SIZE, j = (i + 1) % CURVE_TABLE_SIZE, t = p - Math.floor(p);
+  const at = (k: number) => (table[i * 4 + k] * (1 - t) + table[j * 4 + k] * t - 128) / 127;
+  return [at(0), at(1), at(2)];
 }
 
 /** The curve as a function: monotone cubic Hermite through the points,

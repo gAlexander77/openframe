@@ -16,7 +16,7 @@ import { inSource, onCanvas } from "./follow";
 import { ease, paramAt } from "./keyframes";
 import { sourceTimeAt } from "./project/ops";
 import type { Id, Keyframe, Project, VisualClip } from "./project/types";
-import type { Layer } from "./render/plan";
+import { lensAt, type Layer } from "./render/plan";
 import { fittedSize } from "./render/size";
 import { framesToSeconds, secondsToFrames } from "./time";
 
@@ -171,10 +171,12 @@ function motionFrames(c: VisualClip): number[] {
 }
 
 /** A clip's place on its frame at clip frame `rel`, from its own transform
- * and keys (not the in and out animations), as onCanvas reads a layer. */
+ * and keys (not the in and out animations), as onCanvas reads a layer. Of its
+ * source only the lens correction, which moves what it shows furthest. */
 export function restLayer(c: VisualClip, rel: number, x?: number, y?: number): Layer {
-  const scale = paramAt(c, "transform.scale", rel);
+  const scale = paramAt(c, "transform.scale", rel), lens = lensAt(c, rel);
   return {
+    ...(lens.lens ? { source: { kind: "video", ...lens } } : {}),
     x: x ?? paramAt(c, "transform.x", rel),
     y: y ?? paramAt(c, "transform.y", rel),
     scale,
@@ -182,7 +184,7 @@ export function restLayer(c: VisualClip, rel: number, x?: number, y?: number): L
     rotation: paramAt(c, "transform.rotation", rel),
     flipX: c.transform.flipX,
     flipY: c.transform.flipY,
-  } as Layer;
+  } as unknown as Layer;
 }
 
 /** The part of a shot's picture a frame shows with the shot placed so,

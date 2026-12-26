@@ -161,7 +161,7 @@ export function heardSpan(p: Project, source: Source): [number, number] | null {
 /** Clip fields that change the picture and never the sound. Anything not
  * named here counts as sound: a field missed costs a measurement made
  * again, not a visualizer that shows what no longer plays. */
-const PICTURE = new Set(["transform", "framed", "opacity", "blend", "crop", "adjust", "filter", "effects", "mask", "moreMasks", "chromaKey", "lumaKey", "animIn", "animOut", "animLoop", "canvas", "trackMatte", "motionBlur", "edge", "wiggle", "shadow", "border", "anchor", "stabilize", "cutout", "frameBlend", "punch", "name", "labelColor", "group", "streamLayout", "duck", "voice"]);
+const PICTURE = new Set(["transform", "framed", "opacity", "blend", "crop", "adjust", "filter", "effects", "mask", "moreMasks", "chromaKey", "lumaKey", "animIn", "animOut", "animLoop", "canvas", "trackMatte", "motionBlur", "edge", "wiggle", "shadow", "border", "anchor", "stabilize", "lens", "denoise", "deflicker", "cutout", "frameBlend", "punch", "name", "labelColor", "group", "streamLayout", "duck", "voice"]);
 
 const soundOf = (c: Clip) => ({
   ...Object.fromEntries(Object.entries(c).filter(([k]) => !PICTURE.has(k))),

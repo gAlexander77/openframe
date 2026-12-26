@@ -136,7 +136,16 @@ Clip    = video | audio | image | text | color | adjustment | compound   (see ty
             Without rotation (saved before ADR-170) the clip is shifted and
             zoomed as a whole, as it was then; with it, the picture moves
             inside the clip's frame. times: each frame's source second, when
-            they are not evenly spaced
+            they are not evenly spaced. A split leaves each piece its own
+            frames and 5 s beside them, as it does deflicker's
+          video clips may carry denoise?: { amount: 0..100 } (noise reduction),
+            lens?: { amount: -100..100, fill } (lens correction: above 0
+            straightens a wide lens; fill zooms until no empty edge shows) and
+            deflicker?: { from, rate, times?, gain[] } (measured: the gain of
+            each source frame, from the source second `from`, `rate` frames
+            a second, or at `times` when they are not evenly spaced;
+            src/lib/analysis/flicker.ts). ADR-185. Readers that predate them
+            show the clip as it was filmed
           video clips may carry frameBlend?: true | "flow" (between two source
             frames, mix them, or move the picture along the motion between
             them; a reader that predates "flow" mixes)
@@ -348,7 +357,11 @@ Lumetri's order]]). Every part may be left out; left out means unchanged.
   `{ hue, saturation, lightness }`.
 - `curves` channels: `luma` (applies to R, G and B alike), `r`, `g`, `b`;
   points are interpolated with a monotone cubic and held flat past the
-  first and last point.
+  first and last point. `hueSat`, `hueHue` and `hueLuma` are curves over the
+  hue (ADR-185): `[hue, change]`, hue 0..1 around the wheel from red, change
+  0..1 with 0.5 leaving it; 0 and 1 are gray and twice the saturation, 60
+  degrees either way, or the lightness of the `hsl` bands at -100 and 100. The
+  curve's ends join.
 - `wheels`: `lift`, `gamma`, `gain`, `offset`, each `{ r, g, b, y }` —
   r/g/b the color balance, y the luminance ring.
 - `lut.id` must name an entry of the project's `luts`. LUT files are not

@@ -54,7 +54,7 @@ const ASSETS: Asset[] = [
 
 const WORDS = ["hello", "big SALE", "the quick brown fox", "{n}+ creators", "a", "Line one\nLine two"];
 const COLORS = ["#ff3366", "#00000080", "white", "rgba(0,0,0,0.5)"];
-const PATHS = ["opacity", "volume", "pan", "transform.x", "transform.y", "transform.scale", "transform.rotation", "adjust.exposure", "mask.x", "mask.width", "mask.2.x", "shape.width", "shape.draw", "style.size", "border.width", "shadow.blur", "lowpass.cutoff", "echo.mix", "reverb.mix", "eq.low", "effects.0.amount", "adjust.hsl.red.hue", "adjust.wheels.gain.y"];
+const PATHS = ["opacity", "volume", "pan", "transform.x", "transform.y", "transform.scale", "transform.rotation", "adjust.exposure", "mask.x", "mask.width", "mask.2.x", "shape.width", "shape.draw", "style.size", "border.width", "shadow.blur", "lowpass.cutoff", "echo.mix", "reverb.mix", "eq.low", "effects.0.amount", "adjust.hsl.red.hue", "adjust.wheels.gain.y", "lens.amount", "denoise.amount"];
 
 interface Step { command: string; args: Record<string, unknown> }
 

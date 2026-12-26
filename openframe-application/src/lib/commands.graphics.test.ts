@@ -120,6 +120,23 @@ describe("set_motion_blur and set_edge_mode", () => {
   });
 });
 
+it("sets a lens and noise reduction on video only, keeps what is left out, and takes them off with their keys (ADR-185)", () => {
+  let p: Project = { ...fresh(), assets: [{ id: "v", kind: "video", name: "v.mp4", src: "v.mp4", duration: 10, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: false }] };
+  p = runCommand(p, "add_media_clip", { asset_id: "v", start: 0, duration: 4 });
+  const id = clips(p)[0].id, clip_ids = [id];
+  p = runCommand(p, "set_lens", { clip_ids, amount: 75 });
+  p = runCommand(p, "set_lens", { clip_ids, fill: false });
+  p = runCommand(p, "set_noise_reduction", { clip_ids });
+  expect(described(p, id)).toMatchObject({ lens: { amount: 75, fill: false }, noise_reduction: 50 });
+  p = runCommand(p, "add_keyframe", { clip_id: id, path: "lens.amount", at: 1, value: 20 });
+  expect(() => runCommand(p, "set_lens", { clip_ids, amount: 5 })).toThrow(/keyframed/);
+  p = runCommand(p, "set_lens", { clip_ids, off: true });
+  p = runCommand(p, "set_noise_reduction", { clip_ids, off: true });
+  for (const k of ["lens", "denoise", "keyframes"]) expect(clips(p)[0]).not.toHaveProperty(k);
+  p = runCommand(p, "add_color_clip", { color: "#fff", start: 4, duration: 1 });
+  expect(() => runCommand(p, "set_lens", { clip_ids: [clips(p).find((c) => c.type === "color")!.id] })).toThrow(/video clips/);
+});
+
 describe("set_wiggle", () => {
   it("stores pixels, degrees and percent in the value's own units", () => {
     let p = runCommand(fresh(), "add_color_clip", { color: "#fff", start: 0, duration: 2 });
@@ -358,6 +375,8 @@ describe("set_param sets what a clip has, and only that (ADR-108)", () => {
     p = runCommand(p, "set_mask", { clip_ids: [v], mask: 2, shape: "circle" });
     p = runCommand(p, "set_chroma_key", { clip_ids: [v] });
     p = runCommand(p, "set_luma_key", { clip_ids: [v] });
+    p = runCommand(p, "set_lens", { clip_ids: [v] });
+    p = runCommand(p, "set_noise_reduction", { clip_ids: [v] });
     p = runCommand(p, "set_colorize", { clip_ids: [v] });
     p = runCommand(p, "apply_lut", { clip_id: v, lut_id: "l1" });
     p = runCommand(p, "add_effect", { clip_id: v, type: "blur" });

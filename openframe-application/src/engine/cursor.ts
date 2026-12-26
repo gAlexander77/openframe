@@ -16,6 +16,9 @@ export class VideoCursor {
   private head: VideoSample | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private disposed = false;
+  /** framesAt's frames, held until its next call. Copies: a decoder has few
+   * pictures to lend, and stops when a handful are kept. */
+  private kept: Held[] = [];
 
   constructor(
     private sink: VideoSampleSink,
@@ -25,12 +28,41 @@ export class VideoCursor {
     private release: () => void = () => {},
   ) {}
 
-  get memoryBytes() { return this.head ? this.head.displayWidth * this.head.displayHeight * 4 : 0; }
+  get memoryBytes() { return (this.head ? this.head.displayWidth * this.head.displayHeight * 4 : 0) + bytesOf(this.kept); }
 
   /** The frame showing at source time `t` (seconds). Calls are serialized;
    * the returned sample is borrowed. */
   frameAt(t: number): Promise<VideoSample | null> {
-    const run = this.queue.then(() => this.seek(t + this.offset));
+    const run = this.queue.then(() => {
+      for (const f of this.kept.splice(0)) f.image.close();
+      return this.seek(t + this.offset);
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The frames showing at each of `ts`, earliest first: several at once from
+   * one decoder. A frame asked for again is the same object, so a window that
+   * moves a frame on decodes one. Borrowed until the next call. */
+  framesAt(ts: number[]): Promise<(HeldFrame | null)[]> {
+    const run = this.queue.then(async () => {
+      const before = this.kept, now: Held[] = [], out: (Held | null)[] = [];
+      try {
+        for (const t of ts.map((x) => x + this.offset)) {
+          let f = [...now, ...before].find((k) => t >= k.ts && t < k.end);
+          if (!f) {
+            const head = await this.seek(t);
+            f = head ? [...now, ...before].find((k) => k.ts === head.timestamp) ?? await hold(head) : undefined;
+          }
+          if (f && !now.includes(f)) now.push(f);
+          out.push(f ?? null);
+        }
+      } finally {
+        this.kept = now;
+        for (const k of before) if (!now.includes(k)) k.image.close();
+      }
+      return out;
+    });
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -101,6 +133,7 @@ export class VideoCursor {
       await it?.return().catch(() => undefined);
       this.head?.close();
       this.head = null;
+      for (const f of this.kept.splice(0)) f.image.close();
       this.release();
     });
   }
@@ -121,6 +154,30 @@ export interface HeldFrame {
 interface Held extends HeldFrame {
   ts: number;
   end: number;
+}
+
+const bytesOf = (fs: Held[]) => fs.reduce((n, f) => n + f.image.width * f.image.height * 4, 0);
+
+/** A picture copied out of the decoder, so its sample can be closed. */
+async function hold(s: VideoSample, scale = 1): Promise<Held> {
+  const src = s.toCanvasImageSource();
+  // A raw VideoFrame is in coded orientation (rotate in the quad); a
+  // canvas from mediabunny already has rotation applied.
+  const raw = typeof VideoFrame !== "undefined" && src instanceof VideoFrame;
+  const w = raw ? (src as VideoFrame).displayWidth : (src as OffscreenCanvas).width;
+  const h = raw ? (src as VideoFrame).displayHeight : (src as OffscreenCanvas).height;
+  const image =
+    scale < 1
+      ? await createImageBitmap(src, { resizeWidth: Math.max(1, Math.round(w * scale)), resizeHeight: Math.max(1, Math.round(h * scale)), resizeQuality: "medium" })
+      : await createImageBitmap(src);
+  return {
+    image,
+    width: s.displayWidth,
+    height: s.displayHeight,
+    rotation: raw ? (((s.rotation / 90) % 4) as 0 | 1 | 2 | 3) : 0,
+    ts: s.timestamp,
+    end: s.timestamp + s.duration,
+  };
 }
 
 interface Ahead {
@@ -162,6 +219,8 @@ export class ReverseCursor {
   private frameDur = 1 / 30;
   private perWindow: number;
   private scale: number;
+  /** What framesAt is gathering: its windows stay. */
+  private wanted = new Set<HeldFrame>();
 
   constructor(
     private sink: VideoSampleSink,
@@ -182,12 +241,31 @@ export class ReverseCursor {
     this.perWindow = Math.max(4, Math.min(150, Math.floor((opts.budget ?? DEFAULT_BUDGET) / bytes)));
   }
 
-  get memoryBytes() { return this.windows.reduce((sum, window) => sum + window.reduce((n, f) => n + f.image.width * f.image.height * 4, 0), 0) + (this.ahead?.bytes ?? 0); }
+  get memoryBytes() { return this.windows.reduce((sum, window) => sum + bytesOf(window), 0) + (this.ahead?.bytes ?? 0); }
 
   /** The frame showing at source time `t` (seconds). Calls are serialized;
    * the returned frame is borrowed until the next call. */
   frameAt(t: number): Promise<HeldFrame | null> {
-    const run = this.queue.then(() => this.seek(t + this.offset));
+    const run = this.queue.then(() => {
+      this.wanted.clear();
+      return this.seek(t + this.offset);
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The frames showing at each of `ts`, latest first, borrowed until the next call. */
+  framesAt(ts: number[]): Promise<(HeldFrame | null)[]> {
+    const run = this.queue.then(async () => {
+      const out: (HeldFrame | null)[] = [];
+      this.wanted.clear();
+      for (const t of ts) {
+        const f = await this.seek(t + this.offset);
+        if (f) this.wanted.add(f);
+        out.push(f);
+      }
+      return out;
+    });
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -233,7 +311,13 @@ export class ReverseCursor {
       if (this.disposed) { w?.forEach(f => f.image.close()); return null; }
       if (w?.length) {
         this.keep(w);
-        hit = this.lookup(t) ?? (t < w[0].ts ? w[0] : w[w.length - 1]);
+        hit = this.lookup(t);
+        if (!hit) {
+          hit = t < w[0].ts ? w[0] : w[w.length - 1];
+          // Past the file's end its last frame holds: it is that one for the
+          // times before `t` too, not a copy of it decoded for each.
+          hit.end = Math.max(hit.end, t + 1e-6);
+        }
       }
     }
     if (backward) this.prefetch();
@@ -254,7 +338,7 @@ export class ReverseCursor {
       .then((key) => {
         if (key && key.timestamp > ahead.from) ahead.from = key.timestamp;
         return this.decode(ahead.from, to - 1e-6, ahead);
-      }).then(frames => { ahead.bytes = frames?.reduce((n, f) => n + f.image.width * f.image.height * 4, 0) ?? 0; return frames; });
+      }).then(frames => { ahead.bytes = bytesOf(frames ?? []); return frames; });
     this.ahead = ahead;
   }
 
@@ -265,7 +349,12 @@ export class ReverseCursor {
 
   private keep(w: Held[]) {
     this.windows.push(w);
-    while (this.windows.length > 2) for (const f of this.windows.shift()!) f.image.close();
+    const old = this.windows.length - 2;
+    this.windows = this.windows.filter((fs, i) => {
+      if (i >= old || fs.some((f) => this.wanted.has(f))) return true;
+      for (const f of fs) f.image.close();
+      return false;
+    });
   }
 
   private async decode(from: number, to: number, flag: { abort: boolean }): Promise<Held[] | null> {
@@ -278,7 +367,7 @@ export class ReverseCursor {
           break;
         }
         try {
-          frames.push(await this.hold(s));
+          frames.push(await hold(s, this.scale));
         } finally {
           s.close();
         }
@@ -295,27 +384,6 @@ export class ReverseCursor {
     for (let i = 0; i < frames.length - 1; i++) frames[i].end = frames[i + 1].ts;
     if (frames.length > 1) this.frameDur = (frames[frames.length - 1].ts - frames[0].ts) / (frames.length - 1);
     return frames;
-  }
-
-  private async hold(s: VideoSample): Promise<Held> {
-    const src = s.toCanvasImageSource();
-    // A raw VideoFrame is in coded orientation (rotate in the quad); a
-    // canvas from mediabunny already has rotation applied.
-    const raw = typeof VideoFrame !== "undefined" && src instanceof VideoFrame;
-    const w = raw ? (src as VideoFrame).displayWidth : (src as OffscreenCanvas).width;
-    const h = raw ? (src as VideoFrame).displayHeight : (src as OffscreenCanvas).height;
-    const image =
-      this.scale < 1
-        ? await createImageBitmap(src, { resizeWidth: Math.max(1, Math.round(w * this.scale)), resizeHeight: Math.max(1, Math.round(h * this.scale)), resizeQuality: "medium" })
-        : await createImageBitmap(src);
-    return {
-      image,
-      width: s.displayWidth,
-      height: s.displayHeight,
-      rotation: raw ? (((s.rotation / 90) % 4) as 0 | 1 | 2 | 3) : 0,
-      ts: s.timestamp,
-      end: s.timestamp + s.duration,
-    };
   }
 
   dispose() {

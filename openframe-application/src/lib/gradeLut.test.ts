@@ -40,6 +40,18 @@ describe("adjustRgb, the shader's color on the CPU", () => {
   });
 });
 
+it("carries the curves over the hue into the LUT: one color changes, the others and gray stay (ADR-185)", () => {
+  const { p, id } = film();
+  const q = runCommand(p, "set_curve", { clip_id: id, channel: "hueSat", points: [[0, 0.5], [0.167, 0.5], [0.333, 0], [0.5, 0.5], [0.833, 0.5]] });
+  const cube = gradeCube(q, clipOf(q, id), 0)!.lut;
+  near(applyLut(cube, [0.25, 0.75, 0.25]), [0.5, 0.5, 0.5]);
+  for (const c of [[0.75, 0.25, 0.25], [0.25, 0.25, 0.75], [0.5, 0.5, 0.5]] as [number, number, number][]) near(applyLut(cube, c), c);
+  const off = runCommand(q, "set_curve", { clip_id: id, channel: "hueSat", points: [[0, 0.5], [0.5, 0.5]] });
+  expect(() => runCommand(q, "set_curve", { clip_id: id, channel: "hueSat", points: [[0, 0.2], [0.5, 0.5], [1, 0.8]] })).toThrow(/hue 0 and hue 1 are the same color/);
+  expect(clipOf(off, id).adjust.curves).toBeUndefined();
+  expect(gradeCube(off, clipOf(off, id), 0)).toBeNull();
+});
+
 describe("gradeCube", () => {
   it("is null for a clip whose color changes nothing, a vignette included", () => {
     const { p, id } = film();

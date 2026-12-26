@@ -69,7 +69,7 @@ import { toast } from "../../state/toast";
 import { cancelSpeech, textToSpeech, useSpeaking } from "../../state/tts";
 import { DEFAULT_VOICE, VOICES } from "../../lib/tts";
 import { onTabRequest, pickedTab, pickTab, showInspectorTab, takeEffect, takeRequestedTab, type Tab } from "../../state/inspectorTab";
-import { aiStore, reframeClip, setBackgroundRemoval, stabilizeClip, useAi } from "../../state/ai";
+import { aiStore, reframeClip, setBackgroundRemoval, stabilizeClip, deflickerClip, useAi } from "../../state/ai";
 import { applyTextStyle, deleteTextStyle, saveTextStyle, useTextStyles } from "../../state/textStyles";
 import { beginTrackBox, cancelTrackBox, cancelTracking, cannotTrack, setTrackBox, trackMotion, useTrackBox, useTracking } from "../../state/tracking";
 import { LEVELS, type StabilizeLevel } from "../../lib/analysis/stabilize";
@@ -318,6 +318,7 @@ function VideoTab({ clip }: { clip: Clip }) {
           {(clip.type === "video" || clip.type === "image") && <CanvasSection clip={clip} />}
           <CropSection clip={clip} />
           {clip.type === "video" && <StabilizeSection clip={clip} />}
+          {clip.type === "video" && <RepairSections clip={clip} />}
         </>
       )}
       {sub === "removebg" && (
@@ -417,6 +418,40 @@ function StabilizeSection({ clip }: { clip: VideoClip }) {
         <p className="insp-hint">Zoomed {Math.round((clip.stabilize.zoom - 1) * 100)}% to hide the edges. Measured on this clip's range; stabilize again after lengthening it.</p>
       ) : null}
     </Section>
+  );
+}
+
+/** What a camera did to the picture, put right (ADR-185): a wide lens's bend,
+ * grain, and light that pumps. */
+function RepairSections({ clip }: { clip: VideoClip }) {
+  const job = useAi((s) => (s.jobs.deflicker?.clipId === clip.id ? s.jobs.deflicker : null));
+  const { lens, denoise } = clip, even = !!clip.deflicker || !!job;
+  const set = (label: string, command: string, args: object) => edit(label, (p) => runCommand(p, command, { clip_ids: [clip.id], ...args }));
+  return (
+    <>
+      <Section title="Lens correction" defaultOpen={!!lens} on={!!lens} extra={<Toggle on={!!lens} label="Lens correction" onChange={(on) => set(on ? "Lens correction" : "Remove lens correction", "set_lens", { off: !on })} />}>
+        {lens && (
+          <>
+            <SliderRow clip={clip} path="lens.amount" label="Straighten" min={-100} max={100} reset={0} />
+            <Row label="Fill the frame">
+              <Toggle on={lens.fill} label="Fill the frame" onChange={(fill) => set("Fill the frame", "set_lens", { fill })} />
+            </Row>
+          </>
+        )}
+        <p className="insp-hint">Straightens the lines a wide lens bends. About 75 for an action camera's widest setting; below 0 bends the other way.</p>
+      </Section>
+      <Section title="Noise reduction" defaultOpen={!!denoise} on={!!denoise} extra={<Toggle on={!!denoise} label="Noise reduction" onChange={(on) => set(on ? "Noise reduction" : "Remove noise reduction", "set_noise_reduction", { off: !on })} />}>
+        {denoise && <SliderRow clip={clip} path="denoise.amount" label="Noise reduction" min={0} max={100} unit="%" reset={50} />}
+        <p className="insp-hint">Takes the grain out of dark footage by averaging each frame with those around it, along what moves. Slower to play and export.</p>
+      </Section>
+      <Section title="Deflicker" defaultOpen={even} on={even} extra={<Toggle on={even} label="Deflicker" onChange={(on) => (job ? aiStore.cancel("deflicker") : void deflickerClip(clip.id, { off: !on }).catch(() => undefined))} />}>
+        {job ? (
+          <p className="insp-hint" role="status">Measuring the light… {Math.round(job.progress * 100)}%</p>
+        ) : (
+          <p className="insp-hint">{even ? "The light is evened out in this clip and 5 seconds past its ends; deflicker again after lengthening it by more." : "Evens out brightness that pumps, under lamps or in a time lapse. Fades, cuts and flashes stay."}</p>
+        )}
+      </Section>
+    </>
   );
 }
 

@@ -49,8 +49,11 @@ machine with a few more frames dropped than the same video in SDR (13 to 32 of
 about 240, against 0 to 10). Exporting 3 seconds of it in 4K took 4.3 to 4.5 s
 either way.
 
-`hdr.js` makes an HLG, a PQ and a VP9 file and checks eight patches in the viewer
-and in an exported picture.
+`hdr.js` makes an HLG, a PQ and a VP9 file and checks eight patches in the viewer,
+the library's thumbnail and an exported picture. The converted frames come from a
+canvas on the GPU, which an encoder once read half drawn (ADR-161). These go to the
+compositor and never to an encoder as they are, and the drive exports 300 flat
+frames of rising brightness to see that each is whole and in its place.
 
 ## Consequences
 

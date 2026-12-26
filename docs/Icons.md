@@ -23,7 +23,7 @@ not icons. Keep their SVG geometry with the feature that owns it.
 | Pictures / text / stickers | Image / Type / Sticker |
 | Adjustment / shapes and solids / captions | SlidersHorizontal / Square / Captions |
 | Compound layers | Layers |
-| Stabilize / reduce noise | Focus / Funnel |
+| Stabilize / deflicker / reduce noise | Focus / Activity / Funnel |
 | Preview axis / tracking subject | ScanLine / Crosshair |
 | Pin to footage / unpin / callout | Pin / PinOff / Scan |
 | Punch-in cuts, zoom in | ZoomIn |

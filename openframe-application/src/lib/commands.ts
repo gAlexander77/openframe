@@ -37,7 +37,7 @@ import {
 import * as ops from "./project/ops";
 import { assetRole, assetsOf, roleTrack, trackRole } from "./audioRoles";
 import { TRACK_ROLES } from "./project/defaults";
-import type { Adjust, Anchor, Clip, ClipLabel, Counter, Crop, Ease, EdgeMode, Effect, Grade, HslBand, Id, Keyframe, Mask, MatteMode, Project, Shape, Sound, SoundGraphic, TextClip, TextRun, TextStyle, Track, TrackMatte, Transform, VisualClip, WheelName, Wiggle, WiggleTarget } from "./project/types";
+import type { Adjust, Anchor, Clip, ClipLabel, Counter, Crop, Ease, EdgeMode, Effect, Grade, HslBand, Id, Keyframe, Mask, MatteMode, Project, Shape, Sound, SoundGraphic, TextClip, TextRun, TextStyle, Track, TrackMatte, Transform, VideoClip, VisualClip, WheelName, Wiggle, WiggleTarget } from "./project/types";
 import { anchorOf, anchorProblem, anchorSummary, followAnchors } from "./anchors";
 import { placeSounds } from "./sfx";
 import { HIGHLIGHT_STYLES } from "./spoken";
@@ -49,7 +49,7 @@ import { paramAt, setPath, upsertKey } from "./keyframes";
 import { keyframeProblem, partNeeds } from "./animatable";
 import { meantPath, ownerOf, paramProblem } from "./paramRules";
 import { CURVE_MAX, CURVE_MIN, PRESETS, cleanPoints, normalizeWindow, speedAt } from "./speed";
-import { cleanCurve, CURVE_CHANNELS, isIdentityCurve, type CurveChannel } from "./curves";
+import { cleanCurve, cleanHueCurve, CURVE_CHANNELS, HUE_CURVES, hueClash, isHueCurve, isIdentityCurve, isLevelCurve, type CurveChannel, type HueCurve } from "./curves";
 import { HSL_BANDS, hueToPuck, puckToBalance, WHEELS } from "./grade";
 import { EASE_IDS, easeById, liveRefs, presetOf, removeKeys, retimeKey, setEase, setValues, type KeyRef } from "./keyframeEdit";
 import { casedText, replaceText, type Caption } from "./captions";
@@ -2490,6 +2490,21 @@ export const COMMANDS: Command[] = [
         });
       }, p),
   },
+  // ---- picture repair (ADR-185) ----
+  {
+    name: "set_noise_reduction",
+    description:
+      "Take grain and high-ISO noise out of a video clip's picture. Each frame is averaged with the two before and the two after it, moved along the motion between them, so what moves stays sharp; where the picture has changed it falls back on the frame's own neighborhood. amount 0..100, default 50: 35 for light grain, 50 for a phone at night, 70 to 100 for heavy noise (fine texture as faint as the noise goes with it). Slower to play and export than an untouched clip, so leave it off clean footage. Animate with set_keyframes on denoise.amount. off: true removes it and its keyframes. The effect named Reduce image noise works inside one frame, on pictures and titles too; sound noise is clean_up_clip fix noise.",
+    input: S.obj({ clip_ids: S.ids("Video clips"), amount: S.num("0..100, default 50", { minimum: 0, maximum: 100 }), off: S.bool("Remove it and its keyframes") }, ["clip_ids"]),
+    run: (p, a) => setRepair(p, a, "denoise", (now) => ({ amount: Number(a.amount ?? now?.amount ?? 50) })),
+  },
+  {
+    name: "set_lens",
+    description:
+      "Straighten the bend a wide lens gives lines near the edges of a video clip (action cameras, wide phones, drones). amount -100..100, default 50: about 75 for an action camera's widest setting, 45 for its medium one, 10 to 20 for a phone's wide camera; below 0 bends the other way, for a picture that pinches in. Judge it on a line that should be straight (preview_frames at). fill (default true) zooms until no empty edge shows; false keeps the whole picture, with curved empty edges. It works inside the clip's frame, under its crop and masks, and tracked or pinned layers follow it. Animate with set_keyframes on lens.amount. off: true removes it and its keyframes.",
+    input: S.obj({ clip_ids: S.ids("Video clips"), amount: S.num("-100..100, default 50", { minimum: -100, maximum: 100 }), fill: S.bool("Zoom until no empty edge shows; default true"), off: S.bool("Remove it and its keyframes") }, ["clip_ids"]),
+    run: (p, a) => setRepair(p, a, "lens", (now) => ({ amount: Number(a.amount ?? now?.amount ?? 50), fill: (a.fill as boolean | undefined) ?? now?.fill ?? true })),
+  },
   // ---- soft light, shadows and animated type (ADR-069 to ADR-071) ----
   {
     name: "set_shadow",
@@ -3562,11 +3577,11 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "set_curve",
-    description: "Set a tone curve on a visual or adjustment clip. channel luma maps R, G and B alike (Lumetri's white curve); r, g, b are per channel. points are [input, output] pairs in 0..1, joined by a monotone cubic that never overshoots; include [0,0] and [1,1] to pin the ends. Omit points or pass [] to reset the channel. Gentle S-curve: [[0,0],[0.25,0.2],[0.75,0.8],[1,1]].",
+    description: "Set a tone curve on a visual or adjustment clip. channel luma maps R, G and B alike (Lumetri's white curve); r, g, b are per channel. points are [input, output] pairs in 0..1, joined by a monotone cubic that never overshoots; include [0,0] and [1,1] to pin the ends. Omit points or pass [] to reset the channel. Gentle S-curve: [[0,0],[0.25,0.2],[0.75,0.8],[1,1]]. hueSat, hueHue and hueLuma are curves over the hue instead, to change one color and leave the others: input is the hue around the wheel (0 red, 0.167 yellow, 0.333 green, 0.5 cyan, 0.667 blue, 0.833 magenta, 1 red again), output 0.5 leaves it, 0 and 1 are the most either way: gray to twice the saturation, 60 degrees toward the hue before or after, darker or lighter. Pin the hues that stay with points at 0.5. Greens to half: {channel: \"hueSat\", points: [[0,0.5],[0.167,0.5],[0.333,0.25],[0.5,0.5],[0.667,0.5],[0.833,0.5]]}.",
     input: S.obj(
       {
         clip_id: S.str("Visual or adjustment clip id"),
-        channel: S.str("Which curve", { enum: [...CURVE_CHANNELS] }),
+        channel: S.str("Which curve", { enum: [...CURVE_CHANNELS, ...HUE_CURVES] }),
         points: { type: "array", description: "[input, output] pairs, each 0..1", items: { type: "array", items: { type: "number", minimum: 0, maximum: 1 } } },
       },
       ["clip_id", "channel"],
@@ -3574,12 +3589,14 @@ export const COMMANDS: Command[] = [
     run: (p, a) => {
       const raw = (a.points ?? []) as number[][];
       if (raw.some((pt) => pt.length !== 2)) throw new CommandError("each point is [input, output]");
-      const pts = cleanCurve(raw);
+      const ch = a.channel as CurveChannel | HueCurve, hue = isHueCurve(ch);
+      const clash = hue && hueClash(raw);
+      if (clash) throw new CommandError(`hue ${clash[0][0]} and hue ${clash[1][0]} are the same color, so they take one change: ${clash[0][1]} or ${clash[1][1]}`);
+      const pts = hue ? cleanHueCurve(raw) : cleanCurve(raw);
       if (raw.length && !pts) throw new CommandError("a curve needs at least two points with different inputs");
       return editGrade(p, a.clip_id, (adj) => {
         const curves = { ...adj.curves };
-        const ch = a.channel as CurveChannel;
-        if (!pts || isIdentityCurve(pts)) delete curves[ch];
+        if (!pts || (hue ? isLevelCurve(pts) : isIdentityCurve(pts))) delete curves[ch];
         else curves[ch] = pts;
         return withPart(adj, "curves", Object.keys(curves).length ? curves : undefined);
       });
@@ -4315,6 +4332,9 @@ export function describeProject(p: Project) {
         ...("crossfadeCurve" in c && c.crossfadeCurve ? { crossfade_curve: c.crossfadeCurve } : {}),
         ...(c.type === "video" && c.frameBlend ? { frame_blend: c.frameBlend } : {}),
         ...(c.type === "video" && c.punch ? { punch_in: c.punch.scale } : {}),
+        ...(c.type === "video" && c.lens ? { lens: c.lens } : {}),
+        ...(c.type === "video" && c.denoise ? { noise_reduction: c.denoise.amount } : {}),
+        ...(c.type === "video" && c.deflicker ? { deflicker: true } : {}),
         ...("blend" in c && c.blend !== "normal" ? { blend: c.blend } : {}),
         ...((c.type === "video" || c.type === "image") && c.chromaKey?.enabled ? { chroma_key: c.chromaKey.color } : {}),
         ...((c.type === "video" || c.type === "image") && c.lumaKey?.enabled ? { luma_key: { threshold: c.lumaKey.threshold, softness: c.lumaKey.softness, ...(c.lumaKey.invert ? { invert: true } : {}) } } : {}),
@@ -4566,6 +4586,18 @@ function withoutKeys(c: Clip, paths: string[]): Clip {
   const out = { ...c, keyframes: keys };
   if (!Object.keys(keys).length) delete (out as Partial<Clip>).keyframes;
   return out;
+}
+
+/** Lens correction or noise reduction set on video clips, or taken off. */
+function setRepair<K extends "lens" | "denoise">(p: Project, a: Record<string, unknown>, part: K, make: (now: VideoClip[K]) => NonNullable<VideoClip[K]>): Project {
+  const path = `${part}.amount`;
+  return (a.clip_ids as Id[]).reduce((q, id) => {
+    const { clip } = clipOrThrow(q, id);
+    if (clip.type !== "video") throw new CommandError(`${clip.type} clips have no camera's picture to repair: this is for video clips`);
+    if (a.off === true) return ops.updateClip(q, clip.id, (c) => { const { [part]: _, ...rest } = withoutKeys(c, [path]) as VideoClip; return rest as VideoClip; });
+    if (a.amount !== undefined) keyedElsewhere(clip, path);
+    return ops.updateClip(q, clip.id, (c) => ({ ...c, [part]: make((c as VideoClip)[part]) }) as VideoClip);
+  }, p);
 }
 
 /** A clip without one sound-design effect and its keyframes. */
