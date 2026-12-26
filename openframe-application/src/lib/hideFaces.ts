@@ -52,6 +52,17 @@ export const LEAST = 0.4;
 export const SURE = 0.6;
 export const NEAR = 0.5;
 
+/** Finds of two looks are one face when they are this near, in their own sizes. */
+const NEAREST = 1;
+/** Unless another is within this of being as near, and what the face goes from one
+ * look to the next: then nobody can tell. */
+const DOUBT = 0.3;
+/** Faces nobody can tell apart have one cover while they are this near. */
+const TOGETHER = 0.7;
+/** A face looked for in every frame and not found went from its last find to the
+ * next one, however far that is, within this many seconds. */
+const LEAP = 0.35;
+
 /** How far apart two boxes are, in their own sizes; far when one is much larger. */
 function apart(a: Rect01, b: Rect01): number {
   const [aw, bw, ah, bh] = [a.right - a.left, b.right - b.left, a.bottom - a.top, b.bottom - b.top];
@@ -59,38 +70,86 @@ function apart(a: Rect01, b: Rect01): number {
   return Math.hypot((a.left + a.right - b.left - b.right) / (aw + bw), (a.top + a.bottom - b.top - b.bottom) / (ah + bh));
 }
 
-/** The paths of the faces in `looks` (in order), each of one shot. A cut may be
- * a flash, or a frame blended of both shots, and then the faces of one side are
- * seen on the other: covers reach a little over it whatever it is, and until a
- * face that was lost is found again where it was. */
-export function facePaths(looks: FaceLook[], cuts: number[]): FacePath[] {
-  const edges = [-Infinity, ...cuts, Infinity], out: FacePath[] = [];
-  for (let s = 0; s + 1 < edges.length; s++) {
-    const [a, b] = [edges[s], edges[s + 1]], shot: FacePath[] = [];
-    for (const { t, faces } of looks.filter((l) => l.t >= a && l.t < b)) {
-      const open = shot.filter((o) => t - o.spots.at(-1)!.t <= BRIDGE);
-      const near = open.flatMap((o) => faces.map((f) => ({ o, f, d: apart(o.spots.at(-1)!, f) }))).filter((x) => x.d <= 2).sort((x, y) => x.d - y.d);
-      const used = new Set<unknown>();
-      for (const { o, f } of near) {
-        if (used.has(o) || used.has(f)) continue;
-        used.add(o).add(f);
-        o.spots.push({ t, ...f });
-        o.best = Math.max(o.best, f.score);
-      }
-      for (const f of faces) if (!used.has(f)) shot.push({ spots: [{ t, ...f }], from: 0, to: 0, best: f.score });
-    }
-    for (const o of shot) out.push({ ...o, from: Math.max(a - OVER, o.spots[0].t - HOLD), to: Math.min(b + OVER, o.spots.at(-1)!.t + HOLD) });
-  }
-  const last = out.map((o) => o.spots.at(-1)!);
-  out.forEach((o, i) => {
-    const again = out.find(({ spots: [f] }) => f.t > last[i].t && f.t - last[i].t <= BRIDGE && apart(last[i], f) <= 0.5)?.spots[0];
-    if (!again) return;
-    o.spots.push(again);
-    o.to = Math.max(o.to, again.t);
-  });
-  return out;
-}
+/** The box around some. */
+const around = (all: Rect01[]): Rect01 => ({ left: Math.min(...all.map((r) => r.left)), right: Math.max(...all.map((r) => r.right)), top: Math.min(...all.map((r) => r.top)), bottom: Math.max(...all.map((r) => r.bottom)) });
 
+/** Whether a face of one look is near none of the other: it moves fast, or came
+ * or went in between, and the frames between are to be looked at. */
+export const strays = (a: Face[], b: Face[]): boolean => [[a, b], [b, a]].some(([x, y]) => x.some((f) => f.score >= SURE && !y.some((g) => apart(f, g) <= NEAREST)));
+
+/** The paths of the faces in `looks` (in order), each of one shot and one person:
+ * where two could be either, both paths end and new ones begin, so that a cover
+ * taken off bares nobody else. A cut may be a flash, or a frame blended of both
+ * shots, and then the faces of one side are seen on the other: covers reach a
+ * little over it whatever it is, and until a face that was lost is found again
+ * where it was. */
+export function facePaths(looks: FaceLook[], cuts: number[]): FacePath[] {
+  const edges = [-Infinity, ...cuts, Infinity], nth = new Map(looks.map((l, i) => [l.t, i]));
+  const made: { path: FacePath; shot: number; first: FacePath["spots"][0]; last: FacePath["spots"][0] }[] = [], kin: [FacePath, FacePath][] = [];
+  for (let s = 0; s + 1 < edges.length; s++) {
+    const [a, b] = [edges[s], edges[s + 1]], shot: FacePath[] = [], ended = new Set<FacePath>(), shared = new Set<FacePath>(), hurry = new Map<FacePath, number>();
+    // How far a face goes in a second, in its own sizes: a new path has it from those it came of.
+    const speed = (o: FacePath) => {
+      const [p, q] = o.spots.slice(-2);
+      return q ? apart(p, q) / (q.t - p.t) : hurry.get(o) ?? 0;
+    };
+    for (const { t, faces } of looks.filter((l) => l.t >= a && l.t < b)) {
+      const open = shot.filter((o) => !ended.has(o) && t - o.spots.at(-1)!.t <= BRIDGE), used = new Set<unknown>();
+      const near = open.flatMap((o) => faces.map((f) => ({ o, f, d: apart(o.spots.at(-1)!, f) }))).filter((x) => x.d <= 2).sort((x, y) => x.d - y.d);
+      const start = (box: Rect01, best: number, from: FacePath[] = []) => {
+        const path = { spots: [{ t, ...box }], from: 0, to: 0, best };
+        shot.push(path);
+        for (const o of from) kin.push([o, path]);
+        hurry.set(path, Math.max(0, ...from.map(speed)));
+        return path;
+      };
+      for (const { o, f, d } of near) {
+        if (used.has(o) || used.has(f) || d > NEAREST) continue;
+        const rivals = near.filter((y) => (y.o === o) !== (y.f === f) && !used.has(y.o) && !used.has(y.f) && (y.d < d + DOUBT + speed(y.o) * (t - y.o.spots.at(-1)!.t) || (y.o === o && shared.has(o))));
+        const from = [...new Set([o, ...rivals.map((y) => y.o)])], finds = [...new Set([f, ...rivals.map((y) => y.f)])];
+        for (const x of [...from, ...finds]) used.add(x);
+        const sure = Math.max(...finds.map((x) => x.score)), together = finds.length > 1 && finds.every((x) => finds.some((y) => y !== x && apart(x, y) <= TOGETHER));
+        const on = rivals.length || shared.has(o) ? together && from.find((x) => shared.has(x)) : o;
+        for (const x of from) if (x !== on) ended.add(x);
+        if (on) {
+          on.spots.push({ t, ...around(finds) });
+          on.best = Math.max(on.best, sure);
+          for (const x of from) if (x !== on) kin.push([x, on]);
+        } else if (together) shared.add(start(around(finds), sure, from));
+        else for (const x of finds) start(x, x.score, from);
+      }
+      for (const f of faces) if (!used.has(f)) start(f, f.score);
+    }
+    for (const path of shot) {
+      const [first, last] = [path.spots[0], path.spots.at(-1)!];
+      made.push({ path: Object.assign(path, { from: Math.max(a - OVER, first.t - HOLD), to: Math.min(b + OVER, last.t + HOLD) }), shot: s, first, last });
+    }
+  }
+  // Where one ends and another begins soon after, the face may be anywhere from
+  // the one to the other: both cover all of that, and then no more than their own.
+  for (const x of made) {
+    const next = made.filter((y) => {
+      const wait = y.first.t - x.last.t;
+      if (!(wait > 0 && wait <= BRIDGE)) return false;
+      const d = apart(x.last, y.first);
+      return d <= 0.5 || (x.shot === y.shot && (d <= 2 || (d < Infinity && wait <= LEAP && nth.get(y.first.t)! - nth.get(x.last.t)! > 1)));
+    });
+    const t = Math.min(...next.map((y) => y.first.t)), soon = next.filter((y) => y.first.t === t), room = around([x.last, ...soon.map((y) => y.first)]);
+    for (const y of soon) {
+      x.path.spots.push({ ...room, t: x.last.t + 0.001 }, { ...room, t }, { ...x.last, t: t + 0.001 });
+      x.path.to = Math.max(x.path.to, t);
+      if (y.shot !== x.shot) continue;
+      y.path.spots.push({ ...y.first, t: x.last.t - 0.001 }, { ...room, t: x.last.t }, { ...room, t: t - 0.001 });
+      y.path.from = Math.min(y.path.from, x.last.t);
+      if (apart(x.last, y.first) <= 2) kin.push([x.path, y.path]);
+    }
+  }
+  // Sure of one of them is sure of the other.
+  kin.sort((x, y) => x[1].from - y[1].from);
+  for (const [x, y] of [...kin, ...kin.reverse()]) x.best = y.best = Math.max(x.best, y.best);
+  for (const { path } of made) path.spots.sort((x, y) => x.t - y.t);
+  return made.map((x) => x.path);
+}
 /** Which of a path's spots is the first at or after source second t. */
 function after({ spots }: FacePath, t: number): number {
   let lo = 0, hi = spots.length;
@@ -114,8 +173,7 @@ const WINDOW = 0.15;
 function roomAt(path: FacePath, t: number): Rect01 {
   const i = after(path, t), away = Math.max(0, Math.min(...[path.spots[i - 1], path.spots[i]].flatMap((s) => (s ? [Math.abs(s.t - t)] : []))) - WINDOW), w = WINDOW + away;
   const all = [spotAt(path, t - w), spotAt(path, t + w), ...path.spots.slice(after(path, t - w), after(path, t + w))];
-  const [left, right, top, bottom] = [Math.min(...all.map((s) => s.left)), Math.max(...all.map((s) => s.right)), Math.min(...all.map((s) => s.top)), Math.max(...all.map((s) => s.bottom))];
-  const [x, y] = [((right - left) / 2) * away, ((bottom - top) / 2) * away];
+  const { left, right, top, bottom } = around(all), [x, y] = [((right - left) / 2) * away, ((bottom - top) / 2) * away];
   return { left: left - x, right: right + x, top: top - y, bottom: bottom + y };
 }
 
@@ -226,21 +284,36 @@ export function hidingName(h: FaceHiding | undefined): number {
   return names.get(h)!;
 }
 
+/** What each file held when it was last looked at (checkHidden in
+ * state/missing.ts), by its address. */
+const contents = new Map<string, string>();
+export const fileHolds = (src: string, content: string): void => void contents.set(fileKey(src), content);
+/** An asset's record, with nothing in it looked at when the file it was made from
+ * has been overwritten by another since. */
+function recordOf({ src, hideFaces: h }: Asset): FaceHiding | undefined {
+  const now = h?.file && contents.get(fileKey(src));
+  return h && now && now !== h.file ? { style: h.style, looked: [], faces: [] } : h;
+}
+
 /** Two records of one file as one: `a` as it is, and of `b` what lies in seconds
  * nobody has looked at for `a`. */
 export function mergeHiding(a: FaceHiding, b: FaceHiding): FaceHiding {
   const more = b.looked.flatMap(([x, y]) => unseen(a, x, y));
-  if (a === b || !more.length) return a;
+  if (a === b || !more.length || (a.file && b.file && a.file !== b.file)) return a;
   let id = Math.max(0, ...a.faces.map((f) => +f.id.slice(1) || 0));
   const faces = b.faces.filter((f) => more.some(([x, y]) => f.path[0] < y && f.path[f.path.length - 5] > x)).map((f) => ({ ...f, id: `f${++id}` }));
-  return { ...a, looked: more.reduce((l, [x, y]) => withRange(l, x, y), a.looked), faces: [...a.faces, ...faces] };
+  return { ...b, ...a, looked: more.reduce((l, [x, y]) => withRange(l, x, y), a.looked), faces: [...a.faces, ...faces] };
 }
 
-/** `p` with one record a file: the same on every asset that is an import of it. */
-export function shareHiding(p: Project): Project {
+/** `p` with one record a file, of what it holds now: the same on every asset that
+ * is an import of it. */
+export function shareHiding<P extends Pick<Project, "assets">>(p: P): P {
   if (!p.assets.some((a) => a.hideFaces)) return p;
   const records = new Map<string, FaceHiding>(), of = (a: Asset) => records.get(fileOf(a));
-  for (const a of p.assets) if (a.hideFaces) records.set(fileOf(a), of(a) ? mergeHiding(of(a)!, a.hideFaces) : a.hideFaces);
+  for (const a of p.assets) {
+    const h = recordOf(a);
+    if (h) records.set(fileOf(a), of(a) ? mergeHiding(of(a)!, h) : h);
+  }
   if (p.assets.every((a) => a.hideFaces === of(a))) return p;
   return { ...p, assets: p.assets.map((a) => (a.hideFaces === of(a) ? a : { ...a, hideFaces: of(a) })) };
 }
@@ -251,8 +324,10 @@ export const withHiding = (p: Project, others: Asset[]): Project => {
   return assets.every((a, i) => a === p.assets[i]) ? p : { ...p, assets };
 };
 
-/** What a project hides of the file at `src`, for one read by its address. */
-export const hidingAt = (p: Project, src: string): FaceHiding | undefined => p.assets.find((a) => a.hideFaces && fileKey(a.src) === fileKey(src))?.hideFaces;
+/** What a project hides of the file at `src`, for one read by its address, or of
+ * another with the same `content`: a copy, or a link to it. */
+export const hidingAt = (p: Project, src: string, content?: string): FaceHiding | undefined =>
+  (p.assets.find((a) => a.hideFaces && fileKey(a.src) === fileKey(src)) ?? p.assets.find((a) => content && a.hideFaces?.file === content))?.hideFaces;
 
 // ---- painting -------------------------------------------------------------------
 
@@ -312,5 +387,5 @@ export function cleanHiding(raw: unknown): FaceHiding | undefined {
     && f.path.every((v, i, all) => (i % 5 === 0 ? v < 1e6 && (i === 0 ? v > -1e6 : v >= all[i - 5]) : i % 5 < 3 || v > 0));
   const faces = Array.isArray(h.faces) ? h.faces : [], good = faces.filter(whole);
   const looked = Array.isArray(h.faces) && good.length === faces.length && Array.isArray(h.looked) ? h.looked.filter((r) => numbers(r) && r.length === 2 && r[1] > r[0]) : [];
-  return { style: h.style === "pixelate" ? "pixelate" : "blur", looked, faces: good.map((f) => ({ id: f.id, path: f.path, ...(f.off === true ? { off: true as const } : {}) })) };
+  return { style: h.style === "pixelate" ? "pixelate" : "blur", ...(typeof h.file === "string" ? { file: h.file } : {}), looked, faces: good.map((f) => ({ id: f.id, path: f.path, ...(f.off === true ? { off: true as const } : {}) })) };
 }

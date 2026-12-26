@@ -44,10 +44,11 @@ exported picture are the same in Edge and in the desktop app. Proxies made by
 FFmpeg keep the color tags and are converted the same way. An upright phone file
 with a rotation tag comes out upright.
 
-Playing 4K at 60 frames a second in ten bits kept up with the clock, on a busy
-machine with a few more frames dropped than the same video in SDR (13 to 32 of
-about 240, against 0 to 10). Exporting 3 seconds of it in 4K took 4.3 to 4.5 s
-either way.
+Playing 4K at 60 frames a second in ten bits (HEVC, 46 Mbps) costs the desktop app no
+more than the same picture in SDR: of about 270 frames in 4.5 seconds each dropped 18, eight
+runs each by turns, all as play begins. In headless Edge it was 48 against 20, as each frame is
+converted whole before it is drawn; a playback copy avoids that. Exporting 3 seconds of
+it in 4K took 4.3 to 4.5 s either way.
 
 `hdr.js` makes an HLG, a PQ and a VP9 file and checks eight patches in the viewer,
 the library's thumbnail and an exported picture. The converted frames come from a

@@ -7,6 +7,7 @@ import type { Asset, AudioClip, Project, VideoClip } from "../lib/project/types"
 
 const state = vi.hoisted(() => ({ project: undefined as unknown as Project }));
 vi.mock("./store", () => ({ store: { subscribe: () => () => {}, get: () => ({ project: state.project, selection: [] }) } }));
+vi.mock("./exportQueue", () => ({}));
 vi.mock("./actions", () => ({ edit: (_label: string, fn: (p: Project) => Project) => void (state.project = fn(state.project)) }));
 vi.mock("./toast", () => ({ toast: () => "toast", updateToast: () => {}, dismiss: () => {} }));
 vi.mock("../platform", () => ({ platform: {} }));

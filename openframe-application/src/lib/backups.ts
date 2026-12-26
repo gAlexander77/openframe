@@ -14,6 +14,8 @@ export interface Backup {
   clips?: number;
   /** Small JPEG data URL of a frame, when one was saved. */
   thumbnail?: string;
+  /** The covers its picture was made with (projectSummary). */
+  covers?: string;
   /** Kept because an earlier version was restored over it. */
   restore?: boolean;
 }
@@ -28,6 +30,7 @@ export function backupOf(at: number, bytes: number, about: unknown): Backup {
     ...(typeof s.duration === "number" ? { duration: s.duration } : {}),
     ...(typeof s.clips === "number" ? { clips: s.clips } : {}),
     ...(typeof s.thumbnail === "string" ? { thumbnail: s.thumbnail } : {}),
+    ...(typeof s.covers === "string" ? { covers: s.covers } : {}),
     ...(s.restore === true ? { restore: true } : {}),
   };
 }

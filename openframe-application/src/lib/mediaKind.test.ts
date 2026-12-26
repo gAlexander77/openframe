@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { formatName, isImageName, looksLikeMedia, mediaName, sniffFormat, sourceName } from "./mediaKind";
+import { fileKey, formatName, isImageName, looksLikeMedia, mediaName, sniffFormat, sourceName } from "./mediaKind";
 
 const bytes = (...parts: (string | number[])[]) => {
   const out: number[] = [];
   for (const p of parts) out.push(...(typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p));
   return new Uint8Array(out.concat(new Array(Math.max(0, 600 - out.length)).fill(0x20)));
 };
+
+it("knows a file however its address is written", () => {
+  const one = ["C:\\Media\\My clip.mp4", "c:/media/my clip.mp4", "file:///C:/Media/My%20clip.mp4", "C:\\Media\\old\\..\\My clip.mp4", "C:/Media//./My clip.mp4", "\\\\?\\C:\\Media\\My clip.mp4"];
+  expect(new Set(one.map(fileKey)).size).toBe(1);
+  expect(fileKey("C:\\Media\\My clip 2.mp4")).not.toBe(fileKey(one[0]));
+  expect(fileKey("/home/x/a.mp4")).toBe(fileKey("file:///home/x/a.mp4"));
+  expect(fileKey("\\\\server\\share\\a.mp4")).toBe(fileKey("file://server/share/a.mp4"));
+  // A key in the browser's storage is no address.
+  expect(fileKey("0a1b2c3d-100%.mp4")).toBe("0a1b2c3d-100%.mp4");
+});
 
 describe("sourceName", () => {
   it("takes the name at the end of a path, a URL or a storage key", () => {

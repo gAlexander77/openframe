@@ -63,7 +63,7 @@ export function AiToolsTab() {
         <ToolCard tool="sync" icon={Merge} title="Sync audio" blurb="Line up a separately recorded sound with the camera's, by waveform." action="Sync" settings={<SyncSettings />} />
         <AngleCard />
         <ToolCard tool="cutout" icon={Eraser} title="Remove background" blurb="Keep the person or main subject, drop the background." action="Remove" />
-        <ToolCard tool="faces" icon={ScanFace} title="Hide faces" blurb="Cover every face it finds in the video's file, in all its clips." action="Hide" settings={<FacesSettings />} more={<FaceCovers />} />
+        <ToolCard tool="faces" icon={ScanFace} title="Hide faces" blurb="Cover every face it finds in a video or picture file, in all its clips." action="Hide" settings={<FacesSettings />} more={<FaceCovers />} />
         <LinkCard icon={Captions} title="Auto captions" blurb="Turn speech into captions, on your computer." action="Open Captions" onClick={() => store.set({ leftTab: "captions" })} />
         <ToolCard tool="reframe" icon={Ratio} title="Auto reframe" blurb="Frame each shot on its subject in 9:16, 1:1 or 4:5, and follow it." action="Reframe" settings={<ReframeSettings />} />
         <HighlightsCard />
@@ -112,12 +112,12 @@ function TargetBanner() {
   useSyncExternalStore(thumbs.subscribe, thumbs.version); // the poster arrives after import
   const s = store.get();
   const p = s.project;
-  const clip = p.tracks.flatMap((t) => t.clips).find((c) => s.selection.includes(c.id) && (c.type === "video" || c.type === "audio"));
+  const clip = p.tracks.flatMap((t) => t.clips).find((c) => s.selection.includes(c.id) && (c.type === "video" || c.type === "audio" || c.type === "image"));
   if (!clip || !("assetId" in clip)) {
     return (
       <div className="ai-target empty-target">
         <MousePointerClick size={16} strokeWidth={1.6} />
-        <span>Select a video or audio clip on the timeline. The tools work on the selected clip.</span>
+        <span>Select a video, picture or audio clip on the timeline. The tools work on the selected clip.</span>
       </div>
     );
   }

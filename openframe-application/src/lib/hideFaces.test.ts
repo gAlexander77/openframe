@@ -4,7 +4,7 @@ import { personFindings } from "./checkFindings";
 import { runCommand } from "./commands";
 import { checkProject } from "./designCheck";
 import { coversShown, facesIn } from "./facesShown";
-import { addLooks, cleanHiding, coverAt, facePaths, facesAt, ovalAt, paintCells, shareHiding, SURE, unseen, withHiding, type FaceLook } from "./hideFaces";
+import { addLooks, cleanHiding, coverAt, facePaths, facesAt, fileHolds, hidingAt, ovalAt, paintCells, shareHiding, strays, SURE, unseen, withHiding, type FaceLook } from "./hideFaces";
 import { timelineWarnings } from "./interchange/warnings";
 import { bringSources } from "./project/copy";
 import { clipForAsset, createProject, normalizeProject } from "./project/defaults";
@@ -39,6 +39,69 @@ it("links the finds of one shot into a path a face, over the looks that missed i
   expect(facePaths([{ t: 0, faces: [face(0.3)] }, { t: 0.1, faces: [face(0.3, 0.4, 0.4)] }], [])).toHaveLength(2);
   expect(facePaths([{ t: 0, faces: [face(0.3)] }, { t: 2, faces: [face(0.3)] }], [])).toHaveLength(2);
   expect(facePaths([{ t: 0, faces: [face(0.3, 0.4, 0.1, 0.45)] }, { t: 0.1, faces: [face(0.3, 0.4, 0.1, 0.7)] }], [])[0].best).toBeGreaterThan(SURE);
+});
+
+/** Whether a face lies under the covers of second t. */
+const under = (h: FaceHiding, t: number, f: Face) => !!coverAt(h, t)?.ovals.some((o) => [[f.left, f.top + 0.1], [f.right, f.bottom - 0.1], [(f.left + f.right) / 2, f.bottom]].every(([x, y]) => Math.hypot((x - o.x) / o.rx, (y - o.y) / o.ry) <= 1));
+
+it("covers all the way of a face too fast to be followed", () => {
+  // 4 widths from one look to the next, looked at in every frame between as well.
+  const go = (t: number) => face(0.05 + t * 2, 0.4, 0.05), every = Array.from({ length: 13 }, (_, i) => ({ t: i / 30, faces: [go(i / 30)] }));
+  expect(strays([go(0)], [go(0.1)])).toBe(true);
+  expect(strays([go(0)], [go(0.02)])).toBe(false);
+  const h = addLooks({ style: "blur", looked: [], faces: [] }, 0, 1, facePaths(every, []));
+  for (const { t, faces } of every) expect(under(h, t, faces[0]), `${t}`).toBe(true);
+  // Found at no frame between: it may be anywhere on the way.
+  const lost = every.map((l, i) => (i % 6 ? { ...l, faces: [] } : l)), g = addLooks({ style: "blur", looked: [], faces: [] }, 0, 1, facePaths(lost, []));
+  for (const { t, faces } of every) expect(under(g, t, faces[0]), `${t}`).toBe(true);
+});
+
+it("taking a cover off bares one person, also where two pass each other", () => {
+  // Slowly, and as fast as people walk: the last ones change places from one look to the next.
+  for (const lift of [0, 0.03]) for (const speed of [0.1, 0.2, 0.35, 0.5, 0.7, 0.95]) for (const late of [0, 0.02, 0.05, 0.08]) {
+    const name = `${lift} ${speed} ${late}`, d = 0.45 / speed, people = [(t: number) => face(0.5 + (t - d - late) * speed, 0.4), (t: number) => face(0.5 - (t - d - late) * speed, 0.4 + lift)];
+    // The finds of a look come in no order, and one hides the other as they pass.
+    const seen = (t: number) => (Math.abs(t - d - late) * speed < 0.015 ? [people[0](t)] : t < d ? people.map((p) => p(t)) : people.map((p) => p(t)).reverse());
+    const looks = at(0, d * 2, seen), h = addLooks({ style: "blur", looked: [], faces: [] }, 0, d * 2, facePaths(looks, []));
+    for (const f of h.faces) {
+      const off = { ...h, faces: h.faces.map((x) => (x === f ? { ...x, off: true as const } : x)) };
+      const bare = people.map((p) => looks.map((l) => l.t).filter((t) => !under(off, t, p(t))));
+      // One cover may hold both, while they are as good as one: a face and a half apart.
+      if (bare.every((x) => x.length)) expect(Math.max(...bare.flat().map((t) => Math.abs(t - d - late) * speed * 2)), `${name} ${f.id}`).toBeLessThan(0.15);
+    }
+    for (const { t } of looks) for (const p of people) expect(under(h, t, p(t)), `${name} ${t}`).toBe(true);
+  }
+});
+
+it("a file overwritten by another is one nobody looked at", () => {
+  const p = hidden({}, { ...hiding, file: "one" }), q = (h: FaceHiding | null) => shareHiding(hidden({}, h)).assets[0].hideFaces;
+  expect(shareHiding(p)).toBe(p);
+  fileHolds("A.mp4", "one");
+  expect(shareHiding(p)).toBe(p);
+  // The same picture at another place, for a tool that reads it by its address.
+  expect(hidingAt(p, "elsewhere/copy.mp4", "one")).toEqual({ ...hiding, file: "one" });
+  expect(hidingAt(p, "elsewhere/copy.mp4", "two")).toBeUndefined();
+  fileHolds("a.mp4", "two");
+  try {
+    expect(coverAt(q({ ...hiding, file: "one" }), 4)).toMatchObject({ whole: true });
+    expect(facesIn(p)).toMatchObject({ hidden: 0, not_looked_at: [{ clip_id: "v", seconds: [[1, 9]] }] });
+    // Records from before this was written down are taken at their word.
+    expect(q(hiding)).toEqual(hiding);
+  } finally {
+    fileHolds("a.mp4", "one");
+  }
+});
+
+it("hides the faces of a photo and of an animated picture", () => {
+  const still = { ...asset, id: "s", kind: "image", name: "s.png", src: "s.png", duration: 0, fps: 0 } as Asset, moving = { ...still, id: "g", name: "g.gif", src: "g.gif", duration: 1, animated: true } as Asset;
+  const looked = (a: Asset, end: number) => ({ ...a, hideFaces: addLooks({ style: "blur", looked: [], faces: [] }, 0, end, facePaths(at(0, end, () => [face(0.3)]), [])) });
+  const put = (...assets: Asset[]) => assets.reduce<Project>((p, a, i) => addClip(p, mainTrack(p).id, { ...clipForAsset(a, i * 90, p.fps), id: a.id, duration: 90 }), { ...createProject({ width: 1920, height: 1080 }), assets });
+  const p = put(looked(still, 0.1), looked(moving, 1));
+  expect(facesIn(p)).toEqual({ hidden: 2, taken_off: 0, not_looked_at: [], not_run_on: [] });
+  expect(coversShown(p, p.assets[0], p.assets[0].hideFaces!)).toMatchObject({ covers: [{ from: 0, to: 3 }], open: [] });
+  // One it has not run on is named, and a sticker of the library is not.
+  expect(facesIn(put(looked(still, 0.1), moving))!.not_run_on).toEqual(["g.gif"]);
+  expect(facesIn(put(looked(still, 0.1), { ...moving, sticker: "x" } as unknown as Asset))!.not_run_on).toEqual([]);
 });
 
 it("a cut that may be none leaves no face bare", () => {

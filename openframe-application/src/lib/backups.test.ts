@@ -71,4 +71,6 @@ it("says in plain numbers how a version differs", () => {
   const damaged = backupOf(7, 100, "cut sh");
   expect(damaged).toEqual({ at: 7, bytes: 100 });
   expect(backupDiffers(damaged, { clips: 5, duration: 20 })).toBe("");
+  // Its picture is shown only when it was made with the covers of now.
+  expect(backupOf(7, 100, { thumbnail: "x", covers: "a 2" })).toMatchObject({ thumbnail: "x", covers: "a 2" });
 });

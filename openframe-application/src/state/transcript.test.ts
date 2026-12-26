@@ -4,6 +4,7 @@ import type { Project } from "../lib/project/types";
 
 const state = vi.hoisted(() => ({ project: undefined as unknown as Project, edits: 0 }));
 vi.mock("./store", () => ({ store: { edit: (_label: string, fn: (p: Project) => Project) => { state.edits++; state.project = fn(state.project); }, subscribe: () => () => {}, get: () => ({ project: state.project, selected: new Set() }) } }));
+vi.mock("./exportQueue", () => ({}));
 vi.mock("./actions", () => ({ edit: (_label: string, fn: (p: Project) => Project) => { state.project = fn(state.project); } }));
 vi.mock("./toast", () => ({ toast: () => "toast", updateToast: () => {}, dismiss: () => {} }));
 vi.mock("../platform", () => ({ platform: {} }));

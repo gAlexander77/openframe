@@ -2823,3 +2823,126 @@ published formats, and nothing had to change.
 **WebKit on Windows cannot stand in for Safari.** It has no WebCodecs, so nothing
 opens there. Home says so now in any browser that lacks them, before somebody
 imports a file to find out.
+
+## 2026-12-25 and 26 - Phone footage, faces, voices, languages
+
+Six points chosen by whoever did the work, as before: what footage from a phone
+needs, and what was still guessed.
+
+**HDR footage has its colors** ([[ADR-182 HDR footage is converted as it leaves the
+decoder]]). A phone's HLG looked gray, full red was brown, and a thumbnail did not
+match the viewer. Frames are converted once, where they leave the decoder.
+
+- **The browser converts, but not always.** The same file gave three different
+  pictures by decoder and by reader, so "the browser does that" was true and useless.
+
+**A picture can be repaired** ([[ADR-185 A picture is repaired from its own frames,
+inside its own frame]]): grain, a bent lens, pumping light, and one color by itself. Noise
+goes by averaging five frames along their motion: 25.4 dB as filmed, 36.0 with the
+old effect, up to 39.8 now.
+
+- **Holding five of a decoder's own frames stops it.** The viewer hung without an
+  error. Neighbors are kept as copies.
+- **What is measured once must be cut with its clip.** Every piece of a split kept
+  the whole clip's gains: an hour cut 300 times saved 224 MB, and saves 1.6 now.
+
+**Reduce noise keeps the voice** ([[ADR-184 Reduce noise keeps the voice, whatever is
+behind it]]). It only knew steady hiss and hum. A 9 MB model on this computer takes
+out traffic, crowds, wind and music: a voice 5 dB above the noise ends 14 dB above it,
+where the old way reached 7.5. It can also take the voice out and keep the scene.
+
+- **Cleaning is for people, not for Whisper.** At full strength more words are
+  misheard than before.
+- **One rule for two channels can erase a voice.** Listening to the difference of the
+  sides when it was louder removed a centered voice under wide noise. The sum and the
+  difference are both cleaned now.
+- **Film dialogue is in the third channel,** and only two were read.
+
+**Pinned titles grow with their subject, and a dissolve ends the tracking**
+([[ADR-186 A pinned title can grow with its subject, and a dissolve ends the shot]]).
+
+**Captions hear which language is spoken** ([[ADR-188 Captions hear which language is
+spoken, and can translate it]]), and can write English instead. "Detect automatically"
+had never detected anything: the library writes English when nobody names a language.
+Edit by transcript and everything built on it knew only English.
+
+- **An option nobody has tried in another language does not exist.** It had been in the
+  menu for ten weeks.
+- **Ask the model, not a list.** Over music it writes a stock phrase, another in every
+  language. Its own score for "nobody speaks" ends most of that, and a list the rest.
+- **Nobody had read the Chinese.** Captions in Chinese, Japanese and Thai had a space
+  between every few letters. The scores ignored spaces, so they looked fine.
+- **A model that writes can write for ever.** The library leaves out a rule the
+  original has, and one stretch in the wrong language never ended. A script left its
+  clips behind by mistake, or it would not have been found.
+- **End the loop, not the speech.** The first cure ended a stretch that said one word
+  eight times, and lost what was said after ten times "no". Now only the ninth is
+  refused, and the model goes on.
+
+**Footage is searched by what is said in it** ([[ADR-189 Footage is searched by what
+is said in it, and heard once]]). The Media search shows the sentences that say a word
+and the shots that show it, and opens the file there. A recording is heard once, for
+every project it is in.
+
+- **A file's name is not the file.** Kept by path, nothing was found again on the web,
+  and moving footage would have lost it. Name and length are shared by a recorder's
+  files, and silence by two speakers' tracks. It is known by name and content together.
+- **Two reviews found eleven faults each, the second half of them in the first one's
+  repairs.** The worst: two clips heard in another language replaced the hour already
+  heard, and Edit by transcript showed one transcript while it deleted by another.
+- **Join sound in a pause.** Going on at the second where listening stopped lost a word
+  at every other place.
+
+**The October survey was out of date**: 48 of the 95 rows it called missing had
+shipped. Read against the code, it gave the round its small things: side handles,
+corner buttons, and other shapes from the export dialog ([[ADR-187 The export dialog
+makes the other shapes too]]).
+
+**All the drives, again.** One export in about 120 was 0.8 dB over the ceiling its
+note said was held. The mix was rendered once to measure and once to export, and the
+two now and then differ. Why is not known; they are the same rendering now.
+
+- **A drag forgot whatever finished while it was open.** Every step is made from the
+  drag's start, so faces hidden, captions or an agent's edit that landed in between were
+  gone with the next pointer move or key press, after the app had said they were done. An
+  edit goes under the open drag now ([[ADR-005 One store, snapshot undo]]).
+- **The first press of play waited for the sound device**, 0.7 s on the desktop, and a
+  drive that failed now and then was the only sign. The device is opened with the project.
+- **Give a dialog's focus back before it leaves the page.** None of the twelve did.
+- **Read what recorders really write.** Sound that starts a moment before the picture
+  made a clip impossible to export backward, a size that changes midway broke optical
+  flow, and uneven frame times broke noise reduction. `odd-files.js` has them now.
+- **Worktrees that share `node_modules` share Vite's cache**, and a second server broke
+  the first one's voices. Each checkout has its own cache now.
+- **What the battery setting saves is measured** ([[ADR-180 Saving battery is a choice made
+  before the window opens]]): on one laptop 2.4 W with the editor open, and at most 8 to 9 of
+  about 30 W while it plays. The first try measured itself: asking the NVIDIA chip for its
+  power wakes it, and two pages left behind by killed drives had kept two cores busy for hours.
+- **What an agent leaves out is not what a person last chose.** Eight tools took it
+  from the cards in the AI tools tab, so the same call did different things on different
+  days, and one took a voice out.
+
+**Faces are found, not guessed** ([[ADR-183 Faces are found, not guessed]]). A 230 KB
+detector ships with the app. It leads the framing (80% of the marked moments right in
+fast edits, where the guess had 69), keeps titles off faces, and makes **Hide faces**, for
+videos, photos and GIFs.
+
+- **Put a cover where the picture comes from.** The first Hide faces laid layers over the
+  clip. A review of exported files found seven edits after which a face was bare, and the
+  Check silent. The covers belong to the media file now and are painted before anything
+  else sees the frame. Footage nobody looked at is covered whole.
+- **Blocks alone protect nothing.** A face that moves under a grid can be solved from
+  enough frames. What counts is how little of it reaches a cell.
+- **Judge the exported file, not the project**, and do not stop an attack while it is
+  still getting further. Three reviews found nine or ten ways each.
+- **The nearest face is not the same face.** Covers were linked from one look to the next:
+  a face that went fast slipped out between two looks, and two people who passed each other
+  changed covers. They end where there is doubt now, and what lies between is covered.
+- **A path is not a file either.** Overwritten by another film, a file kept the first one's
+  covers. It is known by its content, and covered whole until somebody looks again.
+- **A new pass over a file's frames needs its own exported case.** Noise reduction and
+  optical flow bared every face: their covers were painted onto one pixel, without an
+  error.
+- **A check that fails once has found something.** One drive passed on some runs and failed
+  on one: a save took its picture after waiting for the disk, and kept a bare face under the
+  name of a covered project.

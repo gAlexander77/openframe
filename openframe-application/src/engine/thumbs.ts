@@ -196,16 +196,16 @@ export function prepare(asset: Asset) {
       signal.throwIfAborted();
       const h = THUMB_H;
       const w = Math.max(1, Math.min(512, Math.round(((asset.width ?? 1) / (asset.height ?? 1)) * h)));
-      const small = await smallImage(asset, 0, w, h, signal);
+      const times: number[] = [], small = await smallImage(asset, 0, w, h, signal, times);
       const frames = [small];
       let published = false;
       try {
         const step = asset.animated ? asset.duration / 20 : Infinity;
-        if (asset.animated) for (let i = 1; i < 20; i++) frames.push(await smallImage(asset, i * step, w, h, signal));
+        if (asset.animated) for (let i = 1; i < 20; i++) frames.push(await smallImage(asset, i * step, w, h, signal, times));
         if (signal.aborted) return;
         await setPoster(asset.src, small, 0, signal);
         if (signal.aborted) return;
-        strips.set(src, { step, frames, times: frames.map((_, i) => (i ? i * step : 0)), aspect: w / h }, frames.length * w * h * 4);
+        strips.set(src, { step, frames, times, aspect: w / h }, frames.length * w * h * 4);
         published = true;
         bump();
       } finally { if (!published) frames.forEach(f => f.close()); }
@@ -216,8 +216,9 @@ export function prepare(asset: Asset) {
   if (asset.hasAudio) enqueue(() => makePeaks(asset, asset.proxy ?? asset.src, signal), true);
 }
 
-async function smallImage(asset: Asset, time: number, width: number, height: number, signal: AbortSignal) {
+async function smallImage(asset: Asset, time: number, width: number, height: number, signal: AbortSignal, times: number[]) {
   const borrowed = await borrowImage(asset, time);
+  times.push(borrowed.at);
   try { signal.throwIfAborted(); return await createImageBitmap(borrowed.value, { resizeHeight: height, resizeWidth: width, resizeQuality: "medium" }); }
   finally { borrowed.release(); }
 }

@@ -60,9 +60,10 @@ export function useSession(): Session {
   );
 }
 
-/** A small JPEG of what the viewer shows, for the home screen card. */
+/** A small JPEG of what the viewer shows, for the home screen card: none while it
+ * still shows faces that were hidden just now (ADR-183). */
 function thumbnail(): string | undefined {
-  const px = player.pixels();
+  const px = player.covered ? player.pixels() : null;
   if (!px || px.width < 2) return undefined;
   const src = new OffscreenCanvas(px.width, px.height);
   src.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.width, px.height), 0, 0);
@@ -74,6 +75,9 @@ function thumbnail(): string | undefined {
   c.getContext("2d")!.drawImage(src, 0, 0, w, h);
   return c.toDataURL("image/jpeg", 0.72);
 }
+
+/** `s` with the picture of its card, unless that one was made with other covers. */
+const pictured = <S extends ProjectSummary>(s: S, card?: ProjectSummary): S => (card?.thumbnail && card.covers === s.covers ? { ...s, thumbnail: card.thumbnail } : s);
 
 function summaryOf(p: Project): ProjectSummary {
   return { ...projectSummary(p), thumbnail: thumbnail() };
@@ -102,8 +106,7 @@ let newestBackup: number | null = null;
  * of the versions that have had their time. */
 async function keepVersion(s: ProjectSummary & Pick<Backup, "restore">) {
   // An opened project has no picture of its own until it is saved again.
-  const thumbnail = s.thumbnail ?? (await platform.listProjects()).find((c) => c.id === s.id)?.thumbnail;
-  await platform.backups.keep({ ...s, thumbnail });
+  await platform.backups.keep(s.thumbnail ? s : pictured(s, (await platform.listProjects()).find((c) => c.id === s.id)));
   newestBackup = s.updatedAt;
   const drop = backupsToDrop(await platform.backups.list(s.id), Date.now());
   if (drop.length) await platform.backups.drop(s.id, drop);
@@ -132,7 +135,9 @@ export async function listBackups(id: string): Promise<{ now: ProjectSummary; ve
   const now = isOpen(id) ? summaryOf(store.document()) : { ...card, ...(await platform.loadProject(id).then((p) => projectSummary(p as Project)).catch(() => null)) };
   if (now.id !== id) throw new Error("That project is not there any more.");
   const versions = await platform.backups.list(id);
-  return { now: now as ProjectSummary, versions: versions.filter((b) => b.at !== now.updatedAt) };
+  // A picture made with other covers than now may show a face that is hidden.
+  const bare = (b: Backup) => !!now.covers && b.covers !== now.covers;
+  return { now: now as ProjectSummary, versions: versions.filter((b) => b.at !== now.updatedAt).map((b) => (bare(b) ? { ...b, thumbnail: undefined } : b)) };
 }
 
 /**
@@ -192,10 +197,12 @@ export async function saveNow(): Promise<boolean> {
       // The whole document, even with a compound clip open.
       const p = store.document();
       const { revision } = store.get();
+      // Its picture now: after the wait below the viewer may show another state, with
+      // faces this one hides.
+      const summary = summaryOf(p);
       set({ saveState: "Saving…" });
       try {
         await keepPrevious();
-        const summary = summaryOf(p);
         await platform.saveProject(p, summary);
         onDisk = summary;
         // Editing stays available during disk I/O. Leaving the project must
@@ -271,7 +278,7 @@ async function recoverKept() {
   for (const key of keys) {
     try {
       const p = normalizeProject(JSON.parse(localStorage.getItem(key)!));
-      await platform.saveProject(p, { ...cards.find((c) => c.id === p.id), ...projectSummary(p) });
+      await platform.saveProject(p, pictured({ ...cards.find((c) => c.id === p.id), covers: undefined, thumbnail: undefined, ...projectSummary(p) }, cards.find((c) => c.id === p.id)));
       localStorage.removeItem(key);
     } catch (e) {
       console.warn("Unsaved work from the last visit could not be saved:", e);
@@ -492,7 +499,7 @@ export async function collectProject(desktopOnly = false, folder?: string) {
     const p = store.document(), { files, installed, missing } = await fontsToTake(p);
     const result = await platform.collectProject(p, progress => updateToast(id, { progress }), folder, files);
     if (result) toast(result);
-    if (result && facesIn(p) && platform.kind === "desktop") toast("The videos are copied as they are: the faces hidden in this project are bare in them.", "error");
+    if (result && facesIn(p) && platform.kind === "desktop") toast("The files are copied as they are: the faces hidden in this project are bare in them.", "error");
     if (result && installed.length) toast(`${installed.join(", ")}: installed on this computer and not copied. Install ${installed.length > 1 ? "them" : "it"} on the other one, or import the font file here first.`);
     if (result && missing.length) toast(`${missing.join(", ")}: not on this computer, so the text is shown in another font and ${missing.length > 1 ? "they were" : "it was"} not copied. Import the font file and collect again.`, "error");
     return result;

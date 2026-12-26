@@ -1,6 +1,7 @@
 import { shotLogTool } from "./state/shotlog";
 import { releaseAnswerUrl } from "./engine/answerUrls";
 import { memorySnapshot } from "./engine/memory";
+import { contentOf } from "./state/heardFiles";
 import { jobs, runJob } from "./state/jobs";
 import { findAssetHighlights, type HighlightRequest } from "./state/highlights";
 import { createClips } from "./state/clips";
@@ -410,8 +411,8 @@ const mcpHost: McpHost = {
     if (a.kind === "audio") throw new Error(`${a.name} is sound only; preview_media shows pictures and videos`);
     // A still is one tile: the whole picture, as imported.
     if (a.kind === "image") {
-      const bmp = await createImageBitmap(await platform.blobFor(a.src));
-      return tiles([{ src: bmp, label: `${bmp.width}x${bmp.height}`, w: bmp.width, h: bmp.height }], tileWidth, 1, grid);
+      const [src] = await sourceFrames(a, [0], tileWidth, undefined, a.hideFaces);
+      return tiles([{ src, label: `${a.width}x${a.height}`, w: a.width || 16, h: a.height || 9 }], tileWidth, 1, grid);
     }
     const pics = await sourceFrames(a, times, tileWidth, projectWork.capture(), a.hideFaces);
     return tiles(times.map((t, i) => ({ src: pics[i], label: `${+t.toFixed(2)} s`, w: a.width || 16, h: a.height || 9 })), tileWidth, columns, grid);
@@ -446,7 +447,7 @@ const mcpHost: McpHost = {
     if (!info.hasVideo) throw new Error(`${name} is sound only; preview_media shows pictures and videos`);
     const asset = { id: "file", kind: info.kind, name, src, duration: info.duration, width: info.width, height: info.height, hasVideo: info.hasVideo, hasAudio: info.hasAudio } as Asset;
     const times = info.kind === "image" ? [0] : given ?? Array.from({ length: count }, (_, i) => +((info.duration * (i + 0.5)) / count).toFixed(2));
-    const pics = info.kind === "image" ? [await createImageBitmap(await platform.blobFor(src))] : await sourceFrames(asset, times, tileWidth, signal, hidingAt(store.document(), src));
+    const pics = await sourceFrames(asset, times, tileWidth, signal, hidingAt(store.document(), src, await contentOf(src).catch(() => undefined)));
     const image = await tiles(times.map((t, i) => ({ src: pics[i], label: info.kind === "image" ? `${info.width}x${info.height}` : `${+t.toFixed(2)} s`, w: info.width || 16, h: info.height || 9 })), tileWidth, info.kind === "image" ? 1 : columns);
     let chapters: Awaited<ReturnType<typeof readFileChapters>> = [];
     let chapterNote = "Chapter inspection reads Nero MP4/MOV chapter tables (as OpenFrame writes); other containers and QuickTime chapter tracks are not inspected.";

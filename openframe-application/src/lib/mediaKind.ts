@@ -24,9 +24,26 @@ export function sourceName(src: string): string {
   }
 }
 
-/** One spelling for a file's address: Windows takes either slash and any case. */
-export const fileKey = (src: string) => (/^([a-z]:|\\\\)/i.test(src) ? src.replace(/\//g, "\\").toLowerCase() : src);
-
+/** One spelling for a file's address: Windows takes either slash and any case, and
+ * a path may go up and down again, or be written as a file:// address.
+ * shortcut: links, short names and mapped drives stay other addresses; ask the
+ * system for the real path if a leak or a double import ever comes of it. */
+export function fileKey(src: string): string {
+  // \\?\C:\a and \\?\UNC\nas\a are C:\a and \\nas\a.
+  const path = src.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, ""), local = /^([a-z]:)?[\\/]/i.test(path);
+  // Else a name of its own (the browser's storage).
+  if (!local && !/^[a-z][a-z\d+.-]*:\//i.test(path)) return src;
+  try {
+    // In a path % # and ? are part of a name.
+    const url = new URL(local ? `file:${/^[a-z]:/i.test(path) ? "///" : ""}${path.replace(/[%#?]/g, encodeURIComponent)}` : path);
+    const name = decodeURIComponent(url.pathname).replace(/\/{2,}/g, "/");
+    if (url.protocol !== "file:") return `${url.protocol}//${url.host}${name}${url.search}`;
+    if (url.host) return `\\\\${url.host}${name.replace(/\//g, "\\")}`.toLowerCase();
+    return /^\/[a-z]:/i.test(name) ? name.slice(1).replace(/\//g, "\\").toLowerCase() : name;
+  } catch {
+    return src;
+  }
+}
 /** The same for every import of one file: its address, or in the web build,
  * where each import is a copy with eight digits before its name (keyFor in
  * platform/web.ts), what a copy keeps of it.

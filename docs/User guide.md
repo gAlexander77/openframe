@@ -229,21 +229,25 @@ Rotate keyframes. A subject that turns its other side to the camera still needs 
 look and a key or two by hand. A cut or a dissolve inside the clip ends the
 tracking; the message says from where to track the next shot.
 
-To hide the faces in a video, select it and choose **Hide faces** in the library's
-**AI tools** tab; its settings choose between a blur and blocks, both too strong to see
+To hide the faces in a video, a photo or a GIF, select it and choose **Hide faces** in the
+library's **AI tools** tab; its settings choose between a blur and blocks, both too strong to see
 through. It looks through what your clips show of the file, which takes longer than
 playing it. From then on the file's faces are covered in this project everywhere: in every
 clip of it, before and after you cut, zoom, speed up or copy one, in versions and in
 exports, also when you imported the file twice, and in another project you paste its clips
 into. If you let a clip out to footage it has not looked at, that part is covered
 whole, and the **Check** tab asks you to run Hide faces again; it then looks only at what
-is new.
+is new. The same happens when another program replaces the file by a different one. An
+export you had put in the queue before still shows the faces: the queue says so, and you
+have to export again.
 
 **It can miss a face**: one turned away, small, dark or partly covered. The message says
 how many it hid and where it found none, so look through those stretches first, then the
 rest. For a face it missed, add an adjustment layer with a blur and a round mask, and
 choose **Track mask** (**Mask** tab). If it covered something that is no face, put the
-playhead there and choose **Uncover** on the card; the same button covers it again. Undo
+playhead there and choose **Uncover** on the card; the same button covers it again. Where
+two people pass each other, or somebody moves very fast, one person has several covers, each
+with its own button. Undo
 takes the whole pass back.
 
 **The file on your disk is not changed.** Give others the exported video: **Collect

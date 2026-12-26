@@ -256,7 +256,7 @@ function keyFor(s: EditorState): string {
   if (!c || (c.type !== "video" && c.type !== "image") || c.disabled) return "sample";
   // The source location too: a relink keeps the asset ID. And its hidden faces.
   const { src, hideFaces } = s.project.assets.find((a) => a.id === c.assetId) ?? {};
-  if (c.type === "image") return `image:${c.assetId}:${src}`;
+  if (c.type === "image") return `image:${c.assetId}:${src}:${hidingName(hideFaces)}`;
   const f = Math.min(Math.max(s.playhead, c.start), c.start + c.duration - 1);
   return `video:${c.id}:${c.assetId}:${src}:${hidingName(hideFaces)}:${c.in}:${c.speed}:${f - c.start}`;
 }

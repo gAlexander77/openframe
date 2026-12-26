@@ -155,10 +155,13 @@ export interface Asset {
   hideFaces?: FaceHiding;
 }
 
-/** The faces hidden in a video file (lib/hideFaces.ts), in source seconds and
- * fractions of its picture. */
+/** The faces hidden in a video or picture file (lib/hideFaces.ts), in source
+ * seconds and fractions of its picture. */
 export interface FaceHiding {
   style: "blur" | "pixelate";
+  /** What the file held when it was looked at (contentOf in state/heardFiles.ts).
+   * Absent in older records, which are taken at their word. */
+  file?: string;
   /** The seconds [from, to) whose faces were looked for, in order. A frame
    * outside them is covered whole. */
   looked: [number, number][];

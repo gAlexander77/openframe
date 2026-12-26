@@ -558,13 +558,16 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     }
     out
 }
+/// The frames at `times` as JPEGs, each with its own second: FFmpeg gives the
+/// first one at or after the time asked for, which is far off where a frame is
+/// held (Hide faces covers a frame by its own time, ADR-183).
 fn frames(
     state: &Shotlog,
     tools: (&Path, &Path),
     path: &Path,
     times: Vec<f64>,
     width: u32,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<(String, f64)>, String> {
     let _frames = state.frame_jobs.lock().unwrap();
     if !(2..=8192).contains(&width) {
         return Err("Frame width must be between 2 and 8192 pixels".into());
@@ -588,14 +591,16 @@ fn frames(
                 .iter()
                 .map(|&t| {
                     scope.spawn(move || {
+                        let from = t.clamp(0.0, last);
                         let child = ffmpeg::command(tools.0)
-                            .args(["-v", "error", "-ss", &t.clamp(0.0, last).to_string(), "-i"])
+                            .args(["-v", "error", "-ss", &from.to_string(), "-i"])
                             .arg(path)
                             .args([
                                 "-frames:v",
                                 "1",
                                 "-vf",
-                                &format!("scale={width}:-2"),
+                                // The time is said on stderr, counted from -ss.
+                                &format!("metadata=add:key=own:value=1,metadata=print:file='pipe\\:2',scale={width}:-2"),
                                 "-q:v",
                                 "4",
                                 "-f",
@@ -612,13 +617,15 @@ fn frames(
                         #[cfg(not(windows))]
                         let _ = state;
                         let out = child.wait_with_output().map_err(|e| e.to_string())?;
+                        let said = String::from_utf8_lossy(&out.stderr);
                         if !out.status.success() || out.stdout.is_empty() {
-                            return Err(format!(
-                                "Could not extract frame at {t}: {}",
-                                String::from_utf8_lossy(&out.stderr)
-                            ));
+                            return Err(format!("Could not extract frame at {t}: {said}"));
                         }
-                        Ok(base64(&out.stdout))
+                        let own = said
+                            .split_once("pts_time:")
+                            .and_then(|(_, s)| s.split_whitespace().next()?.parse::<f64>().ok())
+                            .ok_or(format!("Could not tell the time of the frame at {t}"))?;
+                        Ok((base64(&out.stdout), from + own))
                     })
                 })
                 .collect();
@@ -628,7 +635,7 @@ fn frames(
                     h.join()
                         .unwrap_or_else(|_| Err("Frame extraction failed".into()))
                 })
-                .collect::<Vec<Result<String, String>>>()
+                .collect::<Vec<Result<(String, f64), String>>>()
         });
         result.extend(answers.into_iter().collect::<Result<Vec<_>, _>>()?);
     }
@@ -691,7 +698,7 @@ pub async fn shotlog_frames(
     path: String,
     times: Vec<f64>,
     width: u32,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<(String, f64)>, String> {
     let state = state.inner().clone();
     let ffmpeg = ffmpeg::tool(&app, "ffmpeg");
     let ffprobe = ffmpeg::tool(&app, "ffprobe");
@@ -853,6 +860,37 @@ mod tests {
                 [v, v, v]
             })
             .collect()
+    }
+    #[test]
+    fn frames_say_their_own_time_where_one_is_held() {
+        let Some((ffmpeg, ffprobe)) = ffmpeg::test_tools() else {
+            eprintln!("Skipping held frame test: bundled-or-PATH ffmpeg/ffprobe is missing");
+            return;
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scratch/shotlog-tests");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("held-{}.mp4", std::process::id()));
+        // Frame 30, at 1 s, is on screen until the next, at 3 s.
+        let made = ffmpeg::command(&ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=160x90:rate=30:duration=4,select='lt(n,31)+gte(n,90)'")
+            .args(["-fps_mode", "vfr", "-c:v", "mpeg4"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let got = frames(
+            &Shotlog::default(),
+            (&ffmpeg, &ffprobe),
+            &path,
+            vec![0.5, 2.0, 3.5],
+            64,
+        );
+        fs::remove_file(&path).unwrap();
+        let own: Vec<_> = got.unwrap().iter().map(|f| f.1).collect();
+        assert!((own[0] - 0.5).abs() < 0.001, "{own:?}");
+        assert!((own[1] - 3.0).abs() < 0.001, "{own:?}");
+        assert!((own[2] - 3.5).abs() < 0.001, "{own:?}");
     }
     #[test]
     fn identical_pictures_are_still_and_flat_hard_cuts_are_large() {
@@ -1081,6 +1119,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pictures.len(), 3);
-        assert!(pictures.iter().all(|p| p.starts_with("/9j/")));
+        assert!(pictures.iter().all(|(p, _)| p.starts_with("/9j/")));
     }
 }

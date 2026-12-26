@@ -202,7 +202,7 @@ export const desktop: Platform = {
   },
   shotlog: {
     measure: (src, onProgress, signal) => measuring<import("../lib/shotlog").Measures>("shotlog_measure", { path: src }, onProgress, signal),
-    frames: (path, times, width) => invoke<string[]>("shotlog_frames", { path, times, width }),
+    frames: (path, times, width) => invoke<[string, number][]>("shotlog_frames", { path, times, width }),
     load: path => invoke<string | null>("shotlog_load", { path }),
     save: (path, json) => invoke<void>("shotlog_save", { path, json }),
   },

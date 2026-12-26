@@ -18,7 +18,7 @@ import { notifyThumbs } from "../engine/thumbs";
 import { scanFaces } from "../engine/faces";
 import { addLooks, facePaths, LEAST, NEAR, SURE, unseen, type FacePath, type HideStyle } from "../lib/hideFaces";
 import { fileOf } from "../lib/mediaKind";
-import { clipsOf, coversAt, coversShown, facesOf, secondsShown, type CoverShown } from "../lib/facesShown";
+import { clipsOf, coversAt, coversShown, facesOf, isPicture, secondsShown, type CoverShown, type PictureClip } from "../lib/facesShown";
 import { stabilization, type StabilizeLevel } from "../lib/analysis/stabilize";
 import { denoiseWav, VOICE_MODEL_SIZE, voiceWav } from "../engine/denoise";
 import type { Region } from "../lib/align";
@@ -30,7 +30,10 @@ import { autoFrame, cellFocus, clipShots, framedByHand, type Framable, type Fram
 import { applyLayout, layoutCells, type Layout, type LayoutOptions } from "../lib/layouts";
 import { pictureInsideBars } from "../lib/analysis/bars";
 import type { Rect01 } from "../lib/analysis/subject";
+import { sayBare } from "./exportQueue";
+import { contentOf } from "./heardFiles";
 import { adoptAndImport } from "./media";
+import { checkHidden } from "./missing";
 import { cutOutImage, makeMatte } from "../engine/cutout";
 import { SFX } from "../lib/sfx";
 import { BEATS_PER_BAR, detectBeats, mainTempo, musicStructure, type MusicStructure } from "../lib/analysis/beats";
@@ -245,15 +248,16 @@ export const NEEDS: Record<ToolId, string> = {
   cutout: "a video clip with a person or subject",
   sync: "an audio clip and the video it was recorded with",
   reframe: "a video clip",
-  faces: "a video clip",
+  faces: "a video or picture clip",
 };
 
 /** Whether `tool` can analyze this clip, and why not. */
 function fit(tool: ToolId, clip: MediaClip, asset: Asset | undefined): string | null {
   if (!asset) return "Its media is missing";
+  if (tool === "faces") return clip.type !== "audio" && asset.hasVideo ? null : `Needs ${NEEDS.faces}`;
   if (clip.freeze) return "A freeze frame has no source to analyze";
   if (tool === "reframe" && (clip.reverse || clip.speedCurve)) return "Its speed is curved or reversed";
-  if (tool === "scenes" || tool === "stabilize" || tool === "deflicker" || tool === "cutout" || tool === "reframe" || tool === "faces") return clip.type === "video" && asset.hasVideo ? null : `Needs ${NEEDS[tool]}`;
+  if (tool === "scenes" || tool === "stabilize" || tool === "deflicker" || tool === "cutout" || tool === "reframe") return clip.type === "video" && asset.hasVideo ? null : `Needs ${NEEDS[tool]}`;
   if (tool === "sync") return clip.type === "audio" && asset.hasAudio ? null : `Needs ${NEEDS[tool]}`;
   // A ducked clip's volume keys scale with its level (setLevel, ADR-110).
   // ponytail: the cleaned sound is a new file of the source window; a
@@ -281,8 +285,8 @@ export function targetFor(tool: ToolId, clipId?: Id): Target | string {
       reason = `No clip with id ${id}`;
       continue;
     }
-    const c = loc.clip;
-    if (c.type !== "video" && c.type !== "audio") continue;
+    const c = loc.clip as MediaClip;
+    if (c.type !== "video" && c.type !== "audio" && !(tool === "faces" && isPicture(c))) continue;
     const asset = ops.getAsset(p, c.assetId);
     const why = loc.track.locked ? "Its track is locked" : fit(tool, c, asset);
     if (!why) return { clip: c, asset: asset! };
@@ -1547,6 +1551,8 @@ export interface HideFacesEdit {
   none_found: [number, number][];
   /** What looked a little like a face and was not hidden. */
   maybe: Pick<CoverShown, "at" | "x" | "y">[];
+  /** Exports still in the queue from before, which show these faces bare. */
+  bare_exports?: number;
 }
 
 /** The shortest stretch without a face that is told of, seconds. */
@@ -1556,9 +1562,9 @@ const OPEN = 0.5;
  * clip, or on a locked track, as no clip is changed. */
 function facesAsset(clipId?: Id): { asset: Asset; clip: { id: Id } } {
   const p = store.document(), ids = clipId ? [clipId] : store.get().selection;
-  const clip = ops.allTracks(p).flatMap((t) => t.clips).find((c): c is VideoClip => ids.includes(c.id) && c.type === "video");
+  const clip = ops.allTracks(p).flatMap((t) => t.clips).filter(isPicture).find((c) => ids.includes(c.id));
   const asset = clip && p.assets.find((a) => a.id === clip.assetId);
-  if (!clip || !asset) throw new Error(clipId ? `${clipId} is not a video clip` : `Select ${NEEDS.faces} on the timeline`);
+  if (!clip || !asset) throw new Error(clipId ? `${clipId} is not a video or picture clip` : `Select ${NEEDS.faces} on the timeline`);
   return { clip, asset };
 }
 
@@ -1572,7 +1578,7 @@ function setHiding(label: string, file: Asset, change: (h: FaceHiding | undefine
 }
 
 /**
- * Hide every face in a video file (ADR-183) wherever the project shows it: looks
+ * Hide every face in a video or picture file (ADR-183) wherever the project shows it: looks
  * through what its clips show, a little past their ends, and keeps the covers on
  * the file (lib/hideFaces.ts). What was looked at before is not looked at again.
  * Says where none was found, since a face it missed is in plain sight.
@@ -1580,7 +1586,11 @@ function setHiding(label: string, file: Asset, change: (h: FaceHiding | undefine
  * back). `off` shows every face of the file again. One undo step.
  */
 export async function hideFaces(clipId?: Id, opts: Partial<FacesSettings> & { off?: boolean; uncover?: Id[] } = {}): Promise<HideFacesEdit> {
-  const scope = projectWork.capture(), { clip, asset } = facesAsset(clipId), style = opts.style ?? asset.hideFaces?.style ?? DEFAULT_AI_SETTINGS.faces.style;
+  const scope = projectWork.capture(), { clip } = facesAsset(clipId);
+  // A file overwritten since it was looked at is a new one.
+  await checkHidden(store.document());
+  scope.throwIfAborted();
+  const { asset } = facesAsset(clip.id), style = opts.style ?? asset.hideFaces?.style ?? DEFAULT_AI_SETTINGS.faces.style;
   if (opts.off) {
     setHiding("Show faces", asset, () => undefined);
     return { faces: 0, covers: [], none_found: [], maybe: [] };
@@ -1598,7 +1608,9 @@ export async function hideFaces(clipId?: Id, opts: Partial<FacesSettings> & { of
   // ponytail: a face is not followed across the join to a stretch looked at
   // before; each side holds its covers 0.4 s past the last look instead.
   const found: { from: number; to: number; paths: FacePath[] }[] = [];
+  let file = asset.hideFaces?.file;
   if (todo.length) {
+    file = await contentOf(asset.src).catch(() => undefined);
     await job("faces", clip, `Looking for faces in ${asset.name}`, async (progress, signal) => {
       let done = 0;
       for (const [from, to] of todo) {
@@ -1610,13 +1622,14 @@ export async function hideFaces(clipId?: Id, opts: Partial<FacesSettings> & { of
     });
     scope.throwIfAborted();
   }
-  setHiding("Hide faces", asset, (h) => found.reduce((x, f) => addLooks(x, f.from, f.to, f.paths.filter((q) => q.best >= SURE)), { looked: [], faces: [], ...h, style } as FaceHiding));
+  setHiding("Hide faces", asset, (h) => found.reduce((x, f) => addLooks(x, f.from, f.to, f.paths.filter((q) => q.best >= SURE)), { looked: [], faces: [], ...h, style, ...(file ? { file } : {}) } as FaceHiding));
   const out = facesShown(asset, found.flatMap((f) => f.paths.filter((q) => q.best >= NEAR && q.best < SURE)));
   const fps = store.get().project.fps, open = out.none_found, tc = (s: number) => formatTimecode(secondsToFrames(s, fps), fps);
   const look = open.length ? { label: "Go to the first", run: () => store.seek(secondsToFrames(open[0][0], fps)) } : undefined;
   const where = open.slice(0, 2).map(([f, t]) => `${tc(f)} to ${tc(t)}`).join(", ") + (open.length > 2 ? ` and ${plural(open.length - 2, "more stretch", "more stretches")}` : "");
-  finish("faces", !out.faces ? `No face was found in ${asset.name}, and nothing is hidden. Look through it yourself` : `Hid ${plural(out.faces, "face")} in ${asset.name}. ${open.length ? `None was found from ${where}: look there` : "There was one on every frame"}, and check the rest`, look);
-  return out;
+  const waiting = out.faces ? sayBare() : 0, all = asset.duration ? "There was one on every frame, and check the rest" : "Look at the rest of it yourself";
+  finish("faces", !out.faces ? `No face was found in ${asset.name}, and nothing is hidden. Look through it yourself` : `Hid ${plural(out.faces, "face")} in ${asset.name}. ${open.length ? `None was found from ${where}: look there, and check the rest` : all}${waiting ? `. ${plural(waiting, "export", "exports")} in the queue from before still ${waiting === 1 ? "shows" : "show"} them: export again` : ""}`, look);
+  return { ...out, ...(waiting ? { bare_exports: waiting } : {}) };
 }
 
 /** The faces hidden in all that the project shows of a file, and what the open
@@ -1638,7 +1651,7 @@ function facesShown(asset: Asset, near: FacePath[]): HideFacesEdit {
  * its clip and file. */
 export function coversHere() {
   const s = store.get(), f = s.playhead;
-  const clips = s.project.tracks.flatMap((t) => t.clips).filter((c): c is VideoClip => c.type === "video" && s.selection.includes(c.id) && f >= c.start && f < ops.clipEnd(c));
+  const clips = s.project.tracks.flatMap((t) => t.clips).filter((c): c is PictureClip => isPicture(c) && s.selection.includes(c.id) && f >= c.start && f < ops.clipEnd(c));
   return clips.flatMap((clip) => {
     const asset = ops.getAsset(s.project, clip.assetId), h = asset?.hideFaces;
     return asset && h ? coversAt(s.project, clip, asset, h, f).map((c) => ({ ...c, asset, clip: clip.id })) : [];
@@ -2042,8 +2055,9 @@ memoryOwners.register("matte_references", () => ({ bytes: retainedBytes([madeMat
 async function cutOutPicture(clip: ImageClip): Promise<{ asset: Asset; cached: boolean; model: string; note: string }> {
   const asset = ops.getAsset(store.get().project, clip.assetId);
   if (!asset) throw new Error("Its picture is missing");
-  const have = cutPictures.get(asset.src);
-  if (have) return { asset: have, cached: true, model: "", note: "Text placed behind the subject" };
+  // The same picture in a file of its own: the same faces are hidden in it.
+  const hiding = asset.hideFaces ? { hideFaces: { ...asset.hideFaces, file: undefined } } : {}, have = cutPictures.get(asset.src);
+  if (have) return { asset: { ...have, ...hiding }, cached: true, model: "", note: "Text placed behind the subject" };
   const made = await job("cutout", clip as unknown as MediaClip, "Starting the background model", async (progress, signal) => {
     const r = await cutOutImage(asset, (s) => (s.stage === "downloading" ? progress(s.progress, `Downloading the background model (${s.model.size})`) : progress(s.progress, `Cutting out ${asset.name}`)), signal);
     const name = `${asset.name.replace(/\.[^.]+$/, "")} (cut out).png`;
@@ -2052,7 +2066,7 @@ async function cutOutPicture(clip: ImageClip): Promise<{ asset: Asset; cached: b
   });
   const cut: Asset = { id: uid("a"), kind: "image", name: made.name, src: made.file.src, size: made.file.size, duration: 0, width: made.width, height: made.height, hasVideo: true, hasAudio: false };
   cutPictures.set(asset.src, cut);
-  return { asset: cut, cached: false, model: made.model, note: made.fellBack ? "Text placed behind the subject with the light model" : "Text placed behind the subject" };
+  return { asset: { ...cut, ...hiding }, cached: false, model: made.model, note: made.fellBack ? "Text placed behind the subject with the light model" : "Text placed behind the subject" };
 }
 
 /**

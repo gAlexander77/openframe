@@ -235,14 +235,18 @@ const images = new BorrowCache<string, ImageBitmap>(128 * MiB, b => b.width * b.
 trackCache("image_bitmaps", images);
 memoryOwners.register("image_borrows", () => ({ bytes: images.borrowedBytes, count: 0 }));
 
-/** The caller borrows the image until rendering or copying it completes. */
-export async function borrowImage(asset: Asset, time = 0): Promise<{ value: ImageBitmap; release: () => void }> {
+/** The caller borrows the image until rendering or copying it completes. `at`
+ * and `until`: when an animated one's frame starts and ends, seconds. */
+export async function borrowImage(asset: Asset, time = 0): Promise<{ value: ImageBitmap; at: number; until: number; release: () => void }> {
   if (asset.animated) {
     const borrowed = await borrowAnimation(asset.src, sourceName(asset.src));
-    if (borrowed.value) return { value: borrowed.value.frames[animatedFrameAt(borrowed.value.durations, time)], release: borrowed.release };
+    if (borrowed.value) {
+      const { frames, durations } = borrowed.value, i = animatedFrameAt(durations, time), at = durations.slice(0, i).reduce((a, b) => a + b, 0);
+      return { value: frames[i], at, until: at + durations[i], release: borrowed.release };
+    }
     borrowed.release();
   }
-  return images.acquire(asset.src, () => platform.blobFor(asset.src).then(decodable).then(b => createImageBitmap(b, { imageOrientation: "from-image" })));
+  return { ...(await images.acquire(asset.src, () => platform.blobFor(asset.src).then(decodable).then(b => createImageBitmap(b, { imageOrientation: "from-image" })))), at: 0, until: Infinity };
 }
 
 // ---- probing ----------------------------------------------------------------------

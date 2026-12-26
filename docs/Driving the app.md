@@ -68,6 +68,9 @@ serves both ([[ADR-081 The app and the website each have a folder, the docs stay
   **A long ProRes or DNxHR export drops Playwright's connection**: the debug port
   mirrors every frame sent to FFmpeg until the browser cuts it off. The export
   goes on and the file is right; start it, let go, and connect again.
+  **A drive that is killed can leave its page behind**, spinning on one core for
+  days: look for `msedge.exe` with `--use-fake-ui-for-media-stream` whose parent
+  is gone. Two of them made every timing of an evening too slow.
 - **This page**: the desktop app over WebView2's debug port. Anything that
   crosses IPC: the `media:` protocol, projects, exports, FFmpeg proxies,
   OS drops.

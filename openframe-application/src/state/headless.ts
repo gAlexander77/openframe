@@ -3,7 +3,7 @@
 // engine as the export dialog and report to the calling pipeline as JSON
 // lines on stdout — no window, no person.
 
-import { exportProject } from "../engine/export";
+import { exportProject } from "./exportQueue";
 import { canBeTransparent, defaultExportSettings, isMaster, NOT_TRANSPARENT, planExport, withFormat, type ExportSettings, type QualityLevel, type ResolutionId } from "../lib/export";
 import { normalizeProject } from "../lib/project/defaults";
 import { platform } from "../platform";

@@ -13,7 +13,7 @@ import { cachedAssetWords, hearAsset } from "./transcript";
 
 vi.mock("../platform", () => ({ platform: { kind: "desktop", shotlog: { measure: vi.fn(), frames: vi.fn(), load: vi.fn(), save: vi.fn() }, describer: { status: vi.fn(), prepare: vi.fn(), ask: vi.fn(), stop: vi.fn() } } }));
 vi.mock("./transcript", () => ({ cachedAssetWords: vi.fn(), hearAsset: vi.fn() }));
-vi.mock("../engine/analyze", async (original) => ({ ...(await original<object>()), coverJpegs: async (images: string[], _: number[], hide?: object) => (hide ? images.map((x) => `covered ${x}`) : images) }));
+vi.mock("../engine/analyze", async (original) => ({ ...(await original<object>()), coverJpegs: async (images: string[], at: number[], hide?: object) => (hide ? images.map((x, i) => `covered ${x} at ${at[i]}`) : images) }));
 const asset: Asset = { id: "a", src: "a.mp4", name: "Footage", kind: "video", duration: 96, hasAudio: true, hasVideo: true };
 const description = JSON.stringify({ shot_size: "medium", camera: "static", people: 1, on_screen_text: ["NASA"], action: "An astronaut waves.", mood: "calm", description: "A launch room." });
 const reading: Measures = { duration: 96, width: 100, height: 100, frame_rate: 1, scene: Array(96).fill(0), step: 0.5, motion: Array(192).fill(0.02), luma: Array(192).fill(0.5), dx: [], dy: [], rgb: Array.from({ length: 192 }, () => [100, 100, 100]), audio_step: 0.1, audio_db: Array(960).fill(-20) };
@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.mocked(s.load).mockImplementation(async src => saved.get(src) ?? null);
   vi.mocked(s.save).mockImplementation(async (src, json) => { saved.set(src, json); });
   vi.mocked(s.measure).mockImplementation(async (_, progress) => { progress(0.5); return reading; });
-  vi.mocked(s.frames).mockResolvedValue(["jpeg"]);
+  vi.mocked(s.frames).mockImplementation(async (_, times) => [["jpeg", times[0] + 0.9]]);
   const ready = { state: "ready" as const, runtime_installed: true, model_installed: true, bytes_needed: 0, device: "Vulkan1", error: null };
   vi.mocked(d.status).mockResolvedValue({ ...ready, state: "missing", bytes_needed: 2980000000 });
   vi.mocked(d.prepare).mockImplementation(async progress => { progress({ stage: "model", fraction: 0.5, bytes: 1490000000, total: 2980000000 }); return ready; });
@@ -221,16 +221,16 @@ it("hears speech only when requested and skips files measured without audio", as
   await shotLogJobAnswer(analyzeFootage("a", { refresh: true, speech: true, describe: false })); expect(hearAsset).not.toHaveBeenCalled();
 });
 it("caches 160px middle-frame thumbnails, shares pending work and releases them with the project", async () => {
-  const gate = deferred<string[]>(); vi.mocked(s.frames).mockReturnValueOnce(gate.promise);
+  const gate = deferred<[string, number][]>(); vi.mocked(s.frames).mockReturnValueOnce(gate.promise);
   const first = borrowShotThumbnail("a", 4), second = borrowShotThumbnail("a", 4);
   expect(s.frames).toHaveBeenCalledExactlyOnceWith("a.mp4", [4], 160);
-  gate.resolve(["jpeg"]); const a = await first, b = await second;
+  gate.resolve([["jpeg", 4]]); const a = await first, b = await second;
   expect(a?.src).toBe("data:image/jpeg;base64,jpeg"); expect(b?.src).toBe(a?.src);
   a?.release(); b?.release();
   const cached = await borrowShotThumbnail("a", 4); cached?.release(); expect(s.frames).toHaveBeenCalledTimes(1);
   expect(memoryOwners.snapshot().shot_log_thumbnails.bytes).toBeGreaterThan(0);
-  const late = deferred<string[]>(); vi.mocked(s.frames).mockReturnValueOnce(late.promise);
-  const pending = borrowShotThumbnail("a", 12); store.load(createProject()); late.resolve(["late"]);
+  const late = deferred<[string, number][]>(); vi.mocked(s.frames).mockReturnValueOnce(late.promise);
+  const pending = borrowShotThumbnail("a", 12); store.load(createProject()); late.resolve([["late", 4]]);
   expect(await pending).toBeUndefined(); expect(memoryOwners.snapshot().shot_log_thumbnails.bytes).toBe(0);
 });
 it("does not request thumbnails on the web", async () => {
@@ -284,17 +284,17 @@ it("uses Y1's overall download fractions and byte counts across runtime and mode
 
 
 it("does not refill thumbnail caches after explicit memory-owner cleanup", async () => {
-  const gate = deferred<string[]>(); vi.mocked(s.frames).mockReturnValueOnce(gate.promise);
+  const gate = deferred<[string, number][]>(); vi.mocked(s.frames).mockReturnValueOnce(gate.promise);
   const pending = borrowShotThumbnail("a", 4);
-  memoryOwners.endSession(); gate.resolve(["late"]);
+  memoryOwners.endSession(); gate.resolve([["late", 4]]);
   expect(await pending).toBeUndefined(); expect(memoryOwners.snapshot().shot_log_thumbnails.bytes).toBe(0);
 });
-it("gives the panel and the describer a file's frames with its hidden faces covered", async () => {
+it("gives the panel and the describer a file's frames with the faces hidden where each frame lies", async () => {
   const src = async () => (await borrowShotThumbnail("a", 4))!.src;
   expect(await src()).toBe("data:image/jpeg;base64,jpeg");
   store.edit("Hide faces", (p) => ({ ...p, assets: [{ ...asset, hideFaces: { style: "blur", looked: [], faces: [] } }] }));
-  expect(await src()).toBe("data:image/jpeg;base64,covered jpeg");
+  expect(await src()).toBe("data:image/jpeg;base64,covered jpeg at 4.9");
   await shotLogJobAnswer(analyzeFootage("a"));
   await shotLogTool("describe_moment", { asset_id: "a", time: 5 });
-  for (const [asked] of vi.mocked(d.ask).mock.calls) expect(asked.images).toEqual(["covered jpeg"]);
+  for (const [asked] of vi.mocked(d.ask).mock.calls) expect(asked.images).toEqual([expect.stringMatching(/^covered jpeg at \d+\.\d+$/)]);
 });

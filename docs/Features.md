@@ -1416,13 +1416,16 @@ GPU resources. See [[ADR-144 Session resources have byte budgets and explicit ow
   the message (`cut_at`, `next_at` for agents) says where and where the next shot
   starts ([[ADR-179 Tracking ends where the shot does]], [[ADR-186 A pinned title
   can grow with its subject, and a dissolve ends the shot]]).
-- **Hide faces** (AI tools card, `hide_faces`): finds the faces in a video on this
+- **Hide faces** (AI tools card, `hide_faces`): finds the faces in a video, a photo or a GIF on this
   computer and covers them, strongly, with a blur or blocks. The covers belong to the
   file, not to a clip: every clip, copy, split, compound clip, version and project made
   from it shows and exports them, under any zoom, crop, effect, speed or transition, and so
   do a second import of the file, its thumbnails and its shot log's pictures.
-  Footage it has not looked at (a clip let out further) is covered whole until it is run
-  again, and the Check says so. A cover on what is no face can be taken off. It can miss a
+  Footage it has not looked at (a clip let out further, or a file replaced by another) is
+  covered whole until it is run again, and the Check says so. A cover on what is no face can
+  be taken off; people who pass each other get new covers there, so that it bares one of
+  them and not the other. Exports still in the queue from before
+  are marked, as they show the faces. It can miss a
   face, so it says how many it hid and where it found none, and so do the export window
   and every export's answer. The file on disk is not changed: interchange files and
   Collect files warn that they give the faces away ([[ADR-183 Faces are found, not

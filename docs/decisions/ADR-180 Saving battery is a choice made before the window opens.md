@@ -31,6 +31,26 @@ WebView2's `lockfile` held goes by that instead of the choice. The lock is let g
 a third of a second after the last window, so it is waited for, up to two seconds,
 by somebody who switches, closes and opens again.
 
+**What it saves**, on a laptop with an Intel Core Ultra and an NVIDIA RTX 500 Ada,
+plugged in. What the app itself uses, twice each and the same both times:
+
+| | Processor, of one core | Intel chip | NVIDIA chip |
+|---|---|---|---|
+| Open and idle, fast | 1% | nothing | nothing, but awake: 2.2 to 2.6 W |
+| Open and idle, saving | 1% | nothing | nothing, and it can sleep |
+| Playing 1080p, fast | 44% | 13% drawing | 4% drawing, 6% decoding, 28% copying: 7.8 to 9.7 W |
+| Playing 1080p, saving | 37 to 40% | 22% drawing, 10% decoding | nothing, and it can sleep |
+
+So about 2.4 W with the editor open, and at most 8 to 9 W while it plays, less what the
+Intel chip draws for the work it takes over. That part drowned in what other programs did
+at the same time: the processor and the Intel chip together drew 20 to 25 W playing one way
+and 22 to 27 W the other. In all, the two chips drew about 30 W. No frame was dropped either
+way, but for 3 in one of the runs with the choice on.
+
+Measuring it had two traps. Asking `nvidia-smi` wakes the chip for about a minute, so whether
+it sleeps is read from Windows (`DEVPKEY_Device_PowerData`). And the power of a whole
+processor says little of one program on a computer in use: ask what its own processes take.
+
 ## Consequences
 
 - A test run that replaces the window's entry in a config file should keep
@@ -38,7 +58,6 @@ by somebody who switches, closes and opens again.
   has no effect.
 - The lock is Chromium's own and nobody promises it. Without it a second window
   would fail to open again, and only while the choice has changed under an open one.
-- What it saves was not measured. That depends on the laptop, and on what else
-  keeps the fast chip awake.
+- What it saves depends on the laptop, and on what else keeps the fast chip awake (below).
 - On a computer with one chip the switch changes nothing. It is shown there too,
   and says that it is for computers with two.

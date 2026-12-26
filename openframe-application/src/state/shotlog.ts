@@ -51,10 +51,11 @@ memoryOwners.register("shot_logs", () => {
 }, () => { logs.clear(); shown.clear(); running.clear(); changed(); });
 
 /** A file's frames for the panel and the describer, its hidden faces covered as
- * they are now (a long job outlives a Hide faces). */
+ * they are now (a long job outlives a Hide faces), where each frame lies itself:
+ * a held one is far from the second asked for. */
 const framesOf = async ({ id, src }: Asset, times: number[], width: number) => {
-  const images = await platform.shotlog!.frames(src, times, width);
-  return coverJpegs(images, times, store.get().project.assets.find((a) => a.id === id)?.hideFaces);
+  const got = await platform.shotlog!.frames(src, times, width);
+  return coverJpegs(got.map(([jpeg]) => jpeg), got.map(([, at]) => at), store.get().project.assets.find((a) => a.id === id)?.hideFaces);
 };
 
 let thumbnailGeneration = 0;

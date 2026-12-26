@@ -362,18 +362,26 @@ again.
 `src/lib/hideFaces.ts`, `src/lib/facesShown.ts`, `scanFaces` in `src/engine/faces.ts`,
 `src/engine/faceCover.ts` ([[ADR-183 Faces are found, not guessed]]). AI tools card,
 `hide_faces`. What the clips of a file show of it, and a second past their ends, is read
-once; eight to ten times a second, and on the first frame of each shot, YuNet looks for
-faces at 960 and at 320 pixels. The finds of a shot are linked by how near and how alike in
-size they are, bridged over up to 1.5 seconds without a find, and held 0.4 seconds past both
+once, and all of a photo or a GIF; eight to ten times a second, and on the first and the last
+frame of each shot, YuNet looks for faces at 960 and at 320 pixels. Where a face of one look
+is not within its own width of any in the next, or the other way round, every frame between
+the two is looked at (`strays`). The finds of a shot are linked by how near and how alike in
+size they are. Where two could be either, both paths end and new ones begin, so that no path
+goes from one person to another. Between the end of one and the start of the next, all the way
+from the one to the other is covered, over up to 1.5 seconds without a find. A path is
+held 0.4 seconds past both
 ends, 0.2 of them over a cut (up to 1.5 when a face is found again where it was), as what
 looks like one can be a blended frame. Where the
 pictures just before and after a cut are alike but for their light (`likeness`), it was a
 flash and is none. Each face becomes an oval by source second, over all it passes in 0.15 seconds before and
 after and larger while it is not found, kept on the media file (`Asset.hideFaces`) with the
-seconds that were looked at; the store keeps every import of one file on the same record.
+seconds that were looked at and what the file held then (`contentOf`, as footage search knows
+a file); the store keeps every import of one file on the same record. `checkHidden` compares
+that with the file when a project is opened, before the Check and before an export, and not
+while playing.
 The engine paints the covers on each frame as it comes out of
 the decoder, before anything else is done with it. The answer has `faces`, `covers`,
-`none_found` and `maybe`; `uncover` takes covers off by name, `off` shows every face again.
+`none_found`, `maybe` and `bare_exports` (still in the queue from before); `uncover` takes covers off by name, `off` shows every face again.
 
 **Gaps.** It misses faces: turned away, cut by the edge, small, dark, partly covered; for
 those there is an adjustment layer with a blur and a tracked mask. It covers some things

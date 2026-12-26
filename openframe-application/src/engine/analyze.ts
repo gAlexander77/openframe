@@ -562,6 +562,7 @@ export async function sourceFrames(asset: Asset, times: number[], width: number,
       const bitmap = borrowed.value;
       const canvas = new OffscreenCanvas(width, Math.max(1, Math.round(width * bitmap.height / bitmap.width)));
       canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      coverCanvas(canvas, coverAt(hide, borrowed.at));
       return canvas;
     } finally { borrowed.release(); }
   }));

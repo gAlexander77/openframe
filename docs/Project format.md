@@ -224,13 +224,16 @@ plays a nested timeline from `compounds` the way a video clip plays a file
 
 ## Playback proxies
 
-`Asset.hideFaces?: { style, looked, faces }` covers the faces of a video file wherever it
+`Asset.hideFaces?: { style, looked, faces, file? }` covers the faces of a video or picture file wherever it
 is drawn ([[ADR-183 Faces are found, not guessed]]). `style` is `blur` or `pixelate`.
 `looked` `[[from, to], ...]` are the source seconds that were looked through; **any other
 second is covered whole**. Each of `faces` is `{ id, path, off? }`: `path` is rows of five
 numbers, `second, x, y, half width, half height`, an oval in fractions of the upright
 picture, straight between the rows and absent before the first and from the last on;
-`off` is a cover taken off by hand. A record that is there and cannot be read whole (`null`,
+`off` is a cover taken off by hand. Seconds of a still are 0, of an animated picture those of
+its own round. `file` says what the file held when it was looked at (a hash of its size and
+pieces of it); when it holds something else now, nothing in it counts as looked at. Records
+without it, from before, are taken at their word. A record that is there and cannot be read whole (`null`,
 no `faces`, rows out of order, a size of 0) counts as nothing looked at. Assets of one
 file (one `src`, or in the browser copies of one name, size and length) share one record: where they differ, the first is kept and the others add what they
 have of seconds it has not looked at. An older version of the app ignores the field and shows the faces.

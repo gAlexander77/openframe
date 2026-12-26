@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultExportSettings, planExport } from "../lib/export";
-import { createProject } from "../lib/project/defaults";
+import { clipForAsset, createProject } from "../lib/project/defaults";
+import type { Asset, FaceHiding } from "../lib/project/types";
 import type { ExportTarget } from "../platform/types";
 
 const made = vi.hoisted(() => ({ exportProject: vi.fn() }));
@@ -10,7 +11,8 @@ vi.mock("./toast", () => ({ toast: vi.fn() }));
 vi.mock("../platform", () => ({ platform: { kind: "desktop", keptExports: { list: vi.fn(), open: vi.fn(), forget: vi.fn() } } }));
 
 import { platform } from "../platform";
-import { cancelQueued, clearFinished, enqueue, exportQueue, forgetStopped, restoreQueue, resumeStopped } from "./exportQueue";
+import { cancelQueued, clearFinished, enqueue, exportQueue, forgetStopped, restoreQueue, resumeStopped, sayBare } from "./exportQueue";
+import { store } from "./store";
 
 const project = createProject({ name: "Cut" });
 const plan = planExport(project, defaultExportSettings(project), { inPoint: null, outPoint: null });
@@ -25,7 +27,7 @@ const kept = vi.mocked(platform.keptExports!);
 const states = () => exportQueue().map((x) => [x.name, x.state]);
 
 beforeEach(() => {
-  made.exportProject.mockResolvedValue({ bytes: 1 });
+  made.exportProject.mockImplementation(async () => ({ bytes: 1 }));
   kept.list.mockResolvedValue([{ key: "1-1", name: "a.mp4", detail: "1080p" }, { key: "2-2", name: "b.mp4", detail: "4K" }]);
   kept.forget.mockResolvedValue(undefined);
 });
@@ -65,6 +67,30 @@ it("lists what an earlier run left, and makes one only when asked", async () => 
   await resumeStopped("2-2");
   await vi.waitFor(() => expect(states()).toEqual([["a.mp4", "stopped"], ["b.mp4", "done"]]));
   expect(made.exportProject.mock.calls[0].slice(0, 2)).toEqual([project, plan]);
+});
+
+it("says of one added before faces were hidden that they are bare in it", async () => {
+  const asset: Asset = { id: "a", kind: "video", name: "a.mp4", src: "a.mp4", duration: 4, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: false };
+  const with_ = (hideFaces?: FaceHiding) => ({ ...project, assets: [{ ...asset, hideFaces }], tracks: [{ ...project.tracks[0], clips: [clipForAsset(asset, 0, project.fps)] }] });
+  const hiding: FaceHiding = { style: "blur", looked: [[0, 4]], faces: [] };
+  let go = () => {};
+  made.exportProject.mockImplementationOnce(() => new Promise((ok) => (go = () => ok({ bytes: 1 }))));
+  store.load(with_());
+  const first = enqueue("Cut", project.id, { project, plan, target: target("Empty.mp4") }), waiting = enqueue("Cut", project.id, { project: store.document(), plan, target: target("Bare.mp4") });
+  expect(sayBare()).toBe(0);
+  store.edit("Hide faces", () => with_(hiding));
+  expect(sayBare()).toBe(1);
+  enqueue("Cut", project.id, { project: store.document(), plan, target: target("Hidden.mp4") });
+  expect(sayBare()).toBe(1);
+  expect(exportQueue().map((x) => !!x.message)).toEqual([false, true, false]);
+  await vi.waitFor(() => expect(states()[0]).toEqual(["Empty.mp4", "running"]));
+  go();
+  await first.done;
+  // Said with the file as well.
+  expect((await waiting.done).result.note).toMatch(/before faces were hidden/);
+  expect(exportQueue()[1].message).toMatch(/before faces were hidden/);
+  await vi.waitFor(() => expect(states()[2]).toEqual(["Hidden.mp4", "done"]));
+  expect(exportQueue()[2].message).toBeUndefined();
 });
 
 it("keeps one whose folder is gone and says why", async () => {

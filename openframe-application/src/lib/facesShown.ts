@@ -2,25 +2,32 @@
 // the check, the exports' answers, and whoever takes a cover off.
 
 import { onCanvas } from "./follow";
-import { facesAt, lookedAt, unseen } from "./hideFaces";
+import { facesAt, lookedAt, shareHiding, unseen } from "./hideFaces";
 import { fileOf } from "./mediaKind";
 import { compoundView, innerFrameAt } from "./project/compound";
-import { allTracks, sourceRange, sourceTimeAt } from "./project/ops";
-import type { Asset, Clip, FaceHiding, Id, Project, VideoClip } from "./project/types";
+import { allTracks, getAsset, sourceRange, sourceTimeAt } from "./project/ops";
+import type { Asset, Clip, FaceHiding, Id, ImageClip, Project, VideoClip } from "./project/types";
 import { layerAt } from "./render/plan";
 import { framesToSeconds } from "./time";
 
-const isVideo = (c: Clip): c is VideoClip => c.type === "video";
+/** A clip whose file may hold faces. */
+export type PictureClip = VideoClip | ImageClip;
+export const isPicture = (c: Clip): c is PictureClip => c.type === "video" || c.type === "image";
 const seconds = (p: Project, f: number) => +framesToSeconds(f, p.fps).toFixed(2);
 
 /** The clips of a file, on the timeline and inside every compound clip. */
-export const clipsOf = (p: Project, file: Asset): VideoClip[] => {
+export const clipsOf = (p: Project, file: Asset): PictureClip[] => {
   const own = new Set(p.assets.filter((a) => fileOf(a) === fileOf(file)).map((a) => a.id));
-  return allTracks(p).flatMap((t) => t.clips.filter(isVideo)).filter((c) => own.has(c.assetId));
+  return allTracks(p).flatMap((t) => t.clips.filter(isPicture)).filter((c) => own.has(c.assetId));
 };
 
-/** The source seconds a clip shows, with what a transition borrows past its ends. */
-export function secondsShown(p: Project, c: VideoClip): [number, number] {
+/** Whether `then`, a project as it was, shows a file bare whose faces `now` hides. */
+export const bareSince = (then: Project, now: Project): boolean => now.assets.some((a) => a.hideFaces && clipsOf(then, a).some((c) => !getAsset(then, c.assetId)?.hideFaces));
+
+/** The source seconds a clip shows, with what a transition borrows past its ends:
+ * of a picture all, and a still has no more than its first moment. */
+export function secondsShown(p: Project, c: PictureClip): [number, number] {
+  if (c.type === "image") return [0, getAsset(p, c.assetId)?.duration || 0.02];
   const [a, b] = sourceRange(c, p.fps);
   const before = allTracks(p).find((t) => t.clips.includes(c))?.clips.find((x) => x.start + x.duration === c.start);
   const lent = Math.max(c.transitionOut?.duration ?? 0, (before && "transitionOut" in before && before.transitionOut?.duration) || 0);
@@ -29,11 +36,13 @@ export function secondsShown(p: Project, c: VideoClip): [number, number] {
   return [Math.max(0, a - more), Math.max(b, a + 0.02) + more];
 }
 
-/** The source second frame `f` of a clip shows, as the plan looks it up. */
-const timeAt = (p: Project, c: VideoClip, a: Asset, f: number) => sourceTimeAt(c, f, p.fps) + 0.25 / (a.fps || 30);
+/** The source second frame `f` of a clip shows, as the plan looks it up; an
+ * animated picture starts over at its end. */
+const timeAt = (p: Project, c: PictureClip, a: Asset, f: number) =>
+  c.type === "video" ? sourceTimeAt(c, f, p.fps) + 0.25 / (a.fps || 30) : a.duration ? ((c.imageIn ?? 0) + framesToSeconds(f - c.start, p.fps)) % a.duration : 0;
 
 /** The covers on frame `f` of a clip, and where they are on the canvas (fractions). */
-export function coversAt(p: Project, c: VideoClip, a: Asset, h: FaceHiding, f: number): Pick<CoverShown, "face" | "x" | "y" | "off">[] {
+export function coversAt(p: Project, c: PictureClip, a: Asset, h: FaceHiding, f: number): Pick<CoverShown, "face" | "x" | "y" | "off">[] {
   const here = facesAt(h, timeAt(p, c, a, f)), layer = here.length ? layerAt(p, c, f) : null;
   return here.flatMap(({ face, oval }) => {
     if (!layer) return [];
@@ -43,8 +52,8 @@ export function coversAt(p: Project, c: VideoClip, a: Asset, h: FaceHiding, f: n
 }
 
 /** How many faces of a record these clips of its file show: hidden, and with
- * their covers taken off. Each counts once a shot. */
-export function facesOf(p: Project, clips: VideoClip[], h: FaceHiding): { hidden: Id[]; off: Id[] } {
+ * their covers taken off. Each counts once a path (lib/hideFaces.ts). */
+export function facesOf(p: Project, clips: PictureClip[], h: FaceHiding): { hidden: Id[]; off: Id[] } {
   const shown = clips.map((c) => secondsShown(p, c)), seen = h.faces.filter((f) => shown.some(([from, to]) => f.path[0] < to && f.path[f.path.length - 5] > from));
   return { hidden: seen.filter((f) => !f.off).map((f) => f.id), off: seen.filter((f) => f.off).map((f) => f.id) };
 }
@@ -102,8 +111,8 @@ export interface CoverShown { face: Id; from: number; to: number; at: number; x:
  * that timeline with no cover on them (frames). */
 export function coversShown(p: Project, file: Asset, h: FaceHiding): { covers: CoverShown[]; open: Span[] } {
   const own = new Map(p.assets.filter((a) => fileOf(a) === fileOf(file)).map((a) => [a.id, a]));
-  const runs = new Map<Id, { l: Level; c: VideoClip; a: Asset; inner: Span; on: Span }>(), open: Span[] = [];
-  for (const l of levels(p)) for (const c of l.view.tracks.flatMap((t) => t.clips.filter(isVideo)).sort((x, y) => x.start - y.start)) {
+  const runs = new Map<Id, { l: Level; c: PictureClip; a: Asset; inner: Span; on: Span }>(), open: Span[] = [];
+  for (const l of levels(p)) for (const c of l.view.tracks.flatMap((t) => t.clips.filter(isPicture)).sort((x, y) => x.start - y.start)) {
     const a = own.get(c.assetId);
     for (let f = c.start; a && f < c.start + c.duration; f++) {
       const on = l.on(f);
@@ -134,7 +143,8 @@ export function coversShown(p: Project, file: Asset, h: FaceHiding): { covers: C
 }
 
 export interface FacesIn {
-  /** Faces hidden in what the clips show, each counted once a shot. */
+  /** Faces hidden in what the clips show, one person anew in each shot and
+   * after passing another. */
   hidden: number;
   /** Covers taken off by hand. */
   taken_off: number;
@@ -148,15 +158,16 @@ export interface FacesIn {
 /** What is hidden in a project; undefined when no file it shows hides any. */
 export function facesIn(p: Project): FacesIn | undefined {
   const hidden = new Set<string>(), off = new Set<string>(), bare = new Set<string>(), not_looked_at: FacesIn["not_looked_at"] = [];
-  const assets = new Map(p.assets.map((a) => [a.id, a]));
   // Most projects hide nothing, and this runs with every change in the export window.
   if (!p.assets.some((a) => a.hideFaces)) return undefined;
+  // As it stands now: a file may have been overwritten since `p` was taken.
+  const assets = new Map(shareHiding(p).assets.map((a) => [a.id, a]));
   let used = false;
-  for (const { view, shell, on } of levels(p)) for (const c of view.tracks.flatMap((t) => (t.hidden ? [] : t.clips.filter(isVideo)))) {
+  for (const { view, shell, on } of levels(p)) for (const c of view.tracks.flatMap((t) => (t.hidden ? [] : t.clips.filter(isPicture)))) {
     const asset = assets.get(c.assetId), h = asset?.hideFaces;
     if (!asset) continue;
     if (!h) {
-      bare.add(asset.name);
+      if (!asset.sticker) bare.add(asset.name);
       continue;
     }
     used = true;
@@ -185,7 +196,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** What goes with every file that is made. */
 export function facesNote(f: FacesIn): string {
   return [
-    `${plural(f.hidden, "face")} hidden, each counted once a shot. Some may have been missed: look through the picture before you share it.`,
+    `${plural(f.hidden, "face")} hidden, the same one counted again in every shot. Some may have been missed: look through the picture before you share it.`,
     f.not_looked_at.length ? `${plural(f.not_looked_at.length, "clip shows", "clips show")} seconds nobody looked at, covered whole: run Hide faces again.` : "",
     f.not_run_on.length ? `Hide faces has not run on ${f.not_run_on.slice(0, 3).join(", ")}${f.not_run_on.length > 3 ? ` and ${f.not_run_on.length - 3} more` : ""}: faces there are bare.` : "",
     f.taken_off ? `${plural(f.taken_off, "cover")} taken off by hand.` : "",

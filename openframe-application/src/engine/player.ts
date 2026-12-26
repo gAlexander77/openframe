@@ -34,7 +34,7 @@ import { ReverseCursor, VideoCursor, type HeldFrame, type ReverseOptions } from 
 import { HeldFrames } from "./heldFrames";
 import { loadPlanLuts } from "./luts";
 import { loadSoundLevels, soundPending } from "./soundLevels";
-import { coverAt, type Cover } from "../lib/hideFaces";
+import { coverAt, hidingName, type Cover } from "../lib/hideFaces";
 import { borrowImage, mediaForSrc, type MediaFile } from "./media";
 import { rasterizeText } from "./text";
 
@@ -79,7 +79,7 @@ export class CursorPool {
     const borrowed = await borrowImage(asset, time);
     if (generation !== this.imageGeneration) { borrowed.release(); return null; }
     this.imageReleases.push(borrowed.release); livePools.add(this);
-    return borrowed.value;
+    return borrowed;
   }
 
   constructor(private reverse: ReverseOptions = {}, private purpose: SourcePurpose | (() => SourcePurpose) = "export", private playbackOn: () => boolean = () => true) {}
@@ -235,8 +235,10 @@ export async function resolveSources(p: Project, plan: PlanItem[], pool: CursorP
       } else if (src.kind === "image") {
         const asset = getAsset(p, src.assetId);
         if (asset) {
-          const bitmap = await pool.image(asset, src.time ?? 0).catch(() => null);
-          if (bitmap) out.set(l.clipId, { bitmap, key: `img:${asset.src}:${asset.animated ? src.time : 0}` });
+          const got = await pool.image(asset, src.time ?? 0).catch(() => null);
+          if (!got) return;
+          const cover = coverAt(asset.hideFaces, got.at);
+          out.set(l.clipId, { bitmap: got.value, cover, key: `img:${asset.src}:${got.at}:${cover?.key ?? ""}` });
         }
       }
     }),
@@ -254,7 +256,7 @@ export function sourceImages(resolved: Resolved, width: number, height: number) 
     if (l.source.kind === "text") return rasterizeText(l.source.clip, width, height, l.source.word, l.source.kinetic, l.source.move);
     const r = resolved.get(l.clipId);
     if (!r) return null;
-    if (r.bitmap) return { image: r.bitmap, width: r.bitmap.width, height: r.bitmap.height, rotation: 0, key: r.key };
+    if (r.bitmap) return { image: r.bitmap, width: r.bitmap.width, height: r.bitmap.height, rotation: 0, key: r.key, cover: r.cover };
     const pixels = (f: VideoSample | HeldFrame) => ("image" in f ? f.image : f.toCanvasImageSource());
     const matte = r.matte && pixels(r.matte);
     const strength = l.source.kind === "video" ? l.source.noise?.strength : undefined;
@@ -302,6 +304,9 @@ interface PlayOptions {
   once?: boolean;
   returnTo?: number;
 }
+
+/** Names the covers of a project's hidden faces. */
+const covers = (p?: Project) => p?.assets.map((a) => hidingName(a.hideFaces)).filter(Boolean).join();
 
 export class Player {
   private compositor: Compositor | null = null;
@@ -457,6 +462,10 @@ export class Player {
     while (this.rendering || this.wanted !== null || soundPending()) await new Promise((r) => setTimeout(r, 16));
   }
 
+  private shown: string | undefined = "";
+  /** Whether the viewer has drawn the hidden faces covered as they are now. */
+  get covered() { return this.shown === covers(store.get().project); }
+
   /** What the viewer shows, as { width, height, data } (RGBA, top row
    * first); with `maxWidth`, scaled down on the GPU first (scopes). */
   pixels(maxWidth?: number) {
@@ -488,6 +497,11 @@ export class Player {
     const s = store.get();
     const prev = this.last;
     this.last = s;
+    // A still from before faces were hidden shows them bare (ADR-183).
+    if (prev.project !== s.project && covers(prev.project) !== covers(s.project)) {
+      this.clearReference();
+      if (s.compare.mode === "reference") store.set({ compare: { ...s.compare, mode: "off" } });
+    }
     if (s.compare.mode === "off" && (this.reference || prev.compare?.mode !== "off")) this.clearReference();
     if (prev.scopes !== s.scopes) { this.preps.clear(); this.prepFor = null; this.request(); }
     if (prev.compare !== s.compare || (s.compare.mode === "beforeAfter" && prev.selection !== s.selection)) this.request();
@@ -551,9 +565,12 @@ export class Player {
     try {
       const sources = sourceImages(resolved, w, h);
       comp.render(plan, sources, p.background);
-      const capture = this.captureNext;
-      this.captureNext = null;
-      capture?.take(comp.canvas);
+      this.shown = covers(p);
+      if (this.covered) {
+        const capture = this.captureNext;
+        this.captureNext = null;
+        capture?.take(comp.canvas);
+      }
       if (s.compare.mode !== "off") comp.compare(s.compare.mode === "beforeAfter" ? beforePlan(plan, s.selection) : null,
         s.compare.mode === "reference" ? this.reference : null, sources, p.background, s.compare.split, s.compare.orientation === "horizontal");
     } catch (e) {

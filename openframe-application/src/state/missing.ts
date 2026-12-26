@@ -7,8 +7,10 @@
 import { useSyncExternalStore } from "react";
 import { probe } from "../engine/media";
 import { formatName, SNIFF_BYTES } from "../lib/mediaKind";
-import type { Asset, Id } from "../lib/project/types";
+import { fileHolds, shareHiding } from "../lib/hideFaces";
+import type { Asset, Id, Project } from "../lib/project/types";
 import { platform } from "../platform";
+import { contentOf } from "./heardFiles";
 import { store } from "./store";
 import { toast } from "./toast";
 
@@ -38,10 +40,23 @@ async function look(src: string): Promise<MediaState> {
   }
 }
 
+/** Whether the files whose faces are hidden still hold what was looked at: one
+ * overwritten since is covered whole, in the open project too (ADR-183). Answers
+ * `p` as it stands then. Asked where files are looked at anyway and before every
+ * export, never for a frame. */
+export async function checkHidden<P extends Pick<Project, "assets">>(p: P): Promise<P> {
+  await Promise.all(p.assets.map(async ({ src, hideFaces }) => {
+    // One that cannot be read shows nothing either.
+    if (hideFaces?.file) await contentOf(src).then((now) => fileHolds(src, now), () => undefined);
+  }));
+  store.retake();
+  return shareHiding(p);
+}
+
 /** Look at each file, four at a time, and answer the ids of those that
  * cannot be read. */
 export async function findMissing(assets: Asset[]): Promise<Id[]> {
-  const queue = [...new Set(assets.map(locationOf))];
+  const hidden = checkHidden({ assets }), queue = [...new Set(assets.map(locationOf))];
   for (const src of queue) if (!states.has(src)) states.set(src, "checking");
   emit();
   await Promise.all(Array.from({ length: 4 }, async () => {
@@ -50,6 +65,7 @@ export async function findMissing(assets: Asset[]): Promise<Id[]> {
       emit();
     }
   }));
+  await hidden;
   return assets.filter((a) => mediaState(a) === "missing").map((a) => a.id);
 }
 

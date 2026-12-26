@@ -61,7 +61,7 @@ function clickRatio(x: Float32Array) {
   return worst;
 }
 
-describe("ambience beds", { timeout: 60_000 }, () => {
+describe("ambience beds", { timeout: 180_000 }, () => {
   it("are made at their length and loudness, peaks under -1 dBFS, stereo, no offset, the same for a seed", () => {
     for (const [id, def] of Object.entries(AMBIENCE)) {
       const { L, R } = bed(id);

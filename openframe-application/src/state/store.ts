@@ -364,6 +364,12 @@ export const store = {
     land(project, { nest });
   },
 
+  /** Take the document in again as it is, when what is known of its files has
+   * changed (their hidden faces, ADR-183): no edit, and nothing to undo. */
+  retake() {
+    if (shareHiding(state.project) !== state.project) setProject(state.project);
+  },
+
   /** Another state of this project in place of the open one (an earlier
    * version of it, ADR-172), as one step undo takes back. Nothing is made to
    * follow, as an edit is: the state was whole when it was saved. False

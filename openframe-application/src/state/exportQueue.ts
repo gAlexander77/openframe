@@ -12,6 +12,7 @@ import { useSyncExternalStore } from "react";
 import { exportProject as exportVideo, type ExportResult } from "../engine/export";
 import { exportGif } from "../engine/gif";
 import { CODEC_LABELS, AUDIO_LABELS, type ExportPlan } from "../lib/export";
+import { bareSince } from "../lib/facesShown";
 import { normalizeProject } from "../lib/project/defaults";
 import type { Project } from "../lib/project/types";
 import { formatDuration } from "../lib/time";
@@ -19,13 +20,15 @@ import { createTurns } from "../lib/turns";
 import { platform } from "../platform";
 import type { ExportTarget } from "../platform/types";
 import { jobs } from "./jobs";
+import { checkHidden } from "./missing";
+import { store } from "./store";
 import { toast } from "./toast";
 
 /** One export at a time in the whole app, queued or not. */
 export const turns = createTurns();
 
 /** A GIF has its own encoder; everything else goes through mediabunny. */
-export const exportProject = (...a: Parameters<typeof exportVideo>) => (a[1].container === "gif" ? exportGif(...a) : exportVideo(...a));
+export const exportProject = async (...[p, plan, ...a]: Parameters<typeof exportVideo>) => (plan.container === "gif" ? exportGif : exportVideo)(await checkHidden(p), plan, ...a);
 
 /** An export ready to run: its project, its settings worked out, its file. */
 export interface Planned {
@@ -94,6 +97,17 @@ export function useExportQueue(): QueuedExport[] {
   );
 }
 
+/** What the exports still to be made were added with, by job. */
+const added = new Map<string, { projectId: string; project: Project }>();
+const BARE = "Added before faces were hidden, so it shows them: export it again.";
+/** Say so of every export not made yet that shows bare what the open project
+ * hides by now (ADR-183). How many there are. */
+export function sayBare(): number {
+  const now = store.document(), bare = list.filter(({ jobId }) => added.get(jobId)?.projectId === now.id && bareSince(added.get(jobId)!.project, now));
+  for (const x of bare) patch(x.jobId, { message: BARE });
+  return bare.length;
+}
+
 /** What is being made, in a few words. */
 const describePlan = (plan: ExportPlan) =>
   [plan.video ? `${plan.video.width}×${plan.video.height}` : "Sound only", plan.video ? CODEC_LABELS[plan.video.codec] : plan.audio ? AUDIO_LABELS[plan.audio.codec] : "", formatDuration(plan.seconds)].filter(Boolean).join(" · ");
@@ -118,6 +132,7 @@ export function enqueue(name: string, projectId: string, planned: Planned | Erro
       await turns.wait(signal);
       try {
         patch(jobId, { state: "running" });
+        sayBare(); // of one an earlier run left, too
         progress(0, "Exporting");
         const result = await exportProject(project, plan, target, (p) => {
           patch(jobId, { fraction: p.fraction, eta: p.eta });
@@ -125,7 +140,8 @@ export function enqueue(name: string, projectId: string, planned: Planned | Erro
           onProgress?.(p.fraction, p.eta);
         }, signal);
         const side = await writeSidecar(target, srt);
-        if (side.note) result.note = [result.note, side.note].filter(Boolean).join(" ");
+        const said = list.find((x) => x.jobId === jobId)?.message;
+        if (side.note || said) result.note = [said, result.note, side.note].filter(Boolean).join(" ");
         // Made in the browser's own storage: hand it over at once.
         if (target.revealLabel) await target.reveal();
         return { path: target.displayName, result, ...(side.file ? { captionsFile: side.file } : {}) };
@@ -162,17 +178,20 @@ export function enqueue(name: string, projectId: string, planned: Planned | Erro
         toast(`${title} wasn't exported: ${message}`, "error");
       }
       throw e;
+    } finally {
+      added.delete(jobId);
     }
-  }, `export ${++added}`);
+  }, `export ${++count}`);
   const detail = planned instanceof Error ? "" : describePlan(planned.plan);
   publish([...list, { jobId, name: title, detail, state: "waiting", fraction: 0, eta: null }]);
   if (!(planned instanceof Error)) {
     const { project, plan, srt, target } = planned;
+    if (plan.video) added.set(jobId, { projectId, project });
     kept = target.keep?.(title, detail, JSON.stringify({ project, plan, srt })).catch(() => undefined);
   }
   return { jobId, done };
 }
-let added = 0;
+let count = 0;
 
 /** List what an earlier run left. It waits to be asked: an app that starts
  * exporting by itself slows down whoever opened it to edit. */

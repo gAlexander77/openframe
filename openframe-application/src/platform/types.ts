@@ -32,6 +32,8 @@ export interface ProjectSummary {
   clips?: number;
   /** Small JPEG data URL of a frame, when one was saved. */
   thumbnail?: string;
+  /** The covers its picture was made with (lib/project/summary.ts). */
+  covers?: string;
   /** When it went to Home's Recently deleted (ms since 1970); absent
    * while it is live (lib/projectTrash.ts, ADR-078). */
   deletedAt?: number;
@@ -101,7 +103,8 @@ export interface Platform {
   };
   shotlog?: {
     measure(src: string, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<import("../lib/shotlog").Measures>;
-    frames(src: string, times: number[], width: number): Promise<string[]>;
+    /** Each with the second it lies at: the first frame at or after the one asked for. */
+  frames(src: string, times: number[], width: number): Promise<[jpeg: string, at: number][]>;
     load(src: string): Promise<string | null>;
     save(src: string, json: string): Promise<void>;
   };

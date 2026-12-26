@@ -4,9 +4,10 @@
 import { modelWorker } from "./modelWorker";
 import { MiB } from "./memory";
 import { frameGrays } from "./analyze";
+import { borrowImage } from "./media";
 import { distinct, inFocus, LEAD, shrunk, sized, type Face } from "../lib/analysis/faces";
 import { contentScore, likeness, rgbaToHsv, SCENE_DEFAULTS, sceneCuts } from "../lib/analysis/scenes";
-import type { FaceLook } from "../lib/hideFaces";
+import { strays, type FaceLook } from "../lib/hideFaces";
 import type { Asset } from "../lib/project/types";
 import { workerRequest } from "../lib/workerRequest";
 
@@ -49,10 +50,27 @@ const EVERY = 0.1;
  * reach it, and no cut comes past 0.83. */
 const SAME = 0.9;
 
+/** A picture file's frames as frameGrays gives a video's: a still has one. */
+async function pictures(asset: Asset, w: number, h: number, onFrame: (t: number, rgba: Uint8ClampedArray) => Promise<void>, onProgress?: (x: number) => void, signal?: AbortSignal) {
+  const g = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true })!, end = asset.duration || 1;
+  for (let t = 0; t < end - 1e-6; ) {
+    signal?.throwIfAborted();
+    const { value, at, until, release } = await borrowImage(asset, t);
+    g.clearRect(0, 0, w, h);
+    g.drawImage(value, 0, 0, w, h);
+    release();
+    await onFrame(at, g.getImageData(0, 0, w, h).data);
+    t = until;
+    onProgress?.(Math.min(1, t / end));
+  }
+}
+
 /**
- * Every face in source seconds [from, to) of a video (ADR-183): looked for eight
- * to ten times a second and on the first frame of each shot, at two sizes, with
- * the cuts between the shots. Slower than playing it.
+ * Every face in source seconds [from, to) of a video, or in all of a picture
+ * (ADR-183): looked for eight to ten times a second, on the first and the last
+ * frame of each shot, and on every frame between two looks when a face of one is
+ * not near any of the other; at two sizes, with the cuts between the shots.
+ * Slower than playing it.
  */
 export async function scanFaces(asset: Asset, from: number, to: number, least: number, onProgress?: (x: number) => void, signal?: AbortSignal): Promise<{ looks: FaceLook[]; cuts: number[] }> {
   const { w, h } = sized(asset.width ?? CLOSE, asset.height ?? CLOSE, Math.min(CLOSE, Math.max(asset.width ?? CLOSE, asset.height ?? CLOSE)));
@@ -61,7 +79,21 @@ export async function scanFaces(asset: Asset, from: number, to: number, least: n
   // The last six frames, tiny, and those that open no shot: the picture before
   // them is back right after, so it was a flash, or the light that changed.
   const near: Uint8Array[] = [], flashes = new Set<number>();
-  await frameGrays(asset, from, to, w, h, async (t, _, rgba) => {
+  type Frame = { t: number; rgba: ArrayLike<number>; far: ReturnType<typeof shrunk> };
+  const find = async ({ t, rgba, far }: Frame) => looks.push({ t, faces: distinct([...(await findFaces(rgba, w, h, least, signal)), ...(await findFaces(far.data, far.w, far.h, least, signal))]) });
+  // The frames since the last look, for one that finds a face elsewhere.
+  let held: Frame[] = [];
+  const look = async (frame: Frame) => {
+    const before = looks.at(-1);
+    await find(frame);
+    if (before && held.length && strays(before.faces, looks.at(-1)!.faces)) {
+      const last = looks.pop()!;
+      for (const x of held) await find(x);
+      looks.push(last);
+    }
+    held = [];
+  };
+  const onFrame = async (t: number, rgba: ArrayLike<number>) => {
     const far = shrunk(rgba, w, h, Math.max(1, Math.round(Math.max(w, h) / FAR))), was = hsv;
     hsv = rgbaToHsv(far.data);
     times.push(t);
@@ -70,11 +102,18 @@ export async function scanFaces(asset: Asset, from: number, to: number, least: n
     if (near.push(Uint8Array.from({ length: tiny.length / 4 }, (_, i) => (tiny[i * 4] * 77 + tiny[i * 4 + 1] * 150 + tiny[i * 4 + 2] * 29) >> 8)) > 6) near.shift();
     const n = times.length - 3;
     if (scores[n] >= SCENE_DEFAULTS.minContentVal && near.slice(0, -3).some((a) => near.slice(-2).some((b) => likeness(a, b) >= SAME))) flashes.add(times[n]);
-    // A frame unlike the last may be another shot's first: its faces are not
-    // to wait for the next look.
-    if (t < due && scores.at(-1)! < SCENE_DEFAULTS.minContentVal) return;
+    // A frame unlike the last may be another shot's first, and that one the last
+    // of its own: their faces are not to wait for the next look.
+    const cut = scores.at(-1)! >= SCENE_DEFAULTS.minContentVal, last = cut ? held.pop() : undefined;
+    if (last) await look(last);
+    held.push({ t, rgba, far });
+    if (t < due && !cut) return;
     due = t + EVERY - 1e-3;
-    looks.push({ t, faces: distinct([...(await findFaces(rgba, w, h, least, signal)), ...(await findFaces(far.data, far.w, far.h, least, signal))]) });
-  }, onProgress, signal);
+    await look(held.pop()!);
+  };
+  if (asset.kind === "image") await pictures(asset, w, h, onFrame, onProgress, signal);
+  else await frameGrays(asset, from, to, w, h, (t, _, rgba) => onFrame(t, rgba), onProgress, signal);
+  const last = held.pop();
+  if (last) await look(last);
   return { looks, cuts: sceneCuts(times, scores, { minScene: 0 }).filter((t) => !flashes.has(t)) };
 }

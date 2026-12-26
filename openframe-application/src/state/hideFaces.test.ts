@@ -17,7 +17,7 @@ vi.mock("../engine/faces", () => ({
 }));
 
 import { run } from "./actions";
-import { coversHere, hideFaces, toggleCover } from "./ai";
+import { coversHere, hideFaces, targetFor, toggleCover } from "./ai";
 import { store } from "./store";
 
 const file = (id: string, src = `${id}.mp4`): Asset => ({ id, kind: "video", name: src, src, duration: 4, width: 1920, height: 1080, fps: 30, hasVideo: true, hasAudio: false, size: 5 });
@@ -38,6 +38,18 @@ it("uncovers the face the button was made for, whichever clip was selected first
   toggleCover(button.asset, button.face);
   expect([covers("a"), covers("b")]).toEqual([1, "bare"]);
   expect(coversHere()).toMatchObject([{ off: true }]);
+});
+
+it("takes a photo and a GIF as well", async () => {
+  store.load(film({ ...file("s", "s.png"), kind: "image", duration: 0 }, { ...file("g", "g.gif"), kind: "image", duration: 2, animated: true }));
+  store.select(["c-s"]);
+  expect(targetFor("faces")).toMatchObject({ clip: { id: "c-s" } });
+  expect(targetFor("cutout")).toMatch(/video/);
+  expect(await hideFaces("c-s")).toMatchObject({ faces: 1, none_found: [] });
+  expect(await hideFaces("c-g")).toMatchObject({ faces: 1, none_found: [] });
+  store.seek(store.document().tracks.flatMap((t) => t.clips)[0].start);
+  toggleCover(coversHere()[0].asset, coversHere()[0].face);
+  expect([covers("s", 0), covers("g")]).toEqual(["bare", 1]);
 });
 
 it("keeps one record for a file imported twice", async () => {
